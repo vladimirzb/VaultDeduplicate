@@ -1,0 +1,258 @@
+name: Build and prepare release
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24.22.2"
+  RUST_VERSION: "1.99.1"
+
+jobs:
+  build:
+    name: Build and test ${{ matrix.name }}
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            platform: ubuntu-22.04
+            format: deb,rpm,appimage
+            extensions: deb rpm AppImage
+          - name: Windows x64
+            platform: windows-latest
+            format: nsis,msi
+            extensions: exe msi
+          - name: macOS Universal
+            platform: macos-latest
+            format: dmg
+            extensions: dmg
+            target: universal-apple-darwin
+    defaults:
+      run:
+        working-directory: VaultDeduplicate
+        shell: bash
+
+    steps:
+      - name: Check out the build commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils rpm
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: VaultDeduplicate/package-lock.json
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt
+          rustup default "$RUST_VERSION"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
+
+      - name: Install locked frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Test and build the frontend
+        run: |
+          npm test
+          npm run build
+
+      - name: Test the native backend
+        working-directory: VaultDeduplicate/src-tauri
+        run: |
+          cargo fmt --check
+          cargo test --locked --lib
+
+      - name: Verify the release version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          cargo_version=$(cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).packages[0].version')
+          tauri_version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          if [[ "$TAG" != "v$version" || "$version" != "$cargo_version" || "$version" != "$tauri_version" ]]; then
+            echo "The release tag and npm, Cargo and Tauri versions must match."
+            exit 1
+          fi
+
+      - name: Build installers
+        if: github.ref_type == 'tag'
+        env:
+          BUNDLE_FORMAT: ${{ matrix.format }}
+          BUNDLE_TARGET: ${{ matrix.target }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: |
+          arguments=(--bundles "$BUNDLE_FORMAT")
+          if [[ -n "$BUNDLE_TARGET" ]]; then arguments+=(--target "$BUNDLE_TARGET"); fi
+          npm run tauri build -- "${arguments[@]}" -- --locked
+
+      - name: Collect the expected installer formats
+        if: github.ref_type == 'tag'
+        env:
+          BUNDLE_TARGET: ${{ matrix.target }}
+          BUNDLE_EXTENSIONS: ${{ matrix.extensions }}
+        run: |
+          bundle="src-tauri/target/${BUNDLE_TARGET:+$BUNDLE_TARGET/}release/bundle"
+          mkdir -p release-artifacts
+          for extension in $BUNDLE_EXTENSIONS; do
+            find "$bundle" -type f -name "*.$extension" -exec cp '{}' release-artifacts/ \;
+            compgen -G "release-artifacts/*.$extension" >/dev/null || exit 1
+          done
+
+      - name: Upload installers for the release job
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: installers-${{ runner.os }}
+          path: VaultDeduplicate/release-artifacts/
+          if-no-files-found: error
+
+  source:
+    name: Package source and license inventory
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the same commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Add locked Rust dependency sources and build instructions
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          mkdir -p source-tree release-artifacts
+          git archive "$GITHUB_SHA" | tar -x -C source-tree
+          printf '%s\n' "$GITHUB_SHA" > source-tree/BUILD_COMMIT
+          mkdir -p source-tree/upstream
+          # Source for the prebuilt Linux media helper bundled by Tauri CLI 2.13.0.
+          curl --fail --silent --show-error --location --proto '=https' --max-time 60 \
+            https://codeload.github.com/tauri-apps/tauri-gstreamer-plugin/tar.gz/17eb91d8402ed0286ed0be6a086acad8e10e6c15 \
+            -o source-tree/upstream/tauri-gstreamer-plugin-0.0.2.tar.gz
+          cd source-tree/VaultDeduplicate
+          mkdir -p src-tauri/.cargo
+          cd src-tauri
+          cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml
+          cargo metadata --offline --locked --format-version 1 > "$RUNNER_TEMP/cargo-license-metadata.json"
+
+      - name: Archive the published npm inputs for the frontend bundle
+        working-directory: VaultDeduplicate
+        run: |
+          npm ci --no-audit --no-fund
+          node --input-type=module <<'JS'
+          import fs from "node:fs";
+          import path from "node:path";
+          import { build } from "vite";
+
+          const root = path.resolve("node_modules");
+          const output = path.resolve("../source-tree/VaultDeduplicate/npm-package-sources");
+          const notices = fs.readFileSync("../THIRD_PARTY_NOTICES.md", "utf8");
+          const packages = new Set([
+            "tailwindcss", "tw-animate-css", "shadcn", "@fontsource-variable/geist",
+          ].map(name => path.join(root, name)));
+          const buildResult = await build({
+            logLevel: "silent", build: { write: false, reportCompressedSize: false },
+          });
+          for (const result of [buildResult].flat()) {
+            for (const chunk of result.output) {
+              if (chunk.type !== "chunk") continue;
+              for (const [file, module] of Object.entries(chunk.modules)) {
+                if (!module.renderedLength || !file.startsWith(root + "/")) continue;
+                const separator = "/node_modules/";
+                const offset = file.lastIndexOf(separator) + separator.length;
+                const name = file.slice(offset).match(/^((?:@[^/]+\/)?[^/]+)/)?.[1];
+                if (name) packages.add(file.slice(0, offset) + name);
+              }
+            }
+          }
+          for (const directory of packages) {
+            const pkg = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+            if (!notices.includes(`${pkg.name} ${pkg.version} (`)) {
+              throw new Error(`Review the frontend notices for ${pkg.name} ${pkg.version}`);
+            }
+            fs.cpSync(directory, path.join(output, path.relative(root, directory)), {
+              recursive: true,
+              filter: source => source === directory || path.basename(source) !== "node_modules",
+            });
+          }
+          JS
+
+      - name: Describe locked dependencies
+        run: |
+          node --input-type=module <<'JS' > release-artifacts/THIRD_PARTY_LOCKED_COMPONENTS.tsv
+          import fs from "node:fs";
+          const lock = JSON.parse(fs.readFileSync("VaultDeduplicate/package-lock.json", "utf8"));
+          const rust = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/cargo-license-metadata.json", "utf8"));
+          console.log("Ecosystem\tPackage\tVersion\tDeclared license\tRegistry or upstream");
+          for (const [name, info] of Object.entries(lock.packages)) {
+            if (name) console.log(["npm", info.name ?? name.split("node_modules/").at(-1),
+              info.version, info.license ?? "Review required", info.resolved].join("\t"));
+          }
+          for (const pkg of rust.packages) {
+            if (pkg.source) console.log(["Cargo", pkg.name, pkg.version,
+              pkg.license ?? pkg.license_file ?? "Review required", pkg.repository ?? pkg.source].join("\t"));
+          }
+          JS
+          cp LICENSE THIRD_PARTY_NOTICES.md release-artifacts/
+          tar -czf "release-artifacts/vault-deduplicate-$GITHUB_REF_NAME-source.tar.gz" -C source-tree .
+
+      - name: Upload release source and notices
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-source
+          path: release-artifacts/
+          if-no-files-found: error
+
+  draft-release:
+    name: Prepare the draft release
+    if: github.ref_type == 'tag'
+    needs: [build, source]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Download artifacts from the build jobs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate checksums and attach artifacts to a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          cd artifacts
+          mapfile -d '' files < <(find . -maxdepth 1 -type f -print0 | sort -z)
+          sha256sum -- "${files[@]}" > SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Vault Deduplicate $TAG" \
+            --notes "Review the installers and their redistribution obligations before publication. SHA256SUMS.txt covers the installers, source archive and license inventory." \
+            "${files[@]}" SHA256SUMS.txt

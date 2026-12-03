@@ -1,0 +1,33 @@
+# Local vault exports and test output
+**/vault-data/
+**/vault-exports/
+**/private-fixtures/
+bitwarden_export*.json
+vault_deduplicated_*.json
+vault-deduplicate-*.json
+*.vault.json
+.vault-deduplicate-*.tmp
+**/release-artifacts/
+
+# Environment files and local credentials
+.direnv/
+.envrc
+.env
+.env.*
+!.env.example
+/.aws/
+.npmrc
+.npmrc.local
+*.log
+*.pem
+*.key
+*.p12
+*.p8
+*.pfx
+*.kdbx
+*.keystore
+*.jks
+*.mobileprovision
+*.sigstore.json
+id_rsa
+id_ed25519
