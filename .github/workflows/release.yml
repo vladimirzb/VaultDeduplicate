@@ -25,15 +25,12 @@ jobs:
           - name: Linux x64
             platform: ubuntu-22.04
             format: deb,rpm,appimage
-            extensions: deb rpm AppImage
           - name: Windows x64
             platform: windows-latest
             format: nsis,msi
-            extensions: exe msi
           - name: macOS Universal
             platform: macos-latest
             format: dmg
-            extensions: dmg
             target: universal-apple-darwin
     defaults:
       run:
@@ -109,13 +106,28 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           BUNDLE_TARGET: ${{ matrix.target }}
-          BUNDLE_EXTENSIONS: ${{ matrix.extensions }}
+          BUNDLE_FORMAT: ${{ matrix.format }}
         run: |
           bundle="src-tauri/target/${BUNDLE_TARGET:+$BUNDLE_TARGET/}release/bundle"
-          mkdir -p release-artifacts
-          for extension in $BUNDLE_EXTENSIONS; do
-            find "$bundle" -type f -name "*.$extension" -exec cp '{}' release-artifacts/ \;
-            compgen -G "release-artifacts/*.$extension" >/dev/null || exit 1
+          product=$(node -p 'require("./src-tauri/tauri.conf.json").productName')
+          IFS=, read -ra formats <<< "$BUNDLE_FORMAT"
+          shopt -s nullglob
+          mkdir release-artifacts
+          for format in "${formats[@]}"; do
+            case "$format" in
+              deb)      matches=("$bundle/deb/${product}_"*.deb) ;;
+              rpm)      matches=("$bundle/rpm/${product}-"*.rpm) ;;
+              appimage) matches=("$bundle/appimage/${product}_"*.AppImage) ;;
+              nsis)     matches=("$bundle/nsis/${product}_"*-setup.exe) ;;
+              msi)      matches=("$bundle/msi/${product}_"*.msi) ;;
+              dmg)      matches=("$bundle/dmg/${product}_"*.dmg) ;;
+              *) echo "Unknown bundle format: $format" >&2; exit 1 ;;
+            esac
+            if [[ ${#matches[@]} != 1 || ! -f "${matches[0]}" ]]; then
+              echo "Expected one $product installer in $bundle/$format, found ${#matches[@]}" >&2
+              exit 1
+            fi
+            cp -- "${matches[0]}" release-artifacts/
           done
 
       - name: Upload installers for the release job
@@ -242,17 +254,60 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
-          merge-multiple: true
 
-      - name: Generate checksums and attach artifacts to a draft
+      - name: Prepare release filenames and checksums
+        shell: bash
+        run: |
+          export LC_ALL=C
+          mkdir release-assets
+          for source in artifacts/*/*; do
+            name=${source##*/}
+            name=${name//[^a-zA-Z0-9._-]/.}
+            if [[ ! -f "$source" || "$name" != [a-zA-Z0-9]* || "$name" == *. || "$name" == SHA256SUMS.txt || -e "release-assets/$name" ]]; then
+              echo "Unexpected or conflicting release asset: $source" >&2
+              exit 1
+            fi
+            mv -- "$source" "release-assets/$name"
+          done
+          cd release-assets
+          sha256sum -- * > SHA256SUMS.txt
+
+      - name: Resume or create the draft and verify its assets
+        shell: bash
+        working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
-          cd artifacts
-          mapfile -d '' files < <(find . -maxdepth 1 -type f -print0 | sort -z)
-          sha256sum -- "${files[@]}" > SHA256SUMS.txt
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Vault Deduplicate $TAG" \
-            --notes "Review the installers and their redistribution obligations before publication. SHA256SUMS.txt covers the installers, source archive and license inventory." \
-            "${files[@]}" SHA256SUMS.txt
+          export LC_ALL=C
+          repo="$GITHUB_REPOSITORY"
+          [[ "$(gh api "repos/$repo/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          state=$(gh api --paginate "repos/$repo/releases?per_page=100" | jq -rs --arg tag "$TAG" '
+            [.[][] | select(.tag_name == $tag)] |
+            if length == 0 then "new"
+            elif length == 1 and .[0].draft then "draft"
+            else error("Expected a single unpublished draft for " + $tag) end')
+          if [[ "$state" == new ]]; then
+            gh release create "$TAG" --repo "$repo" --verify-tag --draft --title "Vault Deduplicate $TAG" \
+              --notes "Review the installers and their redistribution obligations before publication. SHA256SUMS.txt covers the installers, source archive and license inventory."
+          fi
+
+          draft_checksums() {
+            gh release view "$TAG" --repo "$repo" --json isDraft,assets | jq -r '
+              if .isDraft then .assets[] |
+                ((.digest // "incomplete") | ltrimstr("sha256:")) + "  " + .name
+              else error("Release is already published") end'
+          }
+
+          expected="$RUNNER_TEMP/expected-checksums"
+          remote="$RUNNER_TEMP/draft-checksums"
+          cat SHA256SUMS.txt > "$expected"
+          sha256sum SHA256SUMS.txt >> "$expected"
+          draft_checksums > "$remote"
+          while read -r digest name; do
+            if ! grep -Fxq -- "$digest  $name" "$remote"; then
+              gh release upload "$TAG" --repo "$repo" --clobber "./$name"
+            fi
+          done < "$expected"
+          draft_checksums | sort > "$remote"
+          sort "$expected" | diff -u - "$remote"
