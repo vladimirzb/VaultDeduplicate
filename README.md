@@ -61,7 +61,7 @@ Choose **Try app with dummy items** to open a fresh five-item vault. Open **Dupl
 - System light/dark theme, WebView zoom and middle-click autoscroll.
 
 > [!NOTE]
-> This README describes version 0.2.0 in the source tree. Check the release notes for installer availability. Test the complete workflow with synthetic data before using real credentials.
+> This README describes version 0.2.1 in the source tree. Check the release notes for installer availability. Test the complete workflow with synthetic data before using real credentials.
 
 ## Installation and usage
 
@@ -512,7 +512,7 @@ flowchart TD
     Draft --> Review
 ```
 
-Version 0.2.0 is aligned in `package.json`, `Cargo.toml` and `tauri.conf.json`. Use a new matching tag for the next release. The historical `v0.1.0` tag points to its original commit.
+Version 0.2.1 is aligned in `package.json`, `Cargo.toml` and `tauri.conf.json`. Use a new matching tag for the next release. The historical `v0.1.0` tag points to its original commit.
 
 Review the [third-party notices](THIRD_PARTY_NOTICES.md) and the actual contents of each packaged installer. The build bundles the GPL text and frontend notices, and stages the pinned Cargo sources and published npm inputs alongside the installers. Before distribution, verify any additional native notices and source obligations, including AppImage libraries and the WebView2 offline installer. Verify that the release provides the complete Corresponding Source and build instructions required under GPLv3, including any preferred source omitted by upstream npm packages.
 
