@@ -115,6 +115,7 @@ function App() {
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-4">
+      <img src="/vault-deduplicate.svg" alt="" width={112} height={112} />
       <h1 className="text-2xl font-bold">Vault Deduplicate</h1>
 
       <input
