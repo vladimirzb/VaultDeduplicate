@@ -20,6 +20,33 @@ Vault Deduplicate processes password-protected JSON exports locally. You can app
 > [!IMPORTANT]
 > Independent project, not an official Bitwarden application. Duplicate detection is heuristic: similar domains and matching credentials do not prove that accounts belong together. Review every join and keep your original backup.
 
+## Try the demo
+
+Choose **Try app with dummy items** to open a fresh five-item vault. Open **Duplicates** to scan the vault, then expand **Demo main login** to compare the four related logins side by side. The demo uses reserved example domains and disables external item links.
+
+![Expanded duplicate group showing the four demo logins side by side, with matching passwords and a TOTP badge on the protected login](docs/screenshots/duplicate-overview.png)
+
+<details>
+<summary>Walk through a local join, inspect the changes, and undo it</summary>
+
+1. Choose **Join**. Select **Keep** on **Demo main login**, then **Join** on **Demo same-domain login** and **Demo protected login**. Leave **Demo similar-domain login** ignored for this walkthrough. If you select it, its two URLs each require verification.
+
+   ![Choose items to join dialog with the main login kept and the same-domain and protected logins selected as sources](docs/screenshots/join-selection.png)
+
+2. Choose **Review join**, then **Automatic join**. Review the URLs and removal candidate. Verify the protected login’s destination and match rule to include its URL. The preview now includes both source URLs with their Base domain rules. The protected login keeps its TOTP and stays in the vault.
+
+   ![Automatic join summary before applying, with two URLs to add, one item to remove, and four vault items remaining](docs/screenshots/automatic-join-summary.png)
+
+3. Confirm the plan, choose **Apply join locally**, and open **All items (4)**. The summary shows 5 original items, 4 current items, and 1 removed item.
+
+   ![Modified vault showing one local change from five items to four, with Demo protected login still in the list](docs/screenshots/modified-vault.png)
+
+4. Open **Compare JSON** to inspect the changes with sensitive values hidden. Close the comparison and choose **Undo** to restore all five items.
+
+   ![Original and modified JSON side by side with the removed login named and sensitive values masked](docs/screenshots/json-comparison.png)
+
+</details>
+
 ## Features
 
 - Local decryption of password-protected Bitwarden JSON exports.
@@ -221,7 +248,7 @@ flowchart TB
 ```mermaid
 flowchart TB
     subgraph Logic["Vault logic dependencies"]
-        View["DuplicatesPage.tsx<br/>Duplicate review"]
+        View["VaultPage.tsx<br/>Deferred duplicate scan"]
         JoinUI["JoinDuplicatesDialog.tsx<br/>Join review"]
         Find["findDuplicates.ts<br/>Duplicate detection"]
         Apply["applyJoin.ts<br/>Automatic preview"]
@@ -445,10 +472,6 @@ npm run tauri dev -- -- --locked
 ```
 
 Use `npm run tauri build -- -- --locked` to package for the current platform. Vite alone cannot run the native commands. Keep the lockfiles in sync when dependencies change.
-
-### Try the demo
-
-Choose **Try app with dummy items**, open **Duplicates**, and keep **Demo main login**. The same-domain URL can transfer with its original Base domain rule. The similar-domain and auxiliary URLs each require verification. The protected login stays in the vault even after you approve its URL. Apply a join, inspect **Compare JSON**, and try Undo, Reset, or Export. The demo uses reserved example domains and disables external item links.
 
 ### Independent Bitwarden round trip
 

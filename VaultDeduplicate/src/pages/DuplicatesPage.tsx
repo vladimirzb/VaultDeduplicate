@@ -10,7 +10,6 @@ import type { DecryptedVault } from "@/lib/openInBitwarden";
 import { matchesSearch } from "@/lib/vault/searchVault";
 
 import {
-  findDuplicates,
   parseHttpUrl,
   type DuplicateGroup,
 } from "@/lib/vault/findDuplicates";
@@ -412,7 +411,7 @@ function ComparisonCards({ group, showDetails }: { group: DuplicateGroup; showDe
   );
 }
 
-export default function DuplicatesPage() {
+export default function DuplicatesPage({ groups }: { groups: DuplicateGroup[] }) {
   const {
     decryptedVault,
     hasChanges,
@@ -444,13 +443,6 @@ export default function DuplicatesPage() {
       visibleDetails: new Set(),
     });
   }
-
-  // Recalculate duplicates only when the vault changes.
-  const groups = useMemo(() => {
-    return decryptedVault
-      ? findDuplicates(decryptedVault)
-      : [];
-  }, [decryptedVault]);
 
   // Sort without repeating duplicate detection.
   const sortedGroups = useMemo(() => {
@@ -634,13 +626,6 @@ export default function DuplicatesPage() {
           </SelectContent>
         </Select>
       </div>
-
-      {/* Results counter */}
-      <h2 className="text-sm font-medium text-muted-foreground">
-        {search.trim()
-          ? `${filteredGroups.length} of ${groups.length} duplicate groups`
-          : `${groups.length} duplicate groups`}
-      </h2>
 
       {/* Empty results */}
       {filteredGroups.length === 0 && (

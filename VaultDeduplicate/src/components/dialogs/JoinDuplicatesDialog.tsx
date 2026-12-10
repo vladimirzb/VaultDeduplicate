@@ -919,18 +919,20 @@ export default function JoinDuplicatesDialog({
       <DialogContent className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>
-            {step === "selection"
-              ? "Join duplicate items"
-              : "Review join plan"}
+            {step === "review"
+              ? "Review join plan"
+              : mainIndex === null
+                ? "Choose the item to keep"
+                : "Choose items to join"}
           </DialogTitle>
 
-          <DialogDescription>
-            {step === "selection"
-              ? "Choose the main item and select which entries and URLs to join."
-              : mode === "manual"
+          {step === "review" && (
+            <DialogDescription>
+              {mode === "manual"
                 ? "Apply these changes manually in Bitwarden."
                 : "Preview and apply changes to your local vault copy."}
-          </DialogDescription>
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-2">
@@ -966,12 +968,6 @@ export default function JoinDuplicatesDialog({
                   </Badge>
                 </div>
               </div>
-
-              {mainIndex === null && (
-                <p className="text-sm text-muted-foreground">
-                  Select the item you want to keep first.
-                </p>
-              )}
 
               {mainIsOlder && (
                 <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3">

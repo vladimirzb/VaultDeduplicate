@@ -8,20 +8,15 @@ import {
 
 import { useJsonImported } from "@/context/jsonImportedContext";
 
+import { findDuplicates } from "@/lib/vault/findDuplicates";
 import { matchesSearch } from "@/lib/vault/searchVault";
 
 import DuplicatesPage from "@/pages/DuplicatesPage";
 
 
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SearchInput } from "@/components/ui/input";
-
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-} from "@/components/ui/card";
 
 import {
   Dialog,
@@ -108,10 +103,10 @@ export default function VaultPage({ goBack }: Props) {
   const totalItems =
     decryptedVault?.items.length ?? 0;
 
-  const reductionPercentage =
-    originalTotal > 0
-      ? (removedItemCount / originalTotal) * 100
-      : 0;
+  const groups = useMemo(
+    () => hasOpenedDuplicates && decryptedVault ? findDuplicates(decryptedVault) : [],
+    [hasOpenedDuplicates, decryptedVault]
+  );
 
   function clearSearch() {
     setSearch("");
@@ -185,59 +180,6 @@ export default function VaultPage({ goBack }: Props) {
         </Button>
       </header>
 
-      {/* Working vault statistics */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-
-        {/* Original items */}
-        <Card className="gap-2">
-          <CardHeader>
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Original items
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent>
-            <span className="text-3xl font-semibold tabular-nums">
-              {originalTotal}
-            </span>
-          </CardContent>
-        </Card>
-
-        {/* Current items */}
-        <Card className="gap-2">
-          <CardHeader>
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Current items
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent>
-            <span className="text-3xl font-semibold tabular-nums">
-              {totalItems}
-            </span>
-          </CardContent>
-        </Card>
-
-        {/* Removed items */}
-        <Card className="gap-2">
-          <CardHeader>
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Removed items
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent>
-            <div className="text-3xl font-semibold tabular-nums text-green-600 dark:text-green-400">
-              {removedItemCount}
-            </div>
-
-            <p className="mt-1 text-xs text-muted-foreground">
-              {reductionPercentage.toFixed(1)}% reduction
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
       {/* Working vault controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
 
@@ -263,6 +205,7 @@ export default function VaultPage({ goBack }: Props) {
               {changeCount === 1
                 ? "change"
                 : "changes"}
+              {hasChanges && ` · ${originalTotal} → ${totalItems} items · ${removedItemCount} removed`}
             </p>
           </div>
         </div>
@@ -354,13 +297,32 @@ export default function VaultPage({ goBack }: Props) {
           aria-pressed={tab === "duplicates"}
           onClick={showDuplicates}
         >
-          Duplicates
+          Duplicates{groups.length > 0 && ` (${groups.length} ${groups.length === 1 ? "group" : "groups"})`}
         </Button>
       </div>
 
       {/* All items page */}
       <div hidden={tab !== "all"}>
         <section className="min-w-0 space-y-4">
+
+          <div role="group" aria-label="Vault item counts" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {[
+              { label: "Original items", value: originalTotal },
+              { label: "Current items", value: totalItems },
+              { label: "Removed items", value: removedItemCount },
+            ].map(({ label, value }) => (
+              <Card key={label} className="gap-2">
+                <CardHeader>
+                  <CardTitle className="text-sm font-medium text-muted-foreground">
+                    {label}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="text-3xl font-semibold tabular-nums">
+                  {value}
+                </CardContent>
+              </Card>
+            ))}
+          </div>
 
           {/* Search */}
           <SearchInput
@@ -371,12 +333,11 @@ export default function VaultPage({ goBack }: Props) {
             onChange={setSearch}
           />
 
-          {/* Results counter */}
-          <p className="text-sm font-medium text-muted-foreground">
-            {search.trim()
-              ? `${filteredItems.length} of ${totalItems} items`
-              : `${totalItems} items`}
-          </p>
+          {search.trim() && (
+            <p role="status" className="text-sm font-medium text-muted-foreground">
+              {filteredItems.length} of {totalItems} {totalItems === 1 ? "item" : "items"}
+            </p>
+          )}
 
           {/* Working vault items */}
           <div className="overflow-hidden rounded-lg border">
@@ -457,7 +418,7 @@ export default function VaultPage({ goBack }: Props) {
       {/* Defer scanning until the first visit, then preserve the page across tab switches. */}
       {hasOpenedDuplicates && (
         <div hidden={tab !== "duplicates"}>
-          <DuplicatesPage />
+          <DuplicatesPage groups={groups} />
         </div>
       )}
 
