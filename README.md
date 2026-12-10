@@ -61,7 +61,7 @@ Choose **Try app with dummy items** to open a fresh five-item vault. Open **Dupl
 - System light/dark theme, WebView zoom and middle-click autoscroll.
 
 > [!NOTE]
-> This README describes version 0.2.1 in the source tree. Check the release notes for installer availability. Test the complete workflow with synthetic data before using real credentials.
+> This README describes version 0.2.2 in the source tree. Check the release notes for installer availability. Test the complete workflow with synthetic data before using real credentials.
 
 ## Installation and usage
 
@@ -71,9 +71,8 @@ Published installers, when available, are listed on [GitHub Releases](https://gi
 | --- | --- | --- |
 | Windows | x86-64 | NSIS `.exe`, `.msi` |
 | Linux | x86-64 | `.deb`, `.rpm`, `.AppImage` |
-| macOS | Universal | `.dmg` |
 
-Assets vary by release. Windows is configured with an offline WebView2 installer. Unsigned or non-notarized builds may trigger OS warnings. Flatpak support is planned.
+Assets vary by release. Windows is configured with an offline WebView2 installer. Unsigned builds may trigger OS warnings. Flatpak support is planned.
 
 **NixOS:** run the AppImage using `appimage-run` (adjust the filename as needed):
 
@@ -490,33 +489,32 @@ Use [GitHub private vulnerability reporting](https://github.com/vladimirzb/Vault
 
 ## Releases
 
-The [release workflow](.github/workflows/release.yml) runs tests in read-only jobs and builds installers on a matching version tag. Rust and Node are pinned and the jobs use `npm ci` and Cargo's `--locked`. Only the separate draft-release job has write access. It attaches installers, a source archive, the locked dependency inventory and SHA-256 checksums to a draft for maintainer review.
+One [GitHub Actions workflow](.github/workflows/release.yml) handles testing and draft releases. On pull requests and manual runs, it tests Linux and Windows. Each push to `main` tests and builds installers for Linux and Windows and packages the source and license inventory. When those jobs pass, the workflow attaches the installers, source archive, locked dependency inventory, and SHA-256 checksums to a draft for the pushed commit. Open GitHub Releases to review and publish it.
+
+Drafts use `build-v<version>-<commit>` so multiple commits can share an app version and have separate drafts. GitHub creates the draft's tag when you publish it. You can also push a `v` tag that matches the app version to prepare a draft for that tag. Rust and Node are pinned and the jobs use `npm ci` and Cargo's `--locked`.
 
 ```mermaid
 flowchart TD
-    Trigger["GitHub Actions events<br/>Pull request, main push, manual dispatch or release tag"]
-    Workflow[".github/workflows/release.yml<br/>Read-only build and source jobs"]
-    Tests["npm test and cargo test --locked<br/>Validate frontend and Rust"]
-    Tag{"Version tag matches npm,<br/>Cargo and tauri.conf.json?"}
+    CI["Pull request or manual run"]
+    Tests["Test Linux and Windows"]
+    Release["Push to main or push a matching version tag"]
     Linux["Ubuntu runner · Linux x64<br/>DEB, RPM and AppImage"]
     Windows["Windows runner · Windows x64<br/>NSIS EXE and MSI"]
-    Mac["macOS runner · Universal<br/>DMG"]
-    Source["Source archive<br/>Tagged files, locked Cargo source<br/>and published npm bundle inputs"]
-    Draft["Privileged GitHub job<br/>Attach artifacts and SHA-256 sums to a draft"]
+    Source["Source archive<br/>Commit files, locked Cargo source<br/>and published npm bundle inputs"]
+    Draft["Create the draft<br/>Attach artifacts and SHA-256 sums"]
     Review["Maintainer<br/>Review installers, notices and source before publication"]
 
-    Trigger --> Workflow --> Tests --> Tag
-    Tag -->|Matching release tag| Linux & Windows & Mac
-    Workflow -->|Release source job| Source
-    Linux & Windows & Mac & Source --> Draft
+    CI --> Tests
+    Release --> Linux & Windows & Source
+    Linux & Windows & Source --> Draft
     Draft --> Review
 ```
 
-Version 0.2.1 is aligned in `package.json`, `Cargo.toml` and `tauri.conf.json`. Use a new matching tag for the next release. The historical `v0.1.0` tag points to its original commit.
+Version 0.2.2 is aligned in `package.json`, `Cargo.toml` and `tauri.conf.json`. The historical `v0.1.0` tag points to its original commit.
 
 Review the [third-party notices](THIRD_PARTY_NOTICES.md) and the actual contents of each packaged installer. The build bundles the GPL text and frontend notices, and stages the pinned Cargo sources and published npm inputs alongside the installers. Before distribution, verify any additional native notices and source obligations, including AppImage libraries and the WebView2 offline installer. Verify that the release provides the complete Corresponding Source and build instructions required under GPLv3, including any preferred source omitted by upstream npm packages.
 
-The draft checksums support download verification. Configure publisher signing and macOS notarization before distributing stable installers. Consider release provenance attestations and a per-artifact SBOM alongside the locked dependency inventory.
+The draft checksums support download verification. Configure publisher signing before distributing stable installers. Consider release provenance attestations and a per-artifact SBOM alongside the locked dependency inventory.
 
 ## References
 
