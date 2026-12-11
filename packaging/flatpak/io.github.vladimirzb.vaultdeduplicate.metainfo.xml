@@ -2,9 +2,13 @@
 <component type="desktop-application">
   <id>io.github.vladimirzb.vaultdeduplicate</id>
   <name>Vault Deduplicate</name>
+  <developer id="io.github.vladimirzb">
+    <name>Vault Deduplicate project</name>
+  </developer>
   <summary>Find and merge duplicate logins in Bitwarden vault exports</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
+  <content_rating type="oars-1.1"/>
   <description>
     <p>Open a password-protected Bitwarden export, review potential duplicates,
     and save an encrypted copy of the cleaned vault. Vault data is processed locally.</p>

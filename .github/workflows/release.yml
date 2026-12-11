@@ -154,8 +154,8 @@ jobs:
           if-no-files-found: error
 
   flatpak:
-    name: Package Linux x64 Flatpak
-    needs: [prepare, build]
+    name: Build Linux x64 Flatpak from source
+    needs: prepare
     if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-24.04
     container:
@@ -166,13 +166,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Check out the Flatpak source generators
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          name: installers-Linux
-          path: linux-installers
+          repository: flatpak/flatpak-builder-tools
+          ref: 9d86d336a39b9af38b86f114b6ce5820fe260f91
+          path: flatpak-builder-tools
+          persist-credentials: false
 
-      - name: Stage the Debian package for Flatpak Builder
-        run: cp linux-installers/*.deb packaging/flatpak/vault-deduplicate.deb
+      - name: Prepare the sources for the offline build
+        shell: bash
+        run: |
+          recipe=packaging/flatpak
+          git -c safe.directory="$GITHUB_WORKSPACE" archive --format=tar.gz --output="$recipe/source.tar.gz" "$GITHUB_SHA"
+
+          python3 -m venv "$RUNNER_TEMP/flatpak-tools"
+          source "$RUNNER_TEMP/flatpak-tools/bin/activate"
+          python -m pip install ./flatpak-builder-tools/node 'tomlkit>=0.13.3,<1'
+          flatpak-node-generator --no-requests-cache -o "$recipe/node-sources.json" npm VaultDeduplicate/package-lock.json
+          python flatpak-builder-tools/cargo/flatpak-cargo-generator.py -o "$recipe/cargo-sources.json" VaultDeduplicate/src-tauri/Cargo.lock
 
       - name: Build the Flatpak bundle
         uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
@@ -199,6 +211,10 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Add locked Rust dependency sources and build instructions
+        env:
+          # Linux media helper shipped by Tauri CLI 2.13.0.
+          TAURI_GSTREAMER_SOURCE: https://codeload.github.com/tauri-apps/tauri-gstreamer-plugin/tar.gz/17eb91d8402ed0286ed0be6a086acad8e10e6c15
+          TAURI_GSTREAMER_SHA256: e4abcecb37469eb752fba385c8f343bc4dc2db6436e8cd47c11cd3123a144d11
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
@@ -206,10 +222,9 @@ jobs:
           git archive "$GITHUB_SHA" | tar -x -C source-tree
           printf '%s\n' "$GITHUB_SHA" > source-tree/BUILD_COMMIT
           mkdir -p source-tree/upstream
-          # Source for the prebuilt Linux media helper bundled by Tauri CLI 2.13.0.
           curl --fail --silent --show-error --location --proto '=https' --max-time 60 \
-            https://codeload.github.com/tauri-apps/tauri-gstreamer-plugin/tar.gz/17eb91d8402ed0286ed0be6a086acad8e10e6c15 \
-            -o source-tree/upstream/tauri-gstreamer-plugin-0.0.2.tar.gz
+            "$TAURI_GSTREAMER_SOURCE" -o source-tree/upstream/tauri-gstreamer-plugin-0.0.2.tar.gz
+          echo "$TAURI_GSTREAMER_SHA256  source-tree/upstream/tauri-gstreamer-plugin-0.0.2.tar.gz" | sha256sum --check
           cd source-tree/VaultDeduplicate
           mkdir -p src-tauri/.cargo
           cd src-tauri
