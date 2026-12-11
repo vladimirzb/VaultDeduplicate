@@ -70,9 +70,16 @@ Published installers, when available, are listed on [GitHub Releases](https://gi
 | Platform | Architecture | Packages |
 | --- | --- | --- |
 | Windows | x86-64 | NSIS `.exe`, `.msi` |
-| Linux | x86-64 | `.deb`, `.rpm`, `.AppImage` |
+| Linux | x86-64 | `.flatpak`, `.deb`, `.rpm`, `.AppImage` |
 
-Assets vary by release. Windows is configured with an offline WebView2 installer. Unsigned builds may trigger OS warnings. Flatpak support is planned.
+Assets vary by release. Windows is configured with an offline WebView2 installer. Unsigned builds may trigger OS warnings.
+
+To install the downloaded Flatpak for your user and launch it, run these commands from the download directory.
+
+```bash
+flatpak install --user ./Vault-Deduplicate-x86_64.flatpak
+flatpak run io.github.vladimirzb.vaultdeduplicate
+```
 
 **NixOS:** run the AppImage using `appimage-run` (adjust the filename as needed):
 
@@ -499,6 +506,7 @@ flowchart TD
     Tests["Test Linux and Windows"]
     Release["Push to main or push a matching version tag"]
     Linux["Ubuntu runner · Linux x64<br/>DEB, RPM and AppImage"]
+    Flatpak["Package the Linux DEB as a Flatpak"]
     Windows["Windows runner · Windows x64<br/>NSIS EXE and MSI"]
     Source["Source archive<br/>Commit files, locked Cargo source<br/>and published npm bundle inputs"]
     Draft["Create the draft<br/>Attach artifacts and SHA-256 sums"]
@@ -506,6 +514,7 @@ flowchart TD
 
     CI --> Tests
     Release --> Linux & Windows & Source
+    Linux --> Flatpak --> Draft
     Linux & Windows & Source --> Draft
     Draft --> Review
 ```

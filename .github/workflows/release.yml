@@ -153,6 +153,35 @@ jobs:
           path: VaultDeduplicate/release-artifacts/
           if-no-files-found: error
 
+  flatpak:
+    name: Package Linux x64 Flatpak
+    needs: [prepare, build]
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: installers-Linux
+          path: linux-installers
+
+      - name: Stage the Debian package for Flatpak Builder
+        run: cp linux-installers/*.deb packaging/flatpak/vault-deduplicate.deb
+
+      - name: Build the Flatpak bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
+        with:
+          manifest-path: packaging/flatpak/io.github.vladimirzb.vaultdeduplicate.yml
+          bundle: Vault-Deduplicate-x86_64.flatpak
+          artifact-name: installer-Flatpak
+          cache: false
+
   source:
     name: Package source and license inventory
     needs: prepare
@@ -259,7 +288,7 @@ jobs:
 
   draft-release:
     name: Prepare the draft release
-    needs: [prepare, build, source]
+    needs: [prepare, build, flatpak, source]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -299,7 +328,7 @@ jobs:
           RELEASE_NOTES: |
             **Windows x64** — Download the `-setup.exe` installer or the `.msi` package.
 
-            **Linux x64** — Choose `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` for a standalone build.
+            **Linux x64** — Choose the Flatpak bundle (`.flatpak`), `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` for a standalone build.
 
             To verify your download, compare its SHA-256 checksum with the entry in `SHA256SUMS.txt`. The release assets also include the source archive and third-party license notices.
         run: |

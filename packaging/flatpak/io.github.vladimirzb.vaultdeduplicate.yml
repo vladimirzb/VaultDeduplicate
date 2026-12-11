@@ -1,0 +1,28 @@
+id: io.github.vladimirzb.vaultdeduplicate
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: vault-deduplicate
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+
+rename-desktop-file: Vault Deduplicate.desktop
+rename-icon: vault-deduplicate
+modules:
+  - name: vault-deduplicate
+    buildsystem: simple
+    sources:
+      - type: file
+        path: vault-deduplicate.deb
+      - type: file
+        path: io.github.vladimirzb.vaultdeduplicate.metainfo.xml
+    build-commands:
+      - ar x vault-deduplicate.deb
+      - tar -xf data.tar.*
+      - sed -i 's/^Categories=.*/Categories=Utility;/' "usr/share/applications/Vault Deduplicate.desktop"
+      - install -Dm755 usr/bin/vault-deduplicate "${FLATPAK_DEST}/bin/vault-deduplicate"
+      - cp -a usr/lib usr/share "${FLATPAK_DEST}/"
+      - install -Dm644 io.github.vladimirzb.vaultdeduplicate.metainfo.xml "${FLATPAK_DEST}/share/metainfo/io.github.vladimirzb.vaultdeduplicate.metainfo.xml"
