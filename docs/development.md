@@ -264,20 +264,20 @@ The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk
 
 ### Prepare a release
 
-For example, to go from `0.2.2` to `0.2.3`, start on `main` at the repository root. The [npm version command](https://docs.npmjs.com/cli/v11/commands/npm-version/) updates both manifests. Skip this block if the intended version is already committed.
+Choose a [patch, minor or major version](../README.md#github-actions-and-releases). This example goes from `0.2.4` to `0.2.5` on `main`. Run it from the repository root, skipping the [npm version](https://docs.npmjs.com/cli/v11/commands/npm-version/) command if you already updated the files in the app folder.
 
 ```bash
 npm --prefix VaultDeduplicate version patch --no-git-tag-version
 git add VaultDeduplicate/package.json VaultDeduplicate/package-lock.json
-git commit -m "Prepare v0.2.3"
+git commit -m "Prepare v0.2.5"
 git push origin main
 ```
 
-Once the checks pass, make sure `HEAD` is the commit you tested. Use the version in its [package.json](../VaultDeduplicate/package.json) with a `v` prefix. Push just that tag.
+Once the checks pass, make sure your local `main` still points to the tested commit. Use the version in its [package.json](../VaultDeduplicate/package.json) with a `v` prefix. The first command creates the tag locally. The second pushes just that tag and starts a separate release run.
 
 ```bash
-git tag -a v0.2.3 -m "Vault Deduplicate v0.2.3"
-git push origin v0.2.3
+git tag v0.2.5 main
+git push origin v0.2.5
 ```
 
 Wait for the **tag run** to finish. Open the draft from its summary or [GitHub Releases](https://github.com/vladimirzb/VaultDeduplicate/releases). Check the release notes, test the installers with sample data and review the [third-party notices](../THIRD_PARTY_NOTICES.md), source coverage and signing status. Select **Publish release** when ready.

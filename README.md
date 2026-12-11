@@ -121,7 +121,30 @@ npm test
 npm run dev
 ```
 
-[Development and testing](docs/development.md#development-and-testing) · [Architecture](docs/development.md#architecture) · [Build installers](docs/development.md#build-installers) · [Release workflow](docs/development.md#releases)
+[Development and testing](docs/development.md#development-and-testing) · [Architecture](docs/development.md#architecture) · [Build installers](docs/development.md#build-installers) · [Release guide](docs/development.md#releases)
+
+### GitHub Actions and releases
+
+The [workflow](.github/workflows/release.yml) tests and compiles the app on Linux and Windows for pull requests, pushes to `main` and manual runs. **Only pushing a matching Git tag starts the release build.** [npm tags](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/) like `latest` and `beta` label packages in the npm registry.
+
+From the `VaultDeduplicate/` app folder, choose **one** command. These examples start at `0.2.4`.
+
+| Change | Command | New version | Git tag to create |
+| --- | --- | --- | --- |
+| Bug fix | `npm version patch --no-git-tag-version` | `0.2.5` | `v0.2.5` |
+| New feature | `npm version minor --no-git-tag-version` | `0.3.0` | `v0.3.0` |
+| Breaking change | `npm version major --no-git-tag-version` | `1.0.0` | `v1.0.0` |
+
+`--no-git-tag-version` leaves the commit and tag to you. [Commit and push](docs/development.md#prepare-a-release) both `package.json` and `package-lock.json` to `main`. Once checks pass, tag the tested commit and push the tag as in this patch example.
+
+```bash
+git tag v0.2.5 main
+git push origin v0.2.5
+```
+
+> In VS Code, regular **Push** sends the branch. Use **Source Control → … → Tags → Push Tags** to send all local tags missing from GitHub, or use `git push origin v0.2.5` to send just one.
+
+The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds six installers. It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Review the draft and select **Publish release** when ready.
 
 ## Contributing
 
