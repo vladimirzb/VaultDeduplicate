@@ -1,0 +1,48 @@
+appId: io.github.vladimirzb.vaultdeduplicate
+productName: Vault Deduplicate
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.png
+  - "!node_modules/@bitwarden/sdk-internal/*.{js,wasm,ts}"
+  - "!node_modules/@bitwarden/sdk-internal/node/*.d.ts"
+  - "!node_modules/type-fest/**/*"
+  - "!node_modules/tagged-tag/**/*"
+extraResources:
+  - from: ../LICENSE
+  - from: ../THIRD_PARTY_NOTICES.md
+asar: true
+npmRebuild: false
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  grantFileProtocolExtraPrivileges: false
+  onlyLoadAppFromAsar: true
+linux:
+  syncDesktopName: true
+  executableName: vault-deduplicate
+  category: Utility
+  icon: build/icon.png
+  target: [deb, rpm, AppImage, flatpak]
+  artifactName: Vault-Deduplicate-${version}-${arch}.${ext}
+appImage:
+  # The legacy AppImage toolset otherwise adds --no-sandbox to the desktop entry.
+  executableArgs: []
+flatpak:
+  artifactName: Vault-Deduplicate-x86_64.flatpak
+  runtimeVersion: "26.08"
+  baseVersion: "26.08"
+  finishArgs:
+    - --socket=wayland
+    - --socket=fallback-x11
+    - --share=ipc
+    - --device=dri
+win:
+  icon: build/icon.ico
+  target: [nsis, msi]
+  artifactName: Vault-Deduplicate-${version}-${arch}.${ext}
+nsis:
+  artifactName: Vault-Deduplicate-${version}-${arch}-setup.${ext}

@@ -575,3 +575,27 @@ export function generateJoinPlan(
     }),
   };
 }
+
+// Manual instructions must never suggest removing a source with an unverified URL.
+export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string>) {
+  const urls: JoinUrl[] = [];
+  const pending: JoinUrl[] = [];
+  for (const url of plan.urlsToAdd) {
+    if (url.requiresReview && !verified.has(getUrlKey(url))) pending.push(url);
+    else urls.push(url);
+  }
+  const blocked = new Set(pending.flatMap(url => url.sourceIndexes));
+  const retained: { source: JoinSource; reasons: string[] }[] = [];
+  const candidates: JoinSource[] = [];
+  for (const source of plan.sources) {
+    const reasons = [...source.warnings];
+    if (blocked.has(source.entry.index)) reasons.push("A selected URL still requires verification");
+    if (reasons.length || source.requiresReview) retained.push({ source, reasons });
+    else candidates.push(source);
+  }
+  return {
+    urls,
+    skipped: pending.map(url => ({ url, reason: "URL requires verification" })),
+    retained, candidates,
+  };
+}

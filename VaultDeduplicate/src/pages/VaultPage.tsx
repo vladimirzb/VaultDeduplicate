@@ -3,19 +3,19 @@ import { useMemo, useState } from "react";
 import {
   Undo2,
   RotateCcw,
-  Info,
+  X,
 } from "lucide-react";
 
 import { useJsonImported } from "@/context/jsonImportedContext";
 
 import { findDuplicates } from "@/lib/vault/findDuplicates";
+import { isValidId } from "@/lib/openInBitwarden";
 import { matchesSearch } from "@/lib/vault/searchVault";
 
 import DuplicatesPage from "@/pages/DuplicatesPage";
 
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SearchInput } from "@/components/ui/input";
 
 import {
@@ -38,7 +38,7 @@ import {
 } from "@/components/ui/table";
 import CompareJsonDialog from "@/components/dialogs/CompareJsonDialog";
 import ExportVaultDialog from "@/components/dialogs/ExportVaultDialog";
-import { OpenInBitwardenButton } from "@/components/dialogs/JoinDuplicatesDialog";
+import { OpenInBitwardenButton } from "@/components/LoginDetails";
 
 type Props = {
   goBack: () => void;
@@ -96,6 +96,8 @@ export default function VaultPage({ goBack }: Props) {
       });
   }, [decryptedVault, search]);
 
+  const showActions = !isDemo && filteredItems.some(({ item }) => isValidId(item.id));
+
   // Working vault statistics.
   const originalTotal =
     originalVault?.items.length ?? 0;
@@ -123,7 +125,7 @@ export default function VaultPage({ goBack }: Props) {
 
   // Prevent accidentally leaving a modified vault.
   function goBackToHome() {
-    if (hasChanges) {
+    if (hasUnexportedChanges) {
       setConfirmation("back");
       return;
     }
@@ -154,7 +156,6 @@ export default function VaultPage({ goBack }: Props) {
     }
 
     if (action === "back") {
-      resetVault();
       goBack();
     }
   }
@@ -166,167 +167,45 @@ export default function VaultPage({ goBack }: Props) {
   return (
     <main className="mx-auto w-full min-w-0 max-w-7xl space-y-4 p-6">
 
-      {/* Page header */}
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">
-          Bitwarden Vault
-        </h1>
-
-        <Button
-          variant="outline"
-          onClick={goBackToHome}
-        >
-          Back
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{isDemo ? "Demo vault" : "Bitwarden vault"}</h1>
+          <p className="mt-1 text-sm text-muted-foreground" role="status">
+            {hasChanges || hasUnexportedChanges
+              ? `${originalTotal} → ${totalItems} items · ${removedItemCount} removed · ${hasUnexportedChanges ? "Unexported changes" : "Exported"}`
+              : isDemo ? "Sample data only. You can try changes and undo them." : "Your original file stays unchanged."}
+          </p>
+        </div>
+        <Button variant="ghost" size="sm" onClick={goBackToHome}>
+          <X /> Close vault
         </Button>
       </header>
 
-      {/* Working vault controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
-
-        {/* Modification status */}
-        <div className="flex items-center gap-2">
-          <span
-            className={`size-2 shrink-0 rounded-full ${
-              hasChanges
-                ? "bg-amber-500"
-                : "bg-green-500"
-            }`}
-          />
-
-          <div className="space-y-0.5">
-            <p className="text-sm font-medium">
-              {hasChanges
-                ? "Modified vault"
-                : "Original vault"}
-            </p>
-
-            <p className="text-xs text-muted-foreground">
-              {changeCount} local{" "}
-              {changeCount === 1
-                ? "change"
-                : "changes"}
-              {hasChanges && ` · ${originalTotal} → ${totalItems} items · ${removedItemCount} removed`}
-            </p>
-          </div>
-        </div>
-
-        {/* Vault actions */}
-        <div className="flex flex-wrap items-center gap-2">
-
-          {/* Compare original and modified JSON */}
-          <CompareJsonDialog />
-
-          {/* Undo the last automatic join */}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!canUndo}
-            onClick={undoChange}
-          >
-            <Undo2 className="size-4" />
-            Undo
-          </Button>
-
-          {/* Restore the original vault */}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!hasChanges}
-            onClick={requestReset}
-          >
-            <RotateCcw className="size-4" />
-            Reset changes
-          </Button>
-
-          {/* Export the current encrypted vault */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b">
+        <nav className="flex items-center gap-5" aria-label="Vault views">
+          <button className="vault-tab" aria-pressed={tab === "all"} onClick={showAll}>
+            All items <span>{totalItems}</span>
+          </button>
+          <button className="vault-tab" aria-pressed={tab === "duplicates"} onClick={showDuplicates}>
+            Duplicates {hasOpenedDuplicates && <span>{groups.length}</span>}
+          </button>
+        </nav>
+        <div className="flex flex-wrap items-center gap-2 pb-2">
+          {hasChanges && <CompareJsonDialog />}
+          {canUndo && <Button variant="outline" size="sm" onClick={undoChange}>
+            <Undo2 /> Undo
+          </Button>}
+          {hasChanges && <Button variant="ghost" size="sm" onClick={requestReset}>
+            <RotateCcw /> Reset changes
+          </Button>}
           <ExportVaultDialog />
         </div>
       </div>
 
-      {isDemo && (
-        <p className="text-sm text-muted-foreground">
-          Synthetic demo vault. Opening items in Bitwarden is disabled for this session.
-        </p>
-      )}
-
-      {/* Local changes notice */}
-      {(hasChanges || hasUnexportedChanges) && (
-        <div className="flex items-start gap-3 rounded-lg border border-blue-500/30 bg-blue-500/5 p-3">
-          <Info className="mt-0.5 size-4 shrink-0 text-blue-500" />
-
-          <div className="space-y-1">
-            <p className="text-sm font-medium text-blue-600 dark:text-blue-400">
-              Local modifications
-            </p>
-
-            <p className="text-xs text-muted-foreground">
-              Changes only affect the working vault.
-              Your original JSON and online Bitwarden
-              vault remain unchanged.
-            </p>
-
-            <p className="text-xs text-muted-foreground">
-              {hasUnexportedChanges
-                ? "Export the current working vault to save its unexported changes."
-                : "The current working snapshot has been exported."}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Navigation */}
-      <div className="flex items-center gap-2 border-b pb-3">
-        <Button
-          variant={
-            tab === "all"
-              ? "secondary"
-              : "ghost"
-          }
-          aria-pressed={tab === "all"}
-          onClick={showAll}
-        >
-          All items ({totalItems})
-        </Button>
-
-        <Button
-          variant={
-            tab === "duplicates"
-              ? "secondary"
-              : "ghost"
-          }
-          aria-pressed={tab === "duplicates"}
-          onClick={showDuplicates}
-        >
-          Duplicates{groups.length > 0 && ` (${groups.length} ${groups.length === 1 ? "group" : "groups"})`}
-        </Button>
-      </div>
-
-      {/* All items page */}
       <div hidden={tab !== "all"}>
         <section className="min-w-0 space-y-4">
-
-          <div role="group" aria-label="Vault item counts" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {[
-              { label: "Original items", value: originalTotal },
-              { label: "Current items", value: totalItems },
-              { label: "Removed items", value: removedItemCount },
-            ].map(({ label, value }) => (
-              <Card key={label} className="gap-2">
-                <CardHeader>
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
-                    {label}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="text-3xl font-semibold tabular-nums">
-                  {value}
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-
-          {/* Search */}
           <SearchInput
-            className="w-full"
+            className="w-full bg-card"
             label="Search vault"
             placeholder="Search vault..."
             value={search}
@@ -340,7 +219,7 @@ export default function VaultPage({ goBack }: Props) {
           )}
 
           {/* Working vault items */}
-          <div className="overflow-hidden rounded-lg border">
+          <div className="overflow-hidden rounded-lg border bg-card">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -356,16 +235,14 @@ export default function VaultPage({ goBack }: Props) {
                     Username
                   </TableHead>
 
-                  <TableHead className="text-right">
-                    Actions
-                  </TableHead>
+                  {showActions && <TableHead className="text-right">Actions</TableHead>}
                 </TableRow>
               </TableHeader>
 
               <TableBody>
                 {filteredItems.map(({ item, index }) => {
                   return (
-                    <TableRow key={item.id || index}>
+                    <TableRow key={index}>
                       <TableCell className="font-medium">
                         {item.name}
                       </TableCell>
@@ -378,9 +255,11 @@ export default function VaultPage({ goBack }: Props) {
                         {item.login?.username || "—"}
                       </TableCell>
 
-                      <TableCell className="text-right">
-                        <OpenInBitwardenButton itemId={item.id} />
-                      </TableCell>
+                      {showActions && (
+                        <TableCell className="text-right">
+                          <OpenInBitwardenButton itemId={item.id} />
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })}
@@ -388,7 +267,7 @@ export default function VaultPage({ goBack }: Props) {
                 {/* Empty search results */}
                 {filteredItems.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={4}>
+                    <TableCell colSpan={showActions ? 4 : 3}>
                       <div className="flex flex-col items-center gap-3 py-8">
                         <p className="text-muted-foreground">
                           {search.trim()
@@ -418,7 +297,7 @@ export default function VaultPage({ goBack }: Props) {
       {/* Defer scanning until the first visit, then preserve the page across tab switches. */}
       {hasOpenedDuplicates && (
         <div hidden={tab !== "duplicates"}>
-          <DuplicatesPage groups={groups} />
+          <DuplicatesPage groups={groups} active={tab === "duplicates"} />
         </div>
       )}
 
@@ -442,7 +321,7 @@ export default function VaultPage({ goBack }: Props) {
             <DialogDescription>
               {confirmation === "reset"
                 ? "All automatic joins will be undone and the original vault will be restored."
-                : "Returning to the home page will discard all local modifications."}
+                : "Closing the vault will discard your unexported changes."}
             </DialogDescription>
           </DialogHeader>
 
@@ -488,7 +367,7 @@ export default function VaultPage({ goBack }: Props) {
             >
               {confirmation === "reset"
                 ? "Reset changes"
-                : "Discard and go back"}
+                : "Discard and close vault"}
             </Button>
           </DialogFooter>
         </DialogContent>

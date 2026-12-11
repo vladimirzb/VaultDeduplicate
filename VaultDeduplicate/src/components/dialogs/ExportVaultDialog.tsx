@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 import { useJsonImported } from "@/context/jsonImportedContext";
-import { exportBitwarden } from "@/lib/openInBitwarden";
+import { exportBitwarden, MIN_EXPORT_PASSWORD_LENGTH, MAX_PASSWORD_BYTES } from "@/lib/openInBitwarden";
 
 import { Button } from "@/components/ui/button";
 import { StatisticCards } from "@/components/ui/card";
@@ -31,7 +31,6 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 
-const minimumPasswordLength = 15;
 
 export default function ExportVaultDialog() {
   const {
@@ -60,8 +59,9 @@ export default function ExportVaultDialog() {
   const confirmationId = useId();
 
   const validPassword =
-    Array.from(password).length >= minimumPasswordLength &&
-    password.trim().length > 0;
+    Array.from(password).length >= MIN_EXPORT_PASSWORD_LENGTH &&
+    password.trim().length > 0 &&
+    new TextEncoder().encode(password).length <= MAX_PASSWORD_BYTES;
 
   const passwordsMatch =
     password === confirmation;
@@ -108,7 +108,7 @@ export default function ExportVaultDialog() {
     setExportedCount(null);
 
     try {
-      // The native command selects the destination, encrypts and commits the file.
+      // The native command encrypts the vault and saves it via the system dialog.
       const operation = exportBitwarden(snapshot, password);
       setPassword("");
       setConfirmation("");
@@ -118,7 +118,7 @@ export default function ExportVaultDialog() {
         setExportedCount(snapshot.items.length);
       }
     } catch (error) {
-      setError(typeof error === "string" ? error : "Unable to export the vault.");
+      setError(error instanceof Error ? error.message : "Unable to export the vault.");
     } finally {
       exporting.current = false;
       setExportInProgress(false);
@@ -286,7 +286,7 @@ export default function ExportVaultDialog() {
 
               <p className="text-xs text-muted-foreground">
                 Use a strong, unique password with at
-                least {minimumPasswordLength} characters.
+                least {MIN_EXPORT_PASSWORD_LENGTH} characters and at most {MAX_PASSWORD_BYTES} UTF-8 bytes.
                 It can differ from your original export
                 password.
               </p>

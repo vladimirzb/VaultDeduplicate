@@ -5,6 +5,7 @@
 bitwarden_export*.json
 vault_deduplicated_*.json
 vault-deduplicate-*.json
+vault-deduplicated-*.json
 *.vault.json
 .vault-deduplicate-*.tmp
 **/release-artifacts/

@@ -38,7 +38,8 @@ registerHooks({
 
 const { createDemoVault } = await import("../src/lib/vault/demoVault.ts");
 const { findDuplicates } = await import("../src/lib/vault/findDuplicates.ts");
-const { generateJoinPlan, getUrlKey } = await import("../src/lib/vault/joinDuplicates.ts");
+const { comparisonRows, countLogins } = await import("../src/lib/vault/compareLogins.ts");
+const { generateJoinPlan, getUrlKey, prepareManualReview } = await import("../src/lib/vault/joinDuplicates.ts");
 const { prepareAutomaticJoin } = await import("../src/lib/vault/applyJoin.ts");
 const { isDecryptedVault, readEncryptedBitwardenExport, MAX_IMPORT_BYTES } =
   await import("../src/lib/openInBitwarden.ts");
@@ -97,6 +98,59 @@ test("validates nested fields while accepting unknown fields and future match va
   first.login.username = null;
   first.login.uris.push({ uri: ["invalid"], match: 0 });
   assert.equal(isDecryptedVault(vault), false);
+});
+
+test("counts each protected login once and reports the actual reviewed vault size", () => {
+  const vault = createDemoVault();
+  vault.items[3].login.fido2Credentials = [{ credentialId: "synthetic" }];
+  const groups = findDuplicates(vault);
+  assert.deepEqual(countLogins(groups), { related: 4, protectedCount: 1 });
+  assert.deepEqual(countLogins([]), { related: 0, protectedCount: 0 });
+  const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
+  const preview = prepareAutomaticJoin(vault, groups[0], 0, selection);
+  assert.equal(preview.addedUrls.length, 1);
+  const approved = new Set(preview.omittedUrls.map(({ url }) => getUrlKey(url)));
+  const result = prepareAutomaticJoin(vault, groups[0], 0, selection, approved);
+  assert.equal(result.addedUrls.length, 2);
+  assert.equal(result.newVault.items.length, 4);
+  assert.deepEqual(result.removed.map(source => source.entry.index), [1]);
+  assert.deepEqual(result.retained.map(({ source }) => source.entry.index), [3]);
+});
+
+test("filters on actual login values while keeping secrets out of visible comparison labels", () => {
+  const vault = createDemoVault();
+  const [initial] = findDuplicates(vault);
+  assert.deepEqual(comparisonRows(initial, true).map(row => row.name), ["Websites", "TOTP", "Last modified"]);
+  const [main, other] = vault.items;
+  vault.items = [main, other];
+  other.login.uris = [{ ...main.login.uris[0], match: 3 }];
+  other.login.password = "distinct-synthetic-password";
+  main.login.fido2Credentials = [{ credentialId: "first" }];
+  other.login.fido2Credentials = [{ credentialId: "second" }];
+  other.passwordHistory = [{ password: "earlier" }, { password: "oldest" }];
+  const [group] = findDuplicates(vault);
+  const rows = comparisonRows(group, true);
+  const labels = rows.flatMap(row => row.cells.flat().map(cell => cell.label));
+  assert.ok(!labels.some(label => /password|first|second|earlier|oldest/.test(label)));
+  assert.ok(rows.some(row => row.name === "Websites"));
+  assert.ok(rows.some(row => row.name === "Password"));
+  assert.ok(rows.some(row => row.name === "Passkeys"));
+  assert.equal(rows.find(row => row.name === "Password history").cells[1].length, 2);
+  assert.ok(!rows.some(row => row.name === "Notes"));
+});
+
+test("manual review excludes unverified URLs and protects their sources until every URL is verified", () => {
+  const [group] = findDuplicates(createDemoVault());
+  const plan = generateJoinPlan(group, 0, [{ entryIndex: 2, uriIndexes: [0, 1] }]);
+  const [first, second] = plan.urlsToAdd.map(getUrlKey);
+  const pending = prepareManualReview(plan, new Set([first]));
+  assert.equal(pending.urls.length, 1);
+  assert.equal(pending.skipped.length, 1);
+  assert.equal(pending.candidates.length, 0);
+  assert.equal(pending.retained.length, 1);
+  const verified = prepareManualReview(plan, new Set([first, second]));
+  assert.equal(verified.candidates.length, 1);
+  assert.equal(verified.urls.length, 2);
 });
 
 test("scope review is per URL and keeps each match rule and the original vault", () => {

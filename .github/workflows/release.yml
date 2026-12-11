@@ -1,4 +1,4 @@
-name: Build, test, and prepare release
+name: Test Electron and draft tagged releases
 
 on:
   pull_request:
@@ -12,51 +12,47 @@ permissions:
 
 env:
   NODE_VERSION: "24.22.2"
-  RUST_VERSION: "1.99.1"
 
 jobs:
   prepare:
-    name: Prepare release metadata
+    name: Check the app version
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-24.04
     outputs:
-      tag: ${{ steps.release-version.outputs.tag }}
-      title: ${{ steps.release-version.outputs.title }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Check out the release commit
-        if: github.event_name == 'push'
+      - name: Check out the npm manifests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            VaultDeduplicate/package.json
+            VaultDeduplicate/package-lock.json
 
-      - name: Choose the draft tag
-        if: github.event_name == 'push'
-        id: release-version
+      - name: Validate the version and any pushed release tag
+        id: version
+        working-directory: VaultDeduplicate
         shell: bash
         run: |
-          version=$(jq -er '.version | strings' VaultDeduplicate/package.json)
+          version=$(jq -er '.version | strings' package.json)
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$ ]]; then
             echo "The app version must use semantic versioning."
             exit 1
           fi
-          cargo_version=$(python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])' < VaultDeduplicate/src-tauri/Cargo.toml)
-          tauri_version=$(jq -er '.version | strings' VaultDeduplicate/src-tauri/tauri.conf.json)
-          if [[ "$version" != "$cargo_version" || "$version" != "$tauri_version" ]]; then
-            echo "The npm, Cargo and Tauri versions must match."
+          if ! jq -e --arg v "$version" '.version == $v and .packages[""].version == $v' package-lock.json > /dev/null; then
+            echo "The versions in package.json and package-lock.json must match."
             exit 1
           fi
 
-          tag="v$version"
-          title="Vault Deduplicate $tag"
-          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
-            # Build tags stay outside the v* trigger when a draft is published.
-            tag="build-v$version-$GITHUB_SHA"
-            title="Vault Deduplicate v$version (${GITHUB_SHA:0:7})"
-          elif [[ "$GITHUB_REF_NAME" != "$tag" ]]; then
-            echo "The release tag must be $tag."
-            exit 1
+          # Only a tag push enables packaging, even when a manual run selects a tag.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "The release tag must be v$version."
+              exit 1
+            fi
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
           fi
-          printf 'tag=%s\ntitle=%s\n' "$tag" "$title" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build and test ${{ matrix.name }}
@@ -67,11 +63,17 @@ jobs:
       matrix:
         include:
           - name: Linux x64
-            platform: ubuntu-22.04
-            format: deb,rpm,appimage
+            platform: ubuntu-24.04
+            installers: |
+              VaultDeduplicate/release/*.flatpak
+              VaultDeduplicate/release/*.deb
+              VaultDeduplicate/release/*.rpm
+              VaultDeduplicate/release/*.AppImage
           - name: Windows x64
             platform: windows-latest
-            format: nsis,msi
+            installers: |
+              VaultDeduplicate/release/*-setup.exe
+              VaultDeduplicate/release/*.msi
     defaults:
       run:
         working-directory: VaultDeduplicate
@@ -83,11 +85,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Linux build libraries
-        if: runner.os == 'Linux'
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux' && needs.prepare.outputs.tag != ''
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils rpm
+          sudo apt-get install -y rpm flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -96,91 +99,26 @@ jobs:
           cache: npm
           cache-dependency-path: VaultDeduplicate/package-lock.json
 
-      - name: Set up Rust
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt
-          rustup default "$RUST_VERSION"
-
-      - name: Test and build the frontend
+      - name: Test and build the desktop app
         run: |
           npm ci --no-audit --no-fund
           npm test
           npm run build
 
-      - name: Test the native backend
-        working-directory: VaultDeduplicate/src-tauri
-        run: |
-          cargo fmt --check
-          cargo test --locked --lib
-
-      - name: Build installers
-        if: needs.prepare.outputs.tag != ''
-        id: installers
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
-        with:
-          projectPath: VaultDeduplicate
-          tauriScript: npm run tauri
-          args: --bundles ${{ matrix.format }} -- --locked
-
-      - name: Collect the expected installer formats
+      - name: Build Electron installers
         if: needs.prepare.outputs.tag != ''
         env:
-          ARTIFACT_PATHS: ${{ steps.installers.outputs.artifactPaths }}
-          BUNDLE_FORMAT: ${{ matrix.format }}
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          import path from 'node:path';
-
-          const artifacts = JSON.parse(process.env.ARTIFACT_PATHS || '[]');
-          const suffixes = { deb: '.deb', rpm: '.rpm', appimage: '.AppImage', nsis: '-setup.exe', msi: '.msi' };
-          fs.mkdirSync('release-artifacts');
-          for (const format of process.env.BUNDLE_FORMAT.split(',')) {
-            const matches = artifacts.filter(file => file.endsWith(suffixes[format]));
-            if (matches.length !== 1) {
-              throw new Error(`Expected one ${format} installer from tauri-action, found ${matches.length}`);
-            }
-            const [file] = matches;
-            fs.copyFileSync(file, path.join('release-artifacts', path.basename(file)));
-          }
-          JS
+          DEBUG: "@malept/flatpak-bundler"
+        run: npm exec -- electron-builder --x64 --publish never
 
       - name: Upload installers for the release job
         if: needs.prepare.outputs.tag != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: installers-${{ runner.os }}
-          path: VaultDeduplicate/release-artifacts/
+          path: ${{ matrix.installers }}
           if-no-files-found: error
-
-  flatpak:
-    name: Package Linux x64 Flatpak
-    needs: [prepare, build]
-    if: needs.prepare.outputs.tag != ''
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
-      options: --privileged
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: installers-Linux
-          path: linux-installers
-
-      - name: Stage the Debian package for Flatpak Builder
-        run: cp linux-installers/*.deb packaging/flatpak/vault-deduplicate.deb
-
-      - name: Build the Flatpak bundle
-        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
-        with:
-          manifest-path: packaging/flatpak/io.github.vladimirzb.vaultdeduplicate.yml
-          bundle: Vault-Deduplicate-x86_64.flatpak
-          artifact-name: installer-Flatpak
-          cache: false
+          retention-days: 7
 
   source:
     name: Package source and license inventory
@@ -198,28 +136,23 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Add locked Rust dependency sources and build instructions
+      - name: Archive app and Bitwarden SDK source
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-          rustup default "$RUST_VERSION"
-          mkdir -p source-tree release-artifacts
+          mkdir -p source-tree/upstream release-artifacts
           git archive "$GITHUB_SHA" | tar -x -C source-tree
           printf '%s\n' "$GITHUB_SHA" > source-tree/BUILD_COMMIT
-          mkdir -p source-tree/upstream
-          # Source for the prebuilt Linux media helper bundled by Tauri CLI 2.13.0.
-          curl --fail --silent --show-error --location --proto '=https' --max-time 60 \
-            https://codeload.github.com/tauri-apps/tauri-gstreamer-plugin/tar.gz/17eb91d8402ed0286ed0be6a086acad8e10e6c15 \
-            -o source-tree/upstream/tauri-gstreamer-plugin-0.0.2.tar.gz
-          cd source-tree/VaultDeduplicate
-          mkdir -p src-tauri/.cargo
-          cd src-tauri
-          cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml
-          cargo metadata --offline --locked --format-version 1 > "$RUNNER_TEMP/cargo-license-metadata.json"
+          cd VaultDeduplicate
+          npm ci --no-audit --no-fund
+          revision=$(cat node_modules/@bitwarden/sdk-internal/VERSION)
+          [[ "$revision" == 950fdceb9884ae3f23ee75c769ad7f23f2906ad0 ]]
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            "https://codeload.github.com/bitwarden/sdk-internal/tar.gz/$revision" -o "$RUNNER_TEMP/sdk.tar.gz"
+          echo "afffe6083f01119bfb51261921bab6c2ee0dac4730b0f54aa922e0067bc6f8bb  $RUNNER_TEMP/sdk.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/sdk.tar.gz" --exclude='*/bitwarden_license' -C ../source-tree/upstream
 
       - name: Archive the published npm inputs for the frontend bundle
         working-directory: VaultDeduplicate
         run: |
-          npm ci --no-audit --no-fund
           node --input-type=module <<'JS'
           import fs from "node:fs";
           import path from "node:path";
@@ -265,15 +198,10 @@ jobs:
           node --input-type=module <<'JS' > release-artifacts/THIRD_PARTY_LOCKED_COMPONENTS.tsv
           import fs from "node:fs";
           const lock = JSON.parse(fs.readFileSync("VaultDeduplicate/package-lock.json", "utf8"));
-          const rust = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/cargo-license-metadata.json", "utf8"));
           console.log("Ecosystem\tPackage\tVersion\tDeclared license\tRegistry or upstream");
           for (const [name, info] of Object.entries(lock.packages)) {
             if (name) console.log(["npm", info.name ?? name.split("node_modules/").at(-1),
               info.version, info.license ?? "Review required", info.resolved].join("\t"));
-          }
-          for (const pkg of rust.packages) {
-            if (pkg.source) console.log(["Cargo", pkg.name, pkg.version,
-              pkg.license ?? pkg.license_file ?? "Review required", pkg.repository ?? pkg.source].join("\t"));
           }
           JS
           cp LICENSE THIRD_PARTY_NOTICES.md release-artifacts/
@@ -285,11 +213,15 @@ jobs:
           name: release-source
           path: release-artifacts/
           if-no-files-found: error
+          retention-days: 7
 
   draft-release:
     name: Prepare the draft release
-    needs: [prepare, build, flatpak, source]
+    if: needs.prepare.outputs.tag != ''
+    needs: [prepare, build, source]
     runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
     permissions:
       contents: write
     concurrency:
@@ -301,20 +233,35 @@ jobs:
         with:
           path: artifacts
 
-      - name: Prepare release filenames and checksums
+      - name: Check all six installers and the source files before creating the draft
         shell: bash
         run: |
           export LC_ALL=C
           mkdir release-assets
-          for source in artifacts/*/*; do
-            name=${source##*/}
-            name=${name//[^a-zA-Z0-9._-]/.}
-            if [[ ! -f "$source" || "$name" != [a-zA-Z0-9]* || "$name" == *. || "$name" == SHA256SUMS.txt || -e "release-assets/$name" ]]; then
-              echo "Unexpected or conflicting release asset: $source" >&2
+          stage() {
+            if [[ $# != 1 || ! -f "$1" || ! -s "$1" || -L "$1" ]]; then
+              echo "Expected one nonempty file, got $*" >&2
               exit 1
             fi
-            mv -- "$source" "release-assets/$name"
-          done
+            local name=${1##*/}
+            name=${name//[^a-zA-Z0-9._-]/.}
+            if [[ "$name" != [a-zA-Z0-9]* || "$name" == *. || -e "release-assets/$name" ]]; then
+              echo "Unexpected or conflicting release asset: $1" >&2
+              exit 1
+            fi
+            mv -- "$1" "release-assets/$name"
+          }
+
+          stage artifacts/installers-Linux/*.flatpak
+          stage artifacts/installers-Linux/*.deb
+          stage artifacts/installers-Linux/*.rpm
+          stage artifacts/installers-Linux/*.AppImage
+          stage artifacts/installers-Windows/*-setup.exe
+          stage artifacts/installers-Windows/*.msi
+          stage "artifacts/release-source/vault-deduplicate-$TAG-source.tar.gz"
+          stage artifacts/release-source/LICENSE
+          stage artifacts/release-source/THIRD_PARTY_NOTICES.md
+          stage artifacts/release-source/THIRD_PARTY_LOCKED_COMPONENTS.tsv
           cd release-assets
           sha256sum -- * > SHA256SUMS.txt
 
@@ -323,39 +270,29 @@ jobs:
         working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TITLE: ${{ needs.prepare.outputs.title }}
           RELEASE_NOTES: |
             **Windows x64** — Download the `-setup.exe` installer or the `.msi` package.
 
-            **Linux x64** — Choose the Flatpak bundle (`.flatpak`), `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` for a standalone build.
+            **Linux x64** — We recommend **Flatpak** (`.flatpak`). Its sandbox blocks direct network access by default and limits access to your files. You can also use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` for a standalone build.
 
             To verify your download, compare its SHA-256 checksum with the entry in `SHA256SUMS.txt`. The release assets also include the source archive and third-party license notices.
         run: |
           export LC_ALL=C
           repo="$GITHUB_REPOSITORY"
+          target_sha=$(gh api "repos/$repo/commits/tags%2F$TAG" --jq .sha)
+          if [[ "$target_sha" != "$GITHUB_SHA" ]]; then
+            echo "Tag $TAG no longer points to $GITHUB_SHA."
+            exit 1
+          fi
+
           draft=$(gh api --paginate "repos/$repo/releases?per_page=100" | jq -cs --arg tag "$TAG" '
             [.[][] | select(.tag_name == $tag)] |
             if length == 0 then null
             elif length == 1 and .[0].draft then .[0]
             else error("Expected a single unpublished draft for " + $tag) end')
-          tag_ref=$(gh api "repos/$repo/git/matching-refs/tags/$TAG" |
-            jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref == $ref) | .ref')
-          target_sha="$GITHUB_SHA"
-          target_args=(--target "$GITHUB_SHA")
-          if [[ -n "$tag_ref" || "$GITHUB_REF_TYPE" == tag ]]; then
-            target_sha=$(gh api "repos/$repo/commits/refs%2Ftags%2F$TAG" --jq .sha)
-            target_args=(--verify-tag)
-          elif [[ "$draft" != null ]]; then
-            target_sha=$(jq -er '.target_commitish' <<< "$draft")
-          fi
-          if [[ "$target_sha" != "$GITHUB_SHA" ]]; then
-            echo "The release $TAG must point to $GITHUB_SHA."
-            exit 1
-          fi
           if [[ "$draft" == null ]]; then
-            gh release create "$TAG" --repo "$repo" --draft --title "$TITLE" "${target_args[@]}" \
-              --notes "$RELEASE_NOTES"
+            gh release create "$TAG" --repo "$repo" --verify-tag --draft \
+              --title "Vault Deduplicate $TAG" --notes "$RELEASE_NOTES"
           fi
 
           draft_checksums() {
@@ -370,10 +307,16 @@ jobs:
           cat SHA256SUMS.txt > "$expected"
           sha256sum SHA256SUMS.txt >> "$expected"
           draft_checksums > "$remote"
+          pending=()
           while read -r digest name; do
             if ! grep -Fxq -- "$digest  $name" "$remote"; then
-              gh release upload "$TAG" --repo "$repo" --clobber "./$name"
+              pending+=("./$name")
             fi
           done < "$expected"
+          if (( ${#pending[@]} )); then
+            gh release upload "$TAG" --repo "$repo" --clobber "${pending[@]}"
+          fi
           draft_checksums | sort > "$remote"
           sort "$expected" | diff -u - "$remote"
+          url=$(gh release view "$TAG" --repo "$repo" --json url --jq .url)
+          printf 'All assets verified. [Review the %s draft](%s) before publishing.\n' "$TAG" "$url" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,75 @@
+import { parseHttpUrl, type DuplicateGroup } from "./findDuplicates";
+import { formatRevision, getRevision, normalizeValue, parseItemDate } from "./joinDuplicates";
+
+export function countLogins(groups: DuplicateGroup[]) {
+  let related = 0;
+  let protectedCount = 0;
+  for (const group of groups) {
+    related += group.entries.length;
+    for (const entry of group.entries) {
+      if (entry.hasTotp || entry.hasPasskey) protectedCount++;
+    }
+  }
+  return { related, protectedCount };
+}
+
+function date(value: unknown) {
+  const time = parseItemDate(value);
+  return time === null ? "—" : new Date(time).toLocaleDateString();
+}
+
+function count(value: unknown) {
+  return Array.isArray(value) ? String(value.length) : "—";
+}
+
+export type CellValue = { label: string; detail?: unknown };
+
+type ComparisonRow = {
+  name: string;
+  different: boolean;
+  cells: CellValue[][];
+};
+
+// Compare original values, even when a hostname, a count or a mask looks identical.
+function row(
+  name: string,
+  values: unknown[],
+  format: (value: unknown, i: number) => string,
+  options: { reveal?: boolean; variants?: boolean } = {},
+): ComparisonRow | null {
+  const normalized = values.map(normalizeValue);
+  if (normalized.every(value => value === null)) return null;
+  const keys = normalized.map(value => JSON.stringify(value));
+  const variants = new Map<string, number>();
+  keys.forEach((key, i) => {
+    if (normalized[i] !== null && !variants.has(key)) variants.set(key, variants.size + 1);
+  });
+  const cells = normalized.map((value, i) => {
+    if (value === null) return [{ label: "—" }];
+    const variant = options.variants && variants.size > 1 ? ` · ${variants.get(keys[i])}` : "";
+    if (!options.reveal) return [{ label: format(value, i) + variant }];
+    // Reveal separate URL, custom field and password history records independently.
+    const records = Array.isArray(value) ? value : [value];
+    return records.map((detail, index) => ({ label: format(detail, index) + variant, detail }));
+  });
+  return { name, different: keys.some(key => key !== keys[0]), cells };
+}
+
+export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boolean) {
+  const items = entries.map(entry => entry.item);
+  const rows = [
+    row("Websites", items.map(item => item.login?.uris),
+      url => parseHttpUrl((url as { uri?: unknown })?.uri)?.hostname ?? "Other URL", { reveal: true }),
+    row("Password", items.map(item => item.login?.password), () => "••••••••", { reveal: true, variants: true }),
+    row("TOTP", entries.map(entry => entry.hasTotp ? entry.item.login?.totp : null),
+      () => "Configured", { variants: true }),
+    row("Passkeys", items.map(item => item.login?.fido2Credentials), count, { variants: true }),
+    row("Notes", items.map(item => item.notes), () => "Present", { reveal: true, variants: true }),
+    row("Custom fields", items.map(item => item.fields), (_, i) => `Field ${i + 1}`, { reveal: true, variants: true }),
+    row("Password history", items.map(item => item.passwordHistory), (_, i) => `Entry ${i + 1}`, { reveal: true, variants: true }),
+    row("Favorite", items.map(item => item.favorite ?? false), value => value ? "Yes" : "No"),
+    row("Created", items.map(item => item.creationDate), date),
+    row("Last modified", entries.map(getRevision), (_, i) => formatRevision(entries[i])),
+  ];
+  return rows.filter((field): field is ComparisonRow => field !== null && (!onlyDifferences || field.different));
+}

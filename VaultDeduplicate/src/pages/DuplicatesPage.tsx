@@ -1,84 +1,20 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { CircleCheck, Eye, EyeOff, ShieldCheck, TriangleAlert } from "lucide-react";
 
-import {
-  Info,
-} from "lucide-react";
-
-import { useJsonImported } from "@/context/jsonImportedContext";
-import type { DecryptedVault } from "@/lib/openInBitwarden";
-
-import { matchesSearch } from "@/lib/vault/searchVault";
-
-import {
-  parseHttpUrl,
-  type DuplicateGroup,
-} from "@/lib/vault/findDuplicates";
-
-import {
-  getRevision,
-  getRecentItems,
-  formatRevision,
-  normalizeValue,
-  parseItemDate,
-} from "@/lib/vault/joinDuplicates";
-
-
+import JoinDuplicatesDialog from "@/components/dialogs/JoinDuplicatesDialog";
+import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
+import { revealSeconds, useTimedReveal } from "@/components/useTimedReveal";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SearchInput } from "@/components/ui/input";
-
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  CardFooter,
-} from "@/components/ui/card";
-
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
-
-import {
-  ScrollArea,
-  ScrollBar,
-} from "@/components/ui/scroll-area";
-
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableRow,
-} from "@/components/ui/table";
-import JoinDuplicatesDialog, {
-  ItemBadges,
-  OpenInBitwardenButton,
-} from "@/components/dialogs/JoinDuplicatesDialog";
-
-type ComparisonRow = {
-  name: string;
-  values: string[];
-  different: boolean;
-};
-
-type SortOrder = "desc" | "asc" | "name";
-
-type ComparisonState = {
-  vault: DecryptedVault | null;
-  version: number;
-  visibleDetails: Set<number>;
-};
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useJsonImported } from "@/context/jsonImportedContext";
+import { isValidId } from "@/lib/openInBitwarden";
+import { comparisonRows, countLogins, type CellValue } from "@/lib/vault/compareLogins";
+import type { DuplicateGroup } from "@/lib/vault/findDuplicates";
+import { getRecentItems } from "@/lib/vault/joinDuplicates";
+import { matchesSearch } from "@/lib/vault/searchVault";
 
 const sortOptions = [
   { value: "desc", label: "Most duplicates first" },
@@ -92,645 +28,196 @@ const passwordLabels = {
   unknown: "Password comparison unavailable",
 };
 
-function showValue(value: unknown): string {
-  if (value === null) {
-    return "—";
-  }
-
-  if (typeof value === "string") {
-    return value;
-  }
-
-  return JSON.stringify(value, null, 2) ?? "—";
+function reason(group: DuplicateGroup) {
+  const similar = group.matches.filter(match => match.domain.type === "similar-domain");
+  if (!similar.length) return "Same domain";
+  return `Similar domains · ${[...new Set(similar.map(match => match.domain.commonText))].join(", ")}`;
 }
 
-// Compare values and assign labels to sensitive variants.
-function createRow(
-  name: string,
-  values: unknown[],
-  format: (value: unknown) => string = showValue,
-  useVariants = false
-): ComparisonRow {
-  const normalized = values.map(normalizeValue);
+type Reveal = ReturnType<typeof useTimedReveal>;
 
-  const keys = normalized.map((value) => {
-    return JSON.stringify(value) ?? "null";
-  });
-
-  const variants = new Map<string, number>();
-
-  const texts = normalized.map((value, index) => {
-    if (value === null) {
-      return "—";
-    }
-
-    const text = format(value);
-
-    if (!useVariants) {
-      return text;
-    }
-
-    const key = keys[index];
-
-    if (!variants.has(key)) {
-      variants.set(key, variants.size + 1);
-    }
-
-    return `${text} ${variants.get(key)}`;
-  });
-
-  return {
-    name,
-    values: texts,
-    different: new Set(keys).size > 1,
-  };
-}
-
-// Display hostnames without exposing URL parameters.
-function getDomains(value: unknown): string {
-  if (!Array.isArray(value)) {
-    return "—";
-  }
-
-  const domains = new Set<string>();
-
-  for (const entry of value) {
-    const url = parseHttpUrl(entry?.uri);
-    if (url) {
-      domains.add(url.hostname);
-    }
-  }
-
-  return Array.from(domains).join("\n") || "—";
-}
-
-function getCount(value: unknown): string {
-  return Array.isArray(value)
-    ? `${value.length} entries`
-    : "—";
-}
-
-function getDate(value: unknown): string {
-  const timestamp = parseItemDate(value);
-
-  return timestamp === null
-    ? "—"
-    : new Date(timestamp).toLocaleDateString();
-}
-
-// Generate aligned comparison rows.
-function getRows(
-  group: DuplicateGroup,
-  showDetails: boolean
-): ComparisonRow[] {
-  const items = group.entries.map((entry) => entry.item);
-
-  const revisionRow = createRow(
-    "Last modified",
-    group.entries.map(getRevision)
-  );
-
-  revisionRow.values =
-    group.entries.map(formatRevision);
-
-  return [
-    createRow(
-      "Username",
-      items.map((item) => item.login?.username)
-    ),
-
-    createRow(
-      "URLs",
-      items.map((item) => item.login?.uris),
-      showDetails ? showValue : getDomains
-    ),
-
-    createRow(
-      "Password",
-      items.map((item) => item.login?.password),
-      showDetails ? showValue : () => "Password",
-      !showDetails
-    ),
-
-    createRow(
-      "TOTP",
-      group.entries.map((entry) => {
-        return entry.hasTotp
-          ? entry.item.login?.totp
-          : null;
-      }),
-      () => "Configured",
-      true
-    ),
-
-    createRow(
-      "Passkeys",
-      items.map((item) => {
-        const credentials = item.login?.fido2Credentials;
-
-        return Array.isArray(credentials)
-          ? credentials.length
-          : 0;
-      }),
-      (value) => {
-        return value === 0
-          ? "None"
-          : `${value} passkeys`;
-      }
-    ),
-
-    createRow(
-      "Notes",
-      items.map((item) => item.notes),
-      showDetails ? showValue : () => "Present",
-      !showDetails
-    ),
-
-    createRow(
-      "Custom fields",
-      items.map((item) => item.fields),
-      showDetails ? showValue : getCount,
-      !showDetails
-    ),
-
-    createRow(
-      "Password history",
-      items.map((item) => item.passwordHistory),
-      showDetails ? showValue : getCount,
-      !showDetails
-    ),
-
-    createRow(
-      "Favorite",
-      items.map((item) => item.favorite ?? false),
-      (value) => {
-        return value ? "Yes" : "No";
-      }
-    ),
-
-    createRow(
-      "Created",
-      items.map((item) => item.creationDate),
-      getDate
-    ),
-
-    revisionRow,
-  ];
-}
-
-function getReason(group: DuplicateGroup): string {
-  const similar = group.matches
-    .filter((match) => {
-      return match.domain.type === "similar-domain";
-    })
-    .map((match) => match.domain.commonText);
-
-  return similar.length === 0
-    ? "Same domain"
-    : `Similar domains · ${[...new Set(similar)].join(", ")}`;
-}
-
-// Sort groups without modifying the original array.
-function sortGroups(
-  groups: DuplicateGroup[],
-  sortOrder: SortOrder
-): DuplicateGroup[] {
-  return [...groups].sort((a, b) => {
-    const nameA = a.entries[0]?.item.name ?? "";
-    const nameB = b.entries[0]?.item.name ?? "";
-
-    const nameOrder = nameA.localeCompare(nameB);
-
-    switch (sortOrder) {
-      case "desc":
-        return (
-          b.entries.length -
-          a.entries.length ||
-          nameOrder
-        );
-
-      case "asc":
-        return (
-          a.entries.length -
-          b.entries.length ||
-          nameOrder
-        );
-
-      case "name":
-        return nameOrder;
-    }
-  });
-}
-
-// Accordion panels only mount their comparison cards when opened.
-function ComparisonCards({ group, showDetails }: { group: DuplicateGroup; showDetails: boolean }) {
-  const rows = getRows(group, showDetails);
-  const recentItems = getRecentItems(group);
-  return (
-    <ScrollArea className="w-full min-w-0">
-      <div className="flex w-max items-stretch gap-3 pb-4">
-        {group.entries.map((entry, position) => {
-          const isRecent =
-            recentItems.has(entry.index);
-
-          return (
-            <Card
-              key={entry.index}
-              className={`w-72 shrink-0 gap-2 py-3 ${
-                isRecent
-                  ? "border-green-500/50"
-                  : ""
-              }`}
-            >
-              <CardHeader className="px-3">
-                <div className="flex h-20 flex-col gap-1">
-                  <CardTitle
-                    className="truncate text-sm"
-                    title={entry.item.name}
-                  >
-                    {entry.item.name}
-                  </CardTitle>
-
-                  <ItemBadges entry={entry} isRecent={isRecent} />
-                </div>
-              </CardHeader>
-
-              <CardContent className="px-0">
-                <Table className="table-fixed">
-                  <TableBody>
-                    {rows.map((row) => {
-                      const recentRevision =
-                        row.name === "Last modified" &&
-                        isRecent;
-
-                      return (
-                        <TableRow
-                          key={row.name}
-                          className={
-                            recentRevision
-                              ? "bg-green-500/10 hover:bg-green-500/15"
-                              : row.different
-                                ? "bg-amber-500/10 hover:bg-amber-500/15"
-                                : ""
-                          }
-                        >
-                          <TableCell className="p-2">
-                            <div className="flex h-16 flex-col gap-1">
-                              <span className="text-xs text-muted-foreground">
-                                {row.name}
-                              </span>
-
-                              <div
-                                className={`min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all text-sm ${
-                                  recentRevision
-                                    ? "font-medium text-green-600 dark:text-green-400"
-                                    : ""
-                                }`}
-                              >
-                                {row.values[position]}
-                              </div>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </CardContent>
-
-              <CardFooter className="mt-auto px-3">
-                <OpenInBitwardenButton itemId={entry.item.id} className="w-full" />
-              </CardFooter>
-            </Card>
-          );
-        })}
+function FieldValues({ values, name, login, id, reveal }: {
+  values: CellValue[]; name: string; login: string; id: string; reveal: Reveal;
+}) {
+  return values.map(({ label, detail }, i) => {
+    if (detail == null) return <span key={i}>{label}</span>;
+    const fieldId = `${id}-${i}`;
+    const visible = reveal.active === fieldId;
+    const description = `${name.toLowerCase()} for ${login}${values.length > 1 ? `, entry ${i + 1}` : ""}`;
+    return (
+      <div className="flex items-start justify-between gap-1" key={fieldId}>
+        <span className="min-w-0 whitespace-pre-wrap py-0.5 [overflow-wrap:anywhere]">
+          {visible ? (typeof detail === "string" ? detail : JSON.stringify(detail, null, 2)) : label}
+        </span>
+        <Button
+          size="icon-xs" variant="ghost" className="text-muted-foreground"
+          aria-label={`${visible ? "Hide" : "Reveal"} ${description}`}
+          title={visible ? "Hide now" : `Reveal for ${revealSeconds} seconds`}
+          onClick={() => reveal.toggle(fieldId)}
+          onBlur={reveal.hide}
+        >
+          {visible ? <EyeOff /> : <Eye />}
+        </Button>
       </div>
+    );
+  });
+}
 
-      <ScrollBar orientation="horizontal" />
-    </ScrollArea>
+function Comparison({ group, differences, reveal }: {
+  group: DuplicateGroup; differences: boolean; reveal: Reveal;
+}) {
+  const { isDemo } = useJsonImported();
+  const rows = useMemo(() => comparisonRows(group, differences), [group, differences]);
+  const latest = useMemo(() => getRecentItems(group), [group]);
+  const entries = group.entries;
+  const showLinks = !isDemo && entries.some(({ item }) => isValidId(item.id));
+  return (
+    <div className="comparison-scroll" role="region" aria-label="Login comparison" tabIndex={0}>
+      <table className="comparison" style={{ minWidth: `${8 + 12.5 * entries.length}rem` }}>
+        <thead>
+          <tr>
+            <th scope="col">Login</th>
+            {entries.map(entry => (
+              <th scope="col" key={entry.index}>
+                <div className="flex flex-col gap-1">
+                  {entry.item.name}
+                  <LoginIndicators entry={entry} latest={latest.size < entries.length && latest.has(entry.index)} />
+                </div>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={row.name} data-different={row.different}>
+              <th scope="row">
+                {row.name}
+                {row.different && <span className="sr-only"> differs</span>}
+              </th>
+              {entries.map(({ item, index }, i) => (
+                <td key={index}>
+                  <div className="max-h-40 overflow-auto">
+                    <FieldValues values={row.cells[i]} name={row.name} login={item.name}
+                      id={`${index}-${row.name}`} reveal={reveal} />
+                  </div>
+                </td>
+              ))}
+            </tr>
+          ))}
+          {!rows.length && (
+            <tr><td colSpan={entries.length + 1}>All compared fields match.</td></tr>
+          )}
+        </tbody>
+        {showLinks && (
+          <tfoot>
+            <tr>
+              <th scope="row">Bitwarden</th>
+              {entries.map(entry => (
+                <td key={entry.index}><OpenInBitwardenButton itemId={entry.item.id} /></td>
+              ))}
+            </tr>
+          </tfoot>
+        )}
+      </table>
+    </div>
   );
 }
 
-export default function DuplicatesPage({ groups }: { groups: DuplicateGroup[] }) {
-  const {
-    decryptedVault,
-    hasChanges,
-    changeCount,
-    removedItemCount,
-  } = useJsonImported();
+function Groups({ groups, differences, active }: {
+  groups: DuplicateGroup[]; differences: boolean; active: boolean;
+}) {
+  const reveal = useTimedReveal();
+  const { hide } = reveal;
+  useEffect(() => { hide(); }, [active, differences, groups, hide]);
 
-  const [sortOrder, setSortOrder] =
-    useState<SortOrder>("desc");
+  return (
+    <Accordion multiple className="gap-3" onValueChange={hide}>
+      {groups.map(group => (
+        <AccordionItem key={group.id} value={String(group.id)}
+          className="min-w-0 overflow-hidden rounded-xl border bg-card">
+          <AccordionTrigger className="min-w-0 items-center gap-3 px-4 py-3 hover:bg-muted/40 hover:no-underline">
+            <span className="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere]">
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-semibold">{group.entries[0].item.name}</span>
+                <span className="font-normal text-muted-foreground">{group.entries.length} logins</span>
+                {(group.hasTotp || group.hasPasskey) && (
+                  <ShieldCheck className="size-4 text-amber-700 dark:text-amber-300" aria-label="Protected login" />
+                )}
+              </span>
+              <span className="text-xs font-normal text-muted-foreground">{group.username} · {reason(group)}</span>
+            </span>
+          </AccordionTrigger>
 
-  const [search, setSearch] =
-    useState("");
+          <AccordionContent className="min-w-0 pb-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5">
+              <span className={`inline-flex items-center gap-2 text-sm font-medium ${group.passwordStatus === "match"
+                ? "text-emerald-700 dark:text-emerald-300" : "text-amber-800 dark:text-amber-300"}`}>
+                {group.passwordStatus === "match" ? <CircleCheck className="size-4" /> : <TriangleAlert className="size-4" />}
+                {passwordLabels[group.passwordStatus]}
+              </span>
+              <JoinDuplicatesDialog group={group} />
+            </div>
+            <Comparison group={group} differences={differences} reveal={reveal} />
+          </AccordionContent>
+        </AccordionItem>
+      ))}
+    </Accordion>
+  );
+}
 
-  // Comparison state belongs to a specific vault snapshot.
-  const [comparisonState, setComparisonState] =
-    useState<ComparisonState>(() => {
-      return {
-        vault: decryptedVault,
-        version: 0,
-        visibleDetails: new Set(),
-      };
+export default function DuplicatesPage({ groups, active }: { groups: DuplicateGroup[]; active: boolean }) {
+  const { changeCount } = useJsonImported();
+  const [sort, setSort] = useState("desc");
+  const [search, setSearch] = useState("");
+  const [differences, setDifferences] = useState(false);
+
+  const visibleGroups = useMemo(() => {
+    const matches = groups.filter(group => group.entries.some(entry => matchesSearch(entry.item, search)));
+    return matches.sort((a, b) => {
+      const bySize = a.entries.length - b.entries.length;
+      const order = sort === "desc" ? -bySize : sort === "asc" ? bySize : 0;
+      return order || a.entries[0].item.name.localeCompare(b.entries[0].item.name);
     });
-
-  // Reset sensitive UI state whenever the working vault changes.
-  if (comparisonState.vault !== decryptedVault) {
-    setComparisonState({
-      vault: decryptedVault,
-      version: comparisonState.version + 1,
-      visibleDetails: new Set(),
-    });
-  }
-
-  // Sort without repeating duplicate detection.
-  const sortedGroups = useMemo(() => {
-    return sortGroups(groups, sortOrder);
-  }, [groups, sortOrder]);
-
-  // Preserve complete duplicate groups when searching.
-  const filteredGroups = useMemo(() => {
-    return sortedGroups.filter((group) => {
-      return group.entries.some((entry) => {
-        return matchesSearch(entry.item, search);
-      });
-    });
-  }, [sortedGroups, search]);
-
-  function changeSortOrder(value: unknown) {
-    if (
-      value === "desc" ||
-      value === "asc" ||
-      value === "name"
-    ) {
-      setSortOrder(value);
-    }
-  }
-
-  function clearSearch() {
-    setSearch("");
-  }
-
-  function toggleDetails(id: number) {
-    setComparisonState((previous) => {
-      if (previous.vault !== decryptedVault) {
-        return previous;
-      }
-
-      const details = new Set(
-        previous.visibleDetails
-      );
-
-      if (details.has(id)) {
-        details.delete(id);
-      } else {
-        details.add(id);
-      }
-
-      return {
-        ...previous,
-        visibleDetails: details,
-      };
-    });
-  }
-
-  // Statistics represent the current working vault.
-  const totalItems =
-    decryptedVault?.items.length ?? 0;
-
-  const totalDuplicates = groups.reduce((total, group) => {
-    return total + group.entries.length - 1;
-  }, 0);
-
-  const totalWithoutDuplicates =
-    totalItems - totalDuplicates;
-
-  const reductionPercentage =
-    totalItems > 0
-      ? (totalDuplicates / totalItems) * 100
-      : 0;
-
-  if (!decryptedVault) {
-    return null;
-  }
+  }, [groups, search, sort]);
+  const { related, protectedCount } = countLogins(visibleGroups);
+  const count = visibleGroups.length;
 
   return (
     <section className="min-w-0 space-y-4">
-
-      {/* Local modifications notice */}
-      {hasChanges && (
-        <div className="flex items-start gap-3 rounded-lg border border-blue-500/30 bg-blue-500/5 p-3">
-          <Info className="mt-0.5 size-4 shrink-0 text-blue-500" />
-
-          <div className="space-y-1">
-            <p className="text-sm font-medium text-blue-600 dark:text-blue-400">
-              Viewing modified vault
-            </p>
-
-            <p className="text-xs text-muted-foreground">
-              {changeCount} local{" "}
-              {changeCount === 1 ? "change" : "changes"}
-              {" · "}
-              {removedItemCount} items removed.
-              Your original JSON and online Bitwarden vault
-              remain unchanged.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Working vault statistics */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Card className="gap-2">
-          <CardHeader>
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Total items
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent>
-            <span className="text-3xl font-semibold tabular-nums">
-              {totalItems}
-            </span>
-          </CardContent>
-        </Card>
-
-        <Card className="gap-2">
-          <CardHeader>
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Potential duplicates
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent>
-            <span className="text-3xl font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-              {totalDuplicates}
-            </span>
-          </CardContent>
-        </Card>
-
-        <Card className="gap-2">
-          <CardHeader>
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Estimated remaining
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent>
-            <div className="text-3xl font-semibold tabular-nums">
-              {totalWithoutDuplicates}
-            </div>
-
-            <p className="mt-1 text-xs text-green-600 dark:text-green-400">
-              {reductionPercentage.toFixed(1)}%
-              potential further reduction
-            </p>
-          </CardContent>
-        </Card>
+      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+        <h2 className="font-semibold text-foreground">{count} duplicate {count === 1 ? "group" : "groups"}</h2>
+        {count > 0 && <>
+          <span>·</span>
+          <span>{related} related logins</span>
+          <span className="inline-flex items-center gap-1.5" title="Logins with TOTP or passkeys">
+            <ShieldCheck className="size-4" /> {protectedCount} protected {protectedCount === 1 ? "login" : "logins"}
+          </span>
+        </>}
       </div>
-
-      {/* Search and sorting */}
       <div className="flex flex-wrap items-center gap-3">
-        <SearchInput
-          className="min-w-48 flex-1"
-          label="Search duplicates"
-          placeholder="Search duplicates..."
-          value={search}
-          onChange={setSearch}
-        />
-
-        <Select
-          items={sortOptions}
-          value={sortOrder}
-          onValueChange={changeSortOrder}
-        >
-          <SelectTrigger
-            className="w-48"
-            aria-label="Sort duplicate groups"
-          >
-            <SelectValue />
-          </SelectTrigger>
-
+        <SearchInput className="min-w-48 flex-1 rounded-lg bg-card" label="Search duplicates" placeholder="Search duplicates…"
+          value={search} onChange={setSearch} />
+        <Select items={sortOptions} value={sort} onValueChange={value => value && setSort(value)}>
+          <SelectTrigger className="w-48 bg-card" aria-label="Sort duplicate groups"><SelectValue /></SelectTrigger>
           <SelectContent>
-            {sortOptions.map((option) => {
-              return (
-                <SelectItem
-                  key={option.value}
-                  value={option.value}
-                >
-                  {option.label}
-                </SelectItem>
-              );
-            })}
+            {sortOptions.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
           </SelectContent>
         </Select>
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <Checkbox checked={differences} onCheckedChange={value => setDifferences(value === true)} />
+          Only differences
+        </label>
       </div>
 
-      {/* Empty results */}
-      {filteredGroups.length === 0 && (
-        <div className="flex flex-col items-center gap-3 py-8">
-          <p className="text-center text-muted-foreground">
-            {search.trim()
-              ? "No matching duplicate groups."
-              : "No potential duplicates found."}
-          </p>
-
-          {search.trim() && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={clearSearch}
-            >
-              Clear search
-            </Button>
-          )}
+      {count === 0 && (
+        <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
+          {search.trim() ? "No matching duplicate groups." : "No potential duplicates found."}
+          {search.trim() && <Button variant="outline" size="sm" onClick={() => setSearch("")}>Clear search</Button>}
         </div>
       )}
 
-      {/* Reset accordions and dialogs when the vault changes. */}
-      <Accordion
-        key={comparisonState.version}
-        multiple
-        className="space-y-2"
-      >
-        {filteredGroups.map((group) => {
-          const showDetails =
-            comparisonState.visibleDetails.has(group.id);
-
-          return (
-            <AccordionItem
-              key={group.id}
-              value={String(group.id)}
-              className="min-w-0 overflow-hidden rounded-lg border bg-card px-4"
-            >
-              <AccordionTrigger>
-                <span className="flex flex-1 flex-col gap-1 text-left">
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold">
-                      {group.entries[0]?.item.name}
-                    </span>
-
-                    <span className="text-muted-foreground">
-                      {group.entries.length} items
-                    </span>
-
-                    {(group.hasTotp || group.hasPasskey) && (
-                      <Badge
-                        variant="outline"
-                        className="text-amber-600 dark:text-amber-400"
-                      >
-                        Protected
-                      </Badge>
-                    )}
-                  </span>
-
-                  <span className="text-xs text-muted-foreground">
-                    {group.username} · {getReason(group)}
-                  </span>
-                </span>
-              </AccordionTrigger>
-
-              <AccordionContent className="min-w-0 space-y-3">
-
-                {/* Comparison toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span
-                    className={`text-sm ${
-                      group.passwordStatus === "different"
-                        ? "text-amber-600 dark:text-amber-400"
-                        : group.passwordStatus === "match"
-                          ? "text-green-600 dark:text-green-400"
-                          : "text-muted-foreground"
-                    }`}
-                  >
-                    {passwordLabels[group.passwordStatus]}
-                  </span>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        toggleDetails(group.id);
-                      }}
-                    >
-                      {showDetails
-                        ? "Hide details"
-                        : "Reveal details"}
-                    </Button>
-
-                    <JoinDuplicatesDialog group={group} />
-                  </div>
-                </div>
-
-                {/* Side-by-side comparison */}
-                <ComparisonCards group={group} showDetails={showDetails} />
-              </AccordionContent>
-            </AccordionItem>
-          );
-        })}
-      </Accordion>
+      {/* Each join, undo or reset invalidates the current comparison and any open plan. */}
+      <Groups key={changeCount} groups={visibleGroups} active={active} differences={differences} />
     </section>
   );
 }

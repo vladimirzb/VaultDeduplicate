@@ -1,0 +1,296 @@
+# Developer guide
+
+[Back to Vault Deduplicate](../README.md) · [Run and test](#development-and-testing) · [Architecture](#architecture) · [Matching](#duplicate-detection) · [Joins](#manual-and-automatic-joining) · [Security](#security-and-limitations) · [Releases](#releases)
+
+Vault Deduplicate uses Electron, React and TypeScript. Run the built-in demo to explore the review and export flows without using real credentials.
+
+## Development and testing
+
+Use Node.js 24.22.2 to match CI. The app needs a desktop session and the system libraries required by Electron.
+
+```bash
+cd VaultDeduplicate
+npm ci
+npm test
+npm run dev
+```
+
+`npm run dev` compiles both TypeScript targets, builds the UI with Vite and launches Electron. Restart after editing. `npm run build` compiles without opening a window.
+
+On NixOS, `npm run dev` uses `nix-build` to get the matching Electron major version from `<nixpkgs>` with its GTK libraries. The first run may download the package. If you already have a compatible Electron, set `ELECTRON_OVERRIDE_DIST_PATH` to the directory containing its executable. Release builds still use the version pinned in `package.json`.
+
+### Build installers
+
+Use `npm run pack` for an unpacked application or `npm run dist` to build the configured installers for the current platform. Outputs go in `VaultDeduplicate/release/`. Both commands disable publishing.
+
+Linux release builds need RPM tools, Flatpak and Flatpak Builder. Configure Flathub for the build user to fetch the Freedesktop 26.08 runtime and Electron BaseApp. The [electron-builder Flatpak target](https://www.electron.build/v26/docs/flatpak/) packages the Electron app directory directly into a single `.flatpak` bundle for GitHub Releases.
+
+```bash
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+npm run dist -- --linux flatpak --x64
+```
+
+### Test an export in Bitwarden
+
+1. In a dedicated Bitwarden test account, create synthetic logins, custom fields, a folder, a secure note, and other supported items you want to verify. Use reserved domains and fictional credentials. Export a password-protected JSON file.
+2. Import it into Vault Deduplicate. Check the initial counts, make a known change, and export to a new file with a different password.
+3. Import the result into a separate empty Bitwarden test vault. Verify the expected surviving names, folder assignments, URI strings and match rules, notes, custom fields, and any authentication metadata covered by the fixture. Compare fields and counts with the expected fixture and retain the original test backup.
+4. On each target platform, also exercise cancellation, existing destinations, closing with unsaved work, and keyboard navigation through the packaged dialogs.
+
+The automated tests cover a fixed PBKDF2 fixture, tampering, input bounds, field preservation, URL scope, joins, snapshot tracking, local asset and link restrictions, and overwrite protection. A separate Node crypto implementation authenticates and decrypts newly exported Argon2id files. The account test above remains a separate release check.
+
+## Architecture
+
+The React renderer handles search, comparison, merging and undo. Electron loads the built UI from `vault://app/index.html` in a sandboxed window. Development uses the same local origin and security policy as a packaged build.
+
+```mermaid
+flowchart LR
+    File["Selected encrypted JSON"] --> UI["React renderer<br/>Editing session"]
+    UI <-->|"Typed methods"| Bridge["Isolated preload"]
+    Bridge <-->|"Validated IPC"| Main["Electron main process"]
+    Main <-->|"One operation at a time"| Worker["Temporary worker<br/>Bitwarden SDK · WebAssembly"]
+    Main -->|Native save dialog| Save["New encrypted JSON"]
+    Main -->|Confirmed item ID| Browser["System browser"]
+```
+
+## Project structure
+
+Paths below are relative to [VaultDeduplicate/](../VaultDeduplicate/).
+
+| File | Responsibility |
+| --- | --- |
+| [electron/main.ts](../VaultDeduplicate/electron/main.ts) | Window, in-memory session, IPC sender checks, dialogs and browser handoff |
+| [electron/policy.ts](../VaultDeduplicate/electron/policy.ts) | Local asset allowlist, content security policy and Bitwarden URL construction |
+| [electron/preload.cts](../VaultDeduplicate/electron/preload.cts) | Exposes decrypt, export, open item and zoom through the isolated bridge |
+| [electron/vault.ts](../VaultDeduplicate/electron/vault.ts) | Shared vault types, runtime checks and bridge contract |
+| [electron/operations.ts](../VaultDeduplicate/electron/operations.ts) | Input bounds and worker lifetime |
+| [electron/worker.ts](../VaultDeduplicate/electron/worker.ts) and [crypto.ts](../VaultDeduplicate/electron/crypto.ts) | Key derivation and authenticated encryption |
+| [electron/save.ts](../VaultDeduplicate/electron/save.ts) | Exclusive creation of encrypted exports |
+| [src/main.tsx](../VaultDeduplicate/src/main.tsx) and [App.tsx](../VaultDeduplicate/src/App.tsx) | Theme, zoom, close guard, import, unlock and demo |
+| [src/context](../VaultDeduplicate/src/context) | Vault snapshots, undo and export status |
+| [src/lib/vault](../VaultDeduplicate/src/lib/vault) | Duplicate detection, URL matching, join plans, search and synthetic demo data |
+| [src/pages](../VaultDeduplicate/src/pages) and [src/components/dialogs](../VaultDeduplicate/src/components/dialogs) | Item review, comparison, joins and export |
+| [electron-builder.yml](../VaultDeduplicate/electron-builder.yml) | Package targets, Electron fuses, application ID and Flatpak permissions |
+
+### Code dependencies
+
+Arrows point from a source file to a runtime dependency. Both vault pages use `searchVault.ts` for filtering, and `CompareJsonDialog.tsx` uses jsdiff's `diffLines()`. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
+
+```mermaid
+flowchart TB
+    subgraph React["React source dependencies"]
+        Main["main.tsx<br/>Bootstrap"]
+        App["App.tsx<br/>Import and navigation"]
+        Ctx["jsonImportedContext.tsx<br/>Vault state"]
+        Vault["VaultPage.tsx<br/>Vault list and deferred duplicate view"]
+        Dup["DuplicatesPage.tsx<br/>Duplicate review"]
+        Join["JoinDuplicatesDialog.tsx<br/>Join review"]
+        Compare["CompareJsonDialog.tsx<br/>JSON diff"]
+        Export["ExportVaultDialog.tsx<br/>Native export request"]
+        Demo["demoVault.ts<br/>Shared synthetic vault"]
+
+        Main --> App
+        Main -->|Mounts provider| Ctx
+        App --> Vault & Demo
+        Vault -->|First visit| Dup
+        Vault --> Compare & Export
+        Dup --> Join
+    end
+```
+
+```mermaid
+flowchart TB
+    subgraph Logic["Vault logic dependencies"]
+        View["VaultPage.tsx<br/>Deferred duplicate scan"]
+        JoinUI["JoinDuplicatesDialog.tsx<br/>Join review"]
+        Find["findDuplicates.ts<br/>Duplicate detection"]
+        Apply["applyJoin.ts<br/>Automatic preview"]
+        Plan["joinDuplicates.ts<br/>Join planning and URL scope"]
+
+        View --> Find
+        JoinUI --> Apply & Plan
+        Apply -->|Regenerates plan| Plan
+        Plan -->|Shares public/private suffix parsing| Find
+    end
+```
+
+## Duplicate detection
+
+`findDuplicates.ts` considers non-deleted login items (`type === 1`) with non-blank usernames. It groups them by the original, case-sensitive username and normalizes repeated URLs once per scan. The duplicate page defers its first scan until you open it. Each group renders its comparison table on expansion.
+
+[`compareLogins.ts`](../VaultDeduplicate/src/lib/vault/compareLogins.ts) counts the groups’ related logins and counts each login with TOTP or passkeys once as protected. **Only differences** compares the original field values before formatting and masking them. Two URLs on the same host can differ in their match rules or paths.
+
+```mermaid
+flowchart TD
+    Working["Current decrypted vault<br/>Input snapshot"]
+    subgraph Detection["findDuplicates.ts · Duplicate detection"]
+        Group["Filter active logins with non-blank usernames<br/>Group by exact, case-sensitive username"]
+        Normalize["Normalize each distinct URL in eligible groups<br/>tldts JavaScript library · parse()"]
+        Pair["Compare each pair within a username group<br/>Prefer an exact domain match, otherwise use the best qualifying fuzzy match"]
+        Connected["Record edges for matching pairs<br/>Keep connected components of at least two items"]
+        Annotate["Add password status and TOTP/passkey indicators"]
+        Group --> Normalize --> Pair --> Connected --> Annotate
+    end
+    Working --> Group
+    Annotate --> Output["DuplicateGroup array<br/>Detection result supplied to DuplicatesPage.tsx"]
+```
+
+- An **exact match** uses the same registrable domain, such as `help.steampowered.com` and `store.steampowered.com`.
+- A **fuzzy match** needs a run of at least five consecutive characters covering at least 35% of the shorter domain label. For example, `steampowered.com` and `steamcommunity.com` share `steam`.
+- **URL normalization** handles HTTP(S) addresses, supported addresses without a scheme and public and private suffixes. It skips IP addresses, embedded credentials and unrecognized suffixes. Fuzzy matching also skips Punycode labels.
+
+Exact matches take priority across URL pairs. Groups are transitive. If A matches B and B matches C, all three appear together even if A and C have no direct match. Password status is calculated after grouping, not used as the grouping criterion.
+
+## Manual and automatic joining
+
+The dialog has three steps. **Select** builds a read-only `JoinPlan` with `generateJoinPlan()`. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and removal candidates. In automatic mode, `prepareAutomaticJoin()` calculates the exact changes for the pinned summary. **Confirm** displays that same preview. Going back clears the final confirmation. Returning to selection also clears URL approvals.
+
+```mermaid
+flowchart TD
+    Selection["JoinDuplicatesDialog.tsx<br/>User selects a main item, source items and URLs"]
+    Plan["joinDuplicates.ts<br/>generateJoinPlan() returns proposed URLs and warnings"]
+    Mode{"JoinDuplicatesDialog.tsx<br/>Mode selected by the user"}
+    Scope["Verify each flagged destination<br/>Review match rules, domain and access"]
+    Manual["Manual review<br/>Copy eligible and verified URLs"]
+    Online["Bitwarden web vault<br/>User edits and tests the entry, then decides whether to delete sources"]
+    Prepare["applyJoin.ts<br/>prepareAutomaticJoin() builds an immutable candidate"]
+    Preview["JoinDuplicatesDialog.tsx<br/>Shows added/skipped URLs and removed/retained sources"]
+    Confirm{"Confirmed exact preview,<br/>with changes and current snapshot?"}
+    Commit["jsonImportedContext.tsx<br/>applyVaultChanges() checks snapshot identity and records undo"]
+    Unchanged["Application state<br/>Working vault stays as-is"]
+
+    Selection --> Plan --> Scope --> Mode
+    Mode -->|Manual| Manual --> Online
+    Mode -->|Automatic| Prepare --> Preview --> Confirm
+    Preview -->|URL verification changes| Prepare
+    Confirm -->|Yes| Commit
+    Confirm -->|No| Unchanged
+```
+
+| Condition | Automatic join behavior |
+| --- | --- |
+| Eligible selected URL | Copy the full record and retain its match rule. Skip identical URL and rule pairs. |
+| New destination or uncertain match scope | Require per-URL verification. This covers fuzzy and transitive matches, unfamiliar auxiliary URLs, unsupported URI forms, and Default, Starts with, Regex and Never match rules. |
+| Different credentials or organizations, or a source with TOTP or passkeys | Require verification for affected new URLs. Keep the source even after verification. |
+| Differences in notes, fields, history or reprompt settings, attachments, or a newer source revision | Preserve the source for review. |
+| Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |
+| Different folder or favorite status | Explain the difference and keep the main item's settings. |
+| Ignored items | Leave untouched. |
+
+Automatic joining transfers URL records. Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a verification checkbox approves only that URL and match-rule pair. Source removal still requires separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
+
+## Vault state and undo
+
+`App.tsx` holds the encrypted input until the vault opens. Closing a vault clears its session from React state. Each session keeps the original snapshot, current working snapshot, undo history and the exact snapshot saved by the last successful export.
+
+```mermaid
+flowchart TD
+    Input["App.tsx<br/>Validated decrypted JSON or demo snapshot"]
+    subgraph State["jsonImportedContext.tsx · Application state"]
+        Init["setDecryptedVault()<br/>Starts a session with empty history"]
+        Original["originalVault<br/>Original decrypted snapshot"]
+        Working["decryptedVault<br/>Current decrypted snapshot"]
+        History["Undo history<br/>Previous working snapshots"]
+        Saved["lastExportedVault<br/>Snapshot recorded after successful export"]
+        Commit["applyVaultChanges()<br/>Accepts a changed candidate for the current snapshot"]
+        Init -->|Stores original| Original
+        Init -->|Uses same initial snapshot| Working
+        Working -->|Supplies current snapshot| Commit
+        Commit -->|Pushes previous working snapshot| History
+        Commit -->|Sets new working snapshot| Working
+        History -->|"undoChange() pops and restores last snapshot"| Working
+        Original -->|"resetVault() restores original and clears history"| Working
+    end
+    Input --> Init
+    Original -->|Original side| Compare["CompareJsonDialog.tsx<br/>Read-only JSON diff"]
+    Working -->|Working side| Compare
+    Working -->|Snapshot captured at submit| Export["ExportVaultDialog.tsx<br/>Encrypted export"]
+    Export -->|Successful native save| Saved
+    Saved -->|Compare against current snapshot| Close["main.tsx<br/>Confirms close when changes are unexported"]
+    Working -->|Current snapshot and export status| Close
+```
+
+Original and working snapshots initially share an object reference. Joins create a new items array and modified item objects while sharing unchanged data. **Never mutate existing snapshot objects in place.** Undo restores the previous working snapshot. Reset restores the original and clears history. Each snapshot change refreshes the open duplicate view and resets expanded groups, revealed details and stale join dialogs. Search and sort preferences are preserved. Close protection compares the current snapshot with the last successful export, or with the original before the first save. A cancelled or failed save leaves that baseline intact.
+
+## JSON comparison
+
+`CompareJsonDialog.tsx` matches entries using object identity or unique Bitwarden IDs, then uses `diffLines()` to compare the full serialized JSON. The original appears on the left, the working version on the right.
+
+| Highlight | Meaning |
+| --- | --- |
+| Red | Removed JSON lines and identified removed item names. |
+| Amber | Modified item names, even when the name itself is unchanged. |
+| Green | Added JSON lines, such as transferred URLs. |
+
+Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. Select one masked line to inspect its value. The comparison is read-only.
+
+[`useTimedReveal`](../VaultDeduplicate/src/components/useTimedReveal.ts) tracks the active field by identifier. Revealing another value replaces it. The 15-second timeout, Escape, window blur and page visibility changes all hide the value.
+
+## Import and export
+
+1. The renderer checks the selected file size and the encrypted JSON envelope. Only the JSON and password cross the bridge. The renderer never supplies a filesystem path.
+2. The main process checks the calling window and frame, input size and password limits. Only one operation can run at a time. A fresh worker validates the envelope and key derivation parameters, authenticates both encrypted strings and checks the decrypted vault structure.
+3. The renderer receives the complete decrypted vault so it can preserve unknown properties across edits. The SDK stays in the worker.
+4. On export the worker validates and encrypts a captured snapshot. The user chooses a new `.json` destination in Electron's native save dialog. The renderer records the snapshot as exported only after a successful save.
+
+### Cryptography
+
+The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk-internal/tree/950fdceb9884ae3f23ee75c769ad7f23f2906ad0) Node WebAssembly bindings. `@bitwarden/sdk-internal` is an internal package pinned to an exact version. Recheck compatibility before upgrading. `PureCrypto` derives the key material and performs authenticated encryption and decryption. The worker expands the material using HKDF-Expand with SHA-256 and Bitwarden's `enc` and `mac` labels.
+
+- Imports support password-protected exports with PBKDF2 or Argon2id and type-2 encrypted strings (AES-256-CBC with HMAC-SHA256).
+- Files are limited to 32 MiB. PBKDF2 allows up to 2 million iterations. Argon2id allows up to 256 MiB, 10 iterations, 8 lanes and 1,024 MiB-passes of combined cost.
+- Exports use a fresh 16-byte salt, a random encrypted validation UUID and Argon2id with 32 MiB, 6 iterations and parallelism 4. Choose a non-blank password of at least 15 characters and at most 4,096 UTF-8 bytes.
+
+## Security and limitations
+
+- The renderer has no Node integration. Context isolation, the Chromium sandbox and web security stay enabled. The preload exposes four specific operations. The main process denies navigation, popups, downloads, clipboard reads and unexpected permissions. Manual joins can copy text to the system clipboard.
+- The custom protocol only serves packaged UI assets. A content security policy with `connect-src 'none'` and a session request filter block renderer network requests. There is no analytics or update client. These restrictions do not impose an OS firewall on the Electron main process or Node workers.
+- The [Flatpak configuration](../VaultDeduplicate/electron-builder.yml#L34-L42) requests Wayland, fallback X11, shared IPC and graphics access. It omits network and home-directory permissions. File selection uses [desktop portals](https://docs.flatpak.org/en/latest/sandbox-permissions.html#portals). For other packages, use OS network controls if you need enforced isolation.
+- **Open in Bitwarden** requires confirmation and opens the system browser at a fixed Bitwarden web vault URL with the selected UUID. The browser runs outside the app's network policy. The demo disables these links.
+- Plaintext snapshots, passwords, undo history, diffs and IPC messages may be present in memory. The worker clears mutable key buffers and exits after each operation. JavaScript strings, garbage collection, swap and crash dumps prevent a guarantee of complete erasure. Clipboard managers may retain copied URLs.
+- Normal saves sync an encrypted temporary file and hard-link it into place without overwriting. Choose a filesystem that supports hard links. Linux document portals grant access to the selected destination, so those saves use exclusive creation directly. Interruption can leave an encrypted temporary file or an incomplete portal export. New files request mode `0600` on Unix. Windows uses the destination ACL.
+- Changes stay local. Normal close requests protect unsaved work, but a forced quit, crash or shutdown can lose it. Keep the original backup and test with synthetic data before using real credentials.
+
+## Releases
+
+**Push a version tag to prepare a draft. Publish it yourself after review.** The [workflow](../.github/workflows/release.yml) uses GitHub’s [branch and tag filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore) to decide when to run.
+
+| Trigger | Result |
+| --- | --- |
+| Pull request, push to `main` or **Run workflow** | Check the version, test and compile on Linux and Windows. No draft is created. |
+| Create a local tag | Nothing runs until you push the tag to GitHub. |
+| Push a `v*` tag | Check the tag and both npm version files, run the tests, build the installers and prepare a draft. A version mismatch stops the run before packaging. |
+| Select **Publish release** in GitHub | Make the reviewed release and its downloads public. |
+
+### Prepare a release
+
+For example, to go from `0.2.2` to `0.2.3`, start on `main` at the repository root. The [npm version command](https://docs.npmjs.com/cli/v11/commands/npm-version/) updates both manifests. Skip this block if the intended version is already committed.
+
+```bash
+npm --prefix VaultDeduplicate version patch --no-git-tag-version
+git add VaultDeduplicate/package.json VaultDeduplicate/package-lock.json
+git commit -m "Prepare v0.2.3"
+git push origin main
+```
+
+Once the checks pass, make sure `HEAD` is the commit you tested. Use the version in its [package.json](../VaultDeduplicate/package.json) with a `v` prefix. Push just that tag.
+
+```bash
+git tag -a v0.2.3 -m "Vault Deduplicate v0.2.3"
+git push origin v0.2.3
+```
+
+Wait for the **tag run** to finish. Open the draft from its summary or [GitHub Releases](https://github.com/vladimirzb/VaultDeduplicate/releases). Check the release notes, test the installers with sample data and review the [third-party notices](../THIRD_PARTY_NOTICES.md), source coverage and signing status. Select **Publish release** when ready.
+
+### What the tag run does
+
+1. **Check the app version.** The tag must match `v<version>` in the tagged commit. The workflow checks both `package.json` and `package-lock.json`.
+2. **Build and test.** Windows and Linux runners install locked dependencies, run the tests and compile the app in parallel. [electron-builder](https://www.electron.build/v26/docs/features/github-actions/) builds NSIS and MSI on Windows, and Flatpak, DEB, RPM and AppImage on Ubuntu. The build jobs use `--publish never` and have read-only repository access.
+3. **Package the source.** A separate job archives the app commit, the pinned Bitwarden SDK source and npm inputs used by the frontend bundle. It includes the license, notices and a list of locked dependencies, including build tools.
+4. **Prepare the draft.** Only this job can write to the repository. It checks for all six installers and the source files, creates `SHA256SUMS.txt`, and confirms the tag still points to the tested commit. It uses [`gh release create --verify-tag --draft`](https://cli.github.com/manual/gh_release_create), uploads the files and verifies their SHA-256 hashes against GitHub’s records.
+
+If an upload fails, [rerun the failed jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) from the original tag run. The workflow reuses the draft, skips matching files and refuses to update a published release. Temporary [Actions artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data) expire after seven days. After that, rerun all jobs to rebuild them. The files attached to the release remain available.
+
+## Further reading
+
+[Bitwarden SDK](https://github.com/bitwarden/sdk-internal) · [Electron security guide](https://www.electronjs.org/docs/latest/tutorial/security) · [electron-builder](https://www.electron.build/) · [React](https://react.dev/) · [Mermaid](https://mermaid.js.org/)

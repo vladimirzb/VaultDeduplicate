@@ -3,10 +3,8 @@ import {
   useContext,
   useState,
   type ReactNode,
-  type Dispatch,
-  type SetStateAction,
 } from "react";
-import type { BitwardenVault, DecryptedVault } from "@/lib/openInBitwarden";
+import type { DecryptedVault } from "@/lib/openInBitwarden";
 
 // Original vault, working vault and previous snapshots.
 type VaultState = {
@@ -32,8 +30,6 @@ export function recordVaultExport(
 
 // Context shared by the application.
 type JsonImportedContext = {
-  jsonImported: BitwardenVault | null;
-  setJsonImported: Dispatch<SetStateAction<BitwardenVault | null>>;
   originalVault: DecryptedVault | null;
   decryptedVault: DecryptedVault | null;
   setDecryptedVault: (vault: DecryptedVault | null, isDemo?: boolean) => void;
@@ -54,7 +50,6 @@ type JsonImportedContext = {
 const jsonImportedContext = createContext<JsonImportedContext | null>(null);
 
 export function JsonImportedProvider({ children }: { children: ReactNode }) {
-  const [jsonImported, setJsonImported] = useState<BitwardenVault | null>(null);
   const [vaultState, setVaultState] = useState<VaultState | null>(null);
   const [exportInProgress, setExportInProgress] = useState(false);
   const originalVault = vaultState?.original ?? null;
@@ -132,8 +127,6 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
   return (
     <jsonImportedContext.Provider
       value={{
-        jsonImported,
-        setJsonImported,
 
         originalVault,
         decryptedVault,

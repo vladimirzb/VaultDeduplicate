@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { argon2Sync, createDecipheriv, createHash, createHmac } from "node:crypto";
+import { mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { runOperation } from "../dist-electron/operations.js";
+import { bitwardenURL, csp, entryURL, localAsset } from "../dist-electron/policy.js";
+import { saveEncrypted } from "../dist-electron/save.js";
+import { MAX_IMPORT_BYTES } from "../dist-electron/vault.js";
+
+const fixture = JSON.parse(await readFile(new URL("./fixtures/pbkdf2.json", import.meta.url), "utf8"));
+const decrypt = (vault, password = "Synthetic import password") =>
+  runOperation({ mode: "decrypt", json: JSON.stringify(vault), password });
+const encrypt = (vault, password = "Synthetic export password 🔑") =>
+  runOperation({ mode: "encrypt", json: JSON.stringify(vault), password });
+
+test("opens the original PBKDF2 fixture with all item fields intact", async () => {
+  const result = await decrypt(fixture);
+  assert.equal(result.ok, true);
+  const { items: [item] } = JSON.parse(result.value);
+  assert.equal(item.name, "Synthetic login");
+  assert.equal(item.notes, "Café Ω");
+  assert.equal(item.syntheticMetadata.preserve, true);
+});
+
+test("rejects a wrong password, tampered ciphertext and unauthenticated formats", async () => {
+  const failure = { ok: false, error: "Incorrect password or damaged export." };
+  assert.deepEqual(await decrypt(fixture, "deliberately wrong"), failure);
+  for (const key of ["data", "encKeyValidation_DO_NOT_EDIT"]) {
+    const damaged = fixture[key].replace(/^(2\.)(.)/, (_, prefix, char) => prefix + (char === "a" ? "b" : "a"));
+    assert.deepEqual(await decrypt({ ...fixture, [key]: damaged }), failure);
+    assert.equal((await decrypt({ ...fixture, [key]: "0.unsafe" })).ok, false);
+  }
+});
+
+test("rejects invalid or expensive KDF parameters before derivation", async () => {
+  const argon = { kdfType: 1, kdfMemory: 64, kdfParallelism: 4, kdfIterations: 3 };
+  for (const params of [
+    { kdfType: 2 }, { kdfIterations: 0 }, { kdfIterations: 2_000_001 },
+    { ...argon, kdfMemory: 257 }, { ...argon, kdfParallelism: 9 },
+    { ...argon, kdfIterations: 11 }, { ...argon, kdfMemory: 256, kdfIterations: 5 },
+    { ...argon, kdfMemory: -1 }, { ...argon, kdfParallelism: null },
+  ]) {
+    const result = await decrypt({ ...fixture, ...params });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /key derivation/);
+  }
+});
+
+test("checks IPC types, import size, export password and nested fields", async () => {
+  for (const password of ["", " ".repeat(15), "x".repeat(14), "é".repeat(2049), {}, null]) {
+    assert.equal((await encrypt({ items: [] }, password)).ok, false);
+  }
+  assert.equal((await decrypt({ ...fixture, salt: "x".repeat(1025) })).ok, false);
+  assert.equal((await decrypt({ ...fixture, passwordProtected: false })).ok, false);
+  assert.equal((await encrypt({ items: [{}] })).ok, false);
+  assert.equal((await encrypt({ items: [], encrypted: true })).ok, false);
+  for (const json of [null, "x".repeat(MAX_IMPORT_BYTES + 1), "invalid private data"]) {
+    const result = await runOperation({ mode: "decrypt", json, password: "test" });
+    assert.equal(result.ok, false);
+    assert.doesNotMatch(result.error, /private data/);
+  }
+});
+
+// Verify the output independently of the SDK and the application's decryption path.
+function readExport(envelope, password) {
+  const { kdfIterations: passes, kdfMemory, kdfParallelism: parallelism } = envelope;
+  const material = argon2Sync("argon2id", {
+    message: Buffer.from(password),
+    nonce: createHash("sha256").update(envelope.salt).digest(),
+    parallelism, passes, memory: kdfMemory * 1024, tagLength: 32,
+  });
+  const expand = (label) => createHmac("sha256", material).update(label + "\x01").digest();
+  function read(value) {
+    assert.ok(value.startsWith("2."));
+    const [iv, ciphertext, mac] = value.slice(2).split("|").map((part) => Buffer.from(part, "base64"));
+    const expected = createHmac("sha256", expand("mac")).update(iv).update(ciphertext).digest();
+    assert.deepEqual(mac, expected);
+    const decipher = createDecipheriv("aes-256-cbc", expand("enc"), iv);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+  }
+  assert.match(read(envelope.encKeyValidation_DO_NOT_EDIT), /^[a-f0-9-]{36}$/);
+  return JSON.parse(read(envelope.data));
+}
+
+test("exports authenticated Argon2id envelopes with fresh salts and preserves unknown fields", async () => {
+  const vault = { items: [{ name: "Private test", type: 1, x: { nested: true } }], extra: "Ω" };
+  const expected = { ...vault, folders: [], encrypted: false };
+  const password = "Synthetic export password 🔑";
+  const result = await encrypt(vault, password);
+  assert.equal(result.ok, true);
+  assert.doesNotMatch(result.value, /Private test/);
+  const envelope = JSON.parse(result.value);
+  assert.equal(envelope.kdfType, 1);
+  assert.deepEqual([envelope.kdfIterations, envelope.kdfMemory, envelope.kdfParallelism], [6, 32, 4]);
+  assert.equal(Buffer.from(envelope.salt, "base64").length, 16);
+  assert.notEqual(JSON.parse((await encrypt(vault)).value).salt, envelope.salt);
+  assert.deepEqual(readExport(envelope, password), expected);
+  assert.deepEqual(JSON.parse((await decrypt(envelope, password)).value), expected);
+});
+
+test("saves one complete private file and never overwrites another destination", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vault-save-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "encrypted.json");
+  const output = JSON.stringify(fixture);
+  assert.equal((await saveEncrypted(join(dir, "wrong.txt"), output)).ok, false);
+  assert.deepEqual(await saveEncrypted(path, output), { ok: true, value: true });
+  assert.match((await saveEncrypted(path, "other")).error, /already exists/);
+  assert.deepEqual(await readdir(dir), ["encrypted.json"]);
+  if (process.platform !== "win32") {
+    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    const link = join(dir, "link.json");
+    await symlink(path, link);
+    assert.equal((await saveEncrypted(link, "other")).ok, false);
+  }
+  assert.equal(await readFile(path, "utf8"), output);
+});
+
+test("allowlists local UI assets and exact Bitwarden item IDs only", () => {
+  assert.match(csp, /connect-src 'none'/);
+  assert.equal(localAsset(entryURL).path, "index.html");
+  assert.equal(localAsset("vault://app/assets/index-123.js").mime, "text/javascript; charset=utf-8");
+  for (const url of [
+    "https://example.com", "file:///private", "vault://other/index.html",
+    "vault://app/assets/../main.js", "vault://app/assets/%2e%2e%2fpreload.js",
+    "vault://app/dist-electron/main.js", "vault://app/index.html?url=https://example.com",
+  ]) assert.equal(localAsset(url), undefined);
+  const id = "00000000-0000-4000-8000-000000000001";
+  assert.equal(bitwardenURL(id), "https://vault.bitwarden.com/#/vault?itemId=" + id + "&action=view");
+  for (const input of [id + "&action=edit", "javascript:alert(1)", null, {}, [id], id + "\n"]) {
+    assert.equal(bitwardenURL(input), undefined);
+  }
+});

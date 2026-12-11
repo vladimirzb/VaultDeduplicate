@@ -3,8 +3,6 @@ import { useMemo, useState } from "react";
 import {
   GitCompare,
   ShieldAlert,
-  Eye,
-  EyeOff,
   Trash2,
   FilePen,
 } from "lucide-react";
@@ -14,9 +12,9 @@ import { diffLines } from "diff";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault, VaultItem } from "@/lib/openInBitwarden";
 
+import { useTimedReveal, revealSeconds } from "@/components/useTimedReveal";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Badge } from "@/components/ui/badge";
 
 import {
   Dialog,
@@ -552,7 +550,7 @@ function ChangedItems({
 function ChangesSummary({ changes }: { changes: ItemChanges }) {
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-2 gap-2.5">
         <ChangedItems change="removed" items={changes.removed} />
         <ChangedItems change="modified" items={changes.modified} />
       </div>
@@ -572,12 +570,14 @@ function ChangesSummary({ changes }: { changes: ItemChanges }) {
 function JsonCell({
   line,
   hiddenLines,
-  showValues,
+  reveal,
+  side,
   names,
 }: {
   line: JsonLine | null;
   hiddenLines: string[];
-  showValues: boolean;
+  reveal: ReturnType<typeof useTimedReveal>;
+  side: "original" | "modified";
   names: Map<number, ItemState>;
 }) {
   if (!line) {
@@ -603,10 +603,10 @@ function JsonCell({
       "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300";
   }
 
-  const text =
-    showValues || isItemName
-      ? line.text
-      : hiddenLines[line.number - 1] ?? hiddenValue;
+  const id = `${side}-${line.number}`;
+  const visible = reveal.active === id;
+  const masked = hiddenLines[line.number - 1] ?? hiddenValue;
+  const canReveal = !isItemName && masked !== line.text;
 
   return (
     <td className={`border-r align-top ${style}`}>
@@ -632,7 +632,15 @@ function JsonCell({
             isItemName ? "font-semibold" : ""
           }`}
         >
-          {text}
+          {canReveal ? (
+            <button type="button" aria-pressed={visible}
+              className="block max-w-full rounded text-left whitespace-pre-wrap break-all hover:bg-primary/10 focus-visible:outline-2"
+              title={visible ? "Hide value" : `Reveal for ${revealSeconds} seconds`}
+              aria-label={`${visible ? "Hide" : "Reveal"} ${side} value on line ${line.number}`}
+              onClick={() => reveal.toggle(id)} onBlur={reveal.hide}>
+              {visible ? line.text : masked}
+            </button>
+          ) : line.text}
         </pre>
       </div>
     </td>
@@ -647,8 +655,7 @@ function JsonComparison({
   original: DecryptedVault;
   modified: DecryptedVault;
 }) {
-  const [showValues, setShowValues] =
-    useState(false);
+  const reveal = useTimedReveal();
 
   const [onlyChanges, setOnlyChanges] =
     useState(true);
@@ -727,113 +734,43 @@ function JsonComparison({
     result.removed > 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-
-      {/* Item-level summary */}
-      <div className="max-h-[25vh] shrink-0 overflow-y-auto">
-        <ChangesSummary changes={changes} />
-      </div>
-
-      {/* Comparison controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge
-            variant="outline"
-            className="border-green-500/30 text-green-600 dark:text-green-400"
-          >
-            +{result.added} lines
-          </Badge>
-
-          <Badge
-            variant="outline"
-            className="border-red-500/30 text-red-600 dark:text-red-400"
-          >
-            -{result.removed} lines
-          </Badge>
+    <div className="json-comparison flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3 text-xs font-medium tabular-nums">
+          <span className="text-emerald-700 dark:text-emerald-300">+{result.added} lines</span>
+          <span className="text-destructive">−{result.removed} lines</span>
         </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={onlyChanges}
-              onCheckedChange={(checked) => {
-                setOnlyChanges(checked === true);
-              }}
-            />
-
-            Only changes
-          </label>
-
-          <Button
-            variant="outline"
-            size="sm"
-            aria-pressed={showValues}
-            onClick={() => {
-              setShowValues(
-                (previous) => !previous
-              );
-            }}
-          >
-            {showValues ? (
-              <>
-                <EyeOff className="size-4" />
-                Hide values
-              </>
-            ) : (
-              <>
-                <Eye className="size-4" />
-                Reveal JSON values
-              </>
-            )}
-          </Button>
-        </div>
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <Checkbox checked={onlyChanges} onCheckedChange={checked => {
+            reveal.hide();
+            setOnlyChanges(checked === true);
+          }} />
+          Only changes
+        </label>
       </div>
 
-      {/* Color legend */}
-      <div className="flex flex-wrap items-center gap-4 text-xs">
-        <span className="flex items-center gap-1.5">
-          <span className="size-2 rounded-full bg-red-500" />
-
-          Removed
-        </span>
-
-        <span className="flex items-center gap-1.5">
-          <span className="size-2 rounded-full bg-amber-500" />
-
-          Modified item
-        </span>
-
-        <span className="flex items-center gap-1.5">
-          <span className="size-2 rounded-full bg-green-500" />
-
-          Added
-        </span>
-      </div>
-
-      {/* Sensitive data notice */}
-      <div className="flex items-start gap-2 rounded-md border bg-muted/30 p-3">
-        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-500" />
-
-        <p className="text-xs text-muted-foreground">
-          {showValues
-            ? "Sensitive vault values are currently visible, including passwords, TOTP secrets and passkey data."
-            : "Item names are visible. Other scalar JSON values are hidden for privacy. Highlighting reflects the actual differences."}
+      <div className="flex shrink-0 items-start gap-2 text-xs text-muted-foreground">
+        <ShieldAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+        <p>
+          {reveal.active
+            ? "One sensitive value is visible. Select it again or press Escape to hide it."
+            : `Item names are visible. Select a masked line to reveal one value for ${revealSeconds} seconds.`}
         </p>
       </div>
 
-      {!hasDifferences ? (
-        <div className="flex flex-1 items-center justify-center rounded-lg border p-6">
-          <p className="text-sm text-muted-foreground">
-            Both JSON documents are identical.
-          </p>
+      {/* Scrolling the summary and diff together keeps the table accessible on short displays. */}
+      <div className="min-h-0 flex-1 overflow-auto rounded-lg border" tabIndex={0}
+        role="region" aria-label="JSON comparison">
+        <div className="p-2.5">
+          <ChangesSummary changes={changes} />
         </div>
-      ) : (
-        /* One scroll container keeps both sides aligned. */
-        <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+        {!hasDifferences ? (
+          <p className="p-5 text-center text-muted-foreground">Both JSON documents are identical.</p>
+        ) : (
           <table className="w-full table-fixed border-collapse">
             <thead className="sticky top-0 z-10">
               <tr>
-                <th className="w-1/2 border-b border-r bg-muted px-3 py-3 text-left">
+                <th className="w-1/2 border-y border-r bg-muted px-3 py-2 text-left">
                   <p className="font-medium">
                     Original JSON
                   </p>
@@ -843,7 +780,7 @@ function JsonComparison({
                   </p>
                 </th>
 
-                <th className="w-1/2 border-b bg-muted px-3 py-3 text-left">
+                <th className="w-1/2 border-y bg-muted px-3 py-2 text-left">
                   <p className="font-medium">
                     Modified JSON
                   </p>
@@ -878,14 +815,14 @@ function JsonComparison({
                     <JsonCell
                       line={row.original}
                       hiddenLines={hiddenOriginalLines}
-                      showValues={showValues}
+                      side="original" reveal={reveal}
                       names={originalNames}
                     />
 
                     <JsonCell
                       line={row.modified}
                       hiddenLines={hiddenModifiedLines}
-                      showValues={showValues}
+                      side="modified" reveal={reveal}
                       names={modifiedNames}
                     />
                   </tr>
@@ -893,8 +830,8 @@ function JsonComparison({
               })}
             </tbody>
           </table>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
@@ -935,34 +872,13 @@ export default function CompareJsonDialog() {
         Compare JSON
       </DialogTrigger>
 
-      <DialogContent className="flex h-[94dvh] w-[97vw] max-w-[97vw] flex-col overflow-hidden sm:max-w-[97vw]">
-        <DialogHeader>
-          <DialogTitle>
-            Compare JSON
-          </DialogTitle>
-
-          <DialogDescription>
-            Compare the original decrypted vault with
-            the current modified vault.
+      <DialogContent className="json-dialog flex h-[94dvh] w-[97vw] max-w-[97vw] flex-col overflow-hidden sm:max-w-[97vw]">
+        <DialogHeader className="shrink-0 gap-1 pr-7">
+          <DialogTitle>Compare JSON</DialogTitle>
+          <DialogDescription className="text-xs">
+            {changeCount} local {changeCount === 1 ? "change" : "changes"} · {removedItemCount} {removedItemCount === 1 ? "item" : "items"} removed
           </DialogDescription>
         </DialogHeader>
-
-        {/* Modification summary */}
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline">
-            {changeCount} local{" "}
-            {changeCount === 1
-              ? "change"
-              : "changes"}
-          </Badge>
-
-          <Badge variant="outline">
-            {removedItemCount} removed{" "}
-            {removedItemCount === 1
-              ? "item"
-              : "items"}
-          </Badge>
-        </div>
 
         {open &&
           originalVault &&
