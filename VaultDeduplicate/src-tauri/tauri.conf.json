@@ -30,7 +30,6 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "category": "Utility",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -38,14 +37,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "linux": {
-      "deb": {
-        "files": {
-          "/usr/share/metainfo/io.github.vladimirzb.vaultdeduplicate.metainfo.xml": "../../packaging/flatpak/io.github.vladimirzb.vaultdeduplicate.metainfo.xml",
-          "/usr/share/icons/hicolor/scalable/apps/vault-deduplicate.svg": "../public/vault-deduplicate.svg"
-        }
-      }
-    },
     "windows": {
       "webviewInstallMode": {
         "type": "offlineInstaller"

@@ -498,9 +498,7 @@ Use [GitHub private vulnerability reporting](https://github.com/vladimirzb/Vault
 
 One [GitHub Actions workflow](.github/workflows/release.yml) handles testing and draft releases. On pull requests and manual runs, it tests Linux and Windows. Each push to `main` tests and builds installers for Linux and Windows and packages the source and license inventory. When those jobs pass, the workflow attaches the installers, source archive, locked dependency inventory, and SHA-256 checksums to a draft for the pushed commit. Open GitHub Releases to review and publish it.
 
-Drafts use `build-v<version>-<commit>` so multiple commits can share an app version and have separate drafts. GitHub creates the draft's tag when you publish it. You can also push a `v` tag that matches the app version to prepare a draft for that tag. The Tauri installer jobs pin Rust and Node and use `npm ci` and Cargo's `--locked`.
-
-The Flatpak job builds the pushed commit offline in the GNOME 51 SDK using dependencies from the npm and Cargo lockfiles. Tauri creates a Debian package inside the SDK. Flatpak Builder unpacks its executable, launcher, icons, AppStream metadata and license notices into `/app`. See the [Flatpak manifest](packaging/flatpak/io.github.vladimirzb.vaultdeduplicate.yml) and [Tauri's open-source Flatpak guide](https://v2.tauri.app/distribute/flatpak/).
+Drafts use `build-v<version>-<commit>` so multiple commits can share an app version and have separate drafts. GitHub creates the draft's tag when you publish it. You can also push a `v` tag that matches the app version to prepare a draft for that tag. Rust and Node are pinned and the jobs use `npm ci` and Cargo's `--locked`.
 
 ```mermaid
 flowchart TD
@@ -508,15 +506,16 @@ flowchart TD
     Tests["Test Linux and Windows"]
     Release["Push to main or push a matching version tag"]
     Linux["Ubuntu runner · Linux x64<br/>DEB, RPM and AppImage"]
-    Flatpak["GNOME SDK · Linux x64<br/>Build DEB, then package Flatpak"]
+    Flatpak["Package the Linux DEB as a Flatpak"]
     Windows["Windows runner · Windows x64<br/>NSIS EXE and MSI"]
     Source["Source archive<br/>Commit files, locked Cargo source<br/>and published npm bundle inputs"]
     Draft["Create the draft<br/>Attach artifacts and SHA-256 sums"]
     Review["Maintainer<br/>Review installers, notices and source before publication"]
 
     CI --> Tests
-    Release --> Linux & Windows & Flatpak & Source
-    Linux & Windows & Flatpak & Source --> Draft
+    Release --> Linux & Windows & Source
+    Linux --> Flatpak --> Draft
+    Linux & Windows & Source --> Draft
     Draft --> Review
 ```
 

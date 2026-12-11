@@ -2,16 +2,6 @@ id: io.github.vladimirzb.vaultdeduplicate
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.node24
-  - org.freedesktop.Sdk.Extension.rust-stable
-build-options:
-  append-path: /usr/lib/sdk/node24/bin:/usr/lib/sdk/rust-stable/bin
-  env:
-    CARGO_NET_OFFLINE: 'true'
-    CARGO_HOME: /run/build/vault-deduplicate/cargo
-    XDG_CACHE_HOME: /run/build/vault-deduplicate/flatpak-node/cache
-    npm_config_cache: /run/build/vault-deduplicate/flatpak-node/npm-cache
 command: vault-deduplicate
 finish-args:
   - --socket=wayland
@@ -25,21 +15,14 @@ modules:
   - name: vault-deduplicate
     buildsystem: simple
     sources:
-      - type: archive
-        path: source.tar.gz
-        strip-components: 0
-      - cargo-sources.json
-      - node-sources.json
-      # Tauri 2.13.0 requires this file in its cache to create the x64 Debian package offline.
       - type: file
-        url: https://github.com/tauri-apps/tauri-gstreamer-plugin/releases/download/gst-plugin-tauri-v0.0.2/libgsttauriasset-x86_64.so
-        sha256: 7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8
-        dest: flatpak-node/cache/tauri/gstreamer-1.0/x86_64
-        dest-filename: libgsttauriasset.so
+        path: vault-deduplicate.deb
+      - type: file
+        path: io.github.vladimirzb.vaultdeduplicate.metainfo.xml
     build-commands:
-      - cd VaultDeduplicate && npm ci --offline --no-audit --no-fund
-      - cd VaultDeduplicate && npm run tauri -- build --bundles deb -- --locked
-      - ar x VaultDeduplicate/src-tauri/target/release/bundle/deb/*.deb
-      # Only the Debian packaging step needs the asset:// media helper.
-      - tar -xf data.tar.* -C /app --strip-components=1 --exclude='*/gstreamer-1.0' usr
-      - install -Dm644 -t "/app/share/licenses/$FLATPAK_ID" LICENSE THIRD_PARTY_NOTICES.md
+      - ar x vault-deduplicate.deb
+      - tar -xf data.tar.*
+      - sed -i 's/^Categories=.*/Categories=Utility;/' "usr/share/applications/Vault Deduplicate.desktop"
+      - install -Dm755 usr/bin/vault-deduplicate "${FLATPAK_DEST}/bin/vault-deduplicate"
+      - cp -a usr/lib usr/share "${FLATPAK_DEST}/"
+      - install -Dm644 io.github.vladimirzb.vaultdeduplicate.metainfo.xml "${FLATPAK_DEST}/share/metainfo/io.github.vladimirzb.vaultdeduplicate.metainfo.xml"
