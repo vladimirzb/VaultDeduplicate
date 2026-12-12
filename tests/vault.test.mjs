@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
+import { runOperation } from "../dist-electron/operations.js";
 
 const sourceRoot = new URL("../src/", import.meta.url);
 
@@ -36,15 +37,37 @@ registerHooks({
   },
 });
 
-const { createDemoVault } = await import("../src/lib/vault/demoVault.ts");
 const { findDuplicates } = await import("../src/lib/vault/findDuplicates.ts");
 const { comparisonRows, countLogins } = await import("../src/lib/vault/compareLogins.ts");
 const { generateJoinPlan, getUrlKey, prepareManualReview } = await import("../src/lib/vault/joinDuplicates.ts");
 const { prepareAutomaticJoin } = await import("../src/lib/vault/applyJoin.ts");
-const { isDecryptedVault, readEncryptedBitwardenExport, MAX_IMPORT_BYTES } =
+const { DEMO_PASSWORD, isDecryptedVault, readEncryptedBitwardenExport, MAX_IMPORT_BYTES } =
   await import("../src/lib/openInBitwarden.ts");
 const { hasUnexportedVaultChanges, recordVaultExport } =
   await import("../src/context/jsonImportedContext.tsx");
+
+// Decrypt the bundled sample once and give each test a fresh copy.
+const demoFile = new File([readFileSync(new URL("lib/vault/demo.json", sourceRoot))], "demo.json");
+const demoJson = JSON.stringify(await readEncryptedBitwardenExport(demoFile));
+const demo = await runOperation({ mode: "decrypt", json: demoJson, password: DEMO_PASSWORD });
+assert.equal(demo.ok, true, "The prefilled password must unlock the demo");
+const createDemoVault = () => JSON.parse(demo.value);
+
+// Test URL safeguards independently of the demo's TOTP protections.
+function createUrlTestVault() {
+  const vault = createDemoVault();
+  for (const item of vault.items) delete item.login?.totp;
+  return vault;
+}
+
+test("the demo requires its password and opens with the expected sample items", async () => {
+  const wrong = await runOperation({ mode: "decrypt", json: demoJson, password: "wrong" });
+  assert.equal(wrong.ok, false);
+  const vault = createDemoVault();
+  assert.equal(vault.items.length, 5);
+  assert.equal(vault.items[4].type, 2);
+  assert.equal(findDuplicates(vault).length, 1);
+});
 
 test("rejects large files before reading and validates the encrypted envelope", async () => {
   let wasRead = false;
@@ -104,17 +127,45 @@ test("counts each protected login once and reports the actual reviewed vault siz
   const vault = createDemoVault();
   vault.items[3].login.fido2Credentials = [{ credentialId: "synthetic" }];
   const groups = findDuplicates(vault);
-  assert.deepEqual(countLogins(groups), { related: 4, protectedCount: 1 });
+  assert.deepEqual(countLogins(groups), { related: 4, protectedCount: 2 });
   assert.deepEqual(countLogins([]), { related: 0, protectedCount: 0 });
+});
+
+test("joining both demo TOTP logins copies at most one key and protects the other login", () => {
+  const vault = createDemoVault();
+  const original = structuredClone(vault);
+  const [group] = findDuplicates(vault);
+  const first = vault.items[1];
+  const second = vault.items[3];
+  assert.ok(first.login.totp && second.login.totp && first.login.totp !== second.login.totp);
+  const row = comparisonRows(group, true).find(row => row.name === "TOTP");
+  assert.deepEqual(row.cells.flat().filter(cell => cell.label !== "—"), [
+    { label: "Configured · 1" }, { label: "Configured · 2" },
+  ]);
   const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
-  const preview = prepareAutomaticJoin(vault, groups[0], 0, selection);
-  assert.equal(preview.addedUrls.length, 1);
-  const approved = new Set(preview.omittedUrls.map(({ url }) => getUrlKey(url)));
-  const result = prepareAutomaticJoin(vault, groups[0], 0, selection, approved);
-  assert.equal(result.addedUrls.length, 2);
-  assert.equal(result.newVault.items.length, 4);
-  assert.deepEqual(result.removed.map(source => source.entry.index), [1]);
-  assert.deepEqual(result.retained.map(({ source }) => source.entry.index), [3]);
+  const plan = generateJoinPlan(group, 0, selection);
+  const approved = new Set(plan.urlsToAdd.map(getUrlKey));
+  assert.equal(prepareManualReview(plan, approved).candidates.length, 0);
+  const join = choice => prepareAutomaticJoin(vault, group, 0, selection, approved, choice);
+  const unchanged = join();
+  assert.equal(unchanged.addedUrls.length, 2);
+  assert.equal(unchanged.newVault.items[0].login.totp, undefined);
+  assert.deepEqual(unchanged.removed, []);
+
+  for (const sourceIndex of [1, 3]) {
+    const copy = join({ sourceIndex, removeSource: false });
+    assert.equal(copy.newVault.items[0].login.totp, vault.items[sourceIndex].login.totp);
+    assert.deepEqual(copy.removed, []);
+    assert.equal(copy.newVault.items[1], first);
+    assert.equal(copy.newVault.items[3], second);
+  }
+
+  const move = join({ sourceIndex: 1, removeSource: true });
+  assert.deepEqual(move.removed.map(source => source.entry.index), [1]);
+  assert.equal(move.newVault.items[0].login.totp, first.login.totp);
+  assert.ok(move.newVault.items.includes(second));
+  assert.deepEqual(join({ sourceIndex: 3, removeSource: true }).removed, []);
+  assert.deepEqual(vault, original);
 });
 
 test("filters on actual login values while keeping secrets out of visible comparison labels", () => {
@@ -154,7 +205,7 @@ test("manual review excludes unverified URLs and protects their sources until ev
 });
 
 test("scope review is per URL and keeps each match rule and the original vault", () => {
-  const vault = createDemoVault();
+  const vault = createUrlTestVault();
   const original = structuredClone(vault);
   const [group] = findDuplicates(vault);
   assert.deepEqual(group.entries.map(({ index }) => index).sort(), [0, 1, 2, 3]);
@@ -188,7 +239,7 @@ test("scope review is per URL and keeps each match rule and the original vault",
 });
 
 test("transitive grouping does not establish scope at an indirectly matched URL", () => {
-  const entries = createDemoVault().items.slice(0, 3);
+  const entries = createUrlTestVault().items.slice(0, 3);
   const urls = ["https://example.com", "https://example-through.net", "https://through.org"];
   entries.forEach((item, index) => {
     item.login.uris = [{ uri: urls[index], match: 0 }];
@@ -205,7 +256,7 @@ test("transitive grouping does not establish scope at an indirectly matched URL"
 });
 
 test("requires review for unknown or broad scope, and keeps hosts separate", () => {
-  const vault = createDemoVault();
+  const vault = createUrlTestVault();
   const [main, source] = vault.items;
   main.login.uris[0].match = 1;
   source.login.uris = [
@@ -247,8 +298,83 @@ test("verifying a protected source's URL cannot authorize removing the item", ()
   }
 });
 
-test("conflicting and unsupported match values preserve the source and its metadata", () => {
+test("a TOTP-only join copies the exact setup URI and keeps the source by default", async () => {
   const vault = createDemoVault();
+  const [main, source] = vault.items;
+  source.login.uris = structuredClone(main.login.uris);
+  source.login.totp = "otpauth://totp/Example?secret=ABCD2345ABCD2345&digits=8&period=60";
+  const original = structuredClone(vault);
+  const [group] = findDuplicates(vault);
+  const selection = [{ entryIndex: 1, uriIndexes: [] }];
+  const plan = generateJoinPlan(group, 0, selection);
+  assert.equal(prepareManualReview(plan, new Set()).candidates.length, 0);
+  assert.equal(prepareAutomaticJoin(vault, group, 0, selection).newVault, vault);
+
+  const copy = prepareAutomaticJoin(vault, group, 0, selection, new Set(), { sourceIndex: 1, removeSource: false });
+  assert.equal(copy.totp.canRemove, true);
+  assert.equal(copy.newVault.items[0].login.totp, source.login.totp);
+  assert.equal(copy.newVault.items[1], source);
+  assert.equal(copy.removed.length, 0);
+
+  const move = prepareAutomaticJoin(vault, group, 0, selection, new Set(), { sourceIndex: 1, removeSource: true });
+  assert.deepEqual(move.removed.map(s => s.entry.index), [1]);
+  assert.equal(move.newVault.items[0].login.totp, source.login.totp);
+  assert.deepEqual(vault, original);
+  const password = "Synthetic TOTP export";
+  const encrypted = await runOperation({ mode: "encrypt", json: JSON.stringify(move.newVault), password });
+  assert.equal(encrypted.ok, true);
+  const reopened = await runOperation({ mode: "decrypt", json: encrypted.value, password });
+  assert.equal(reopened.ok, true);
+  assert.deepEqual(JSON.parse(reopened.value), move.newVault);
+});
+
+test("TOTP removal approval cannot bypass any other retention check", () => {
+  for (const block of ["extra data", "passkey", "password", "unverified URL", "newer"]) {
+    const vault = createDemoVault();
+    const source = vault.items[3];
+    if (block !== "extra data") delete source.syntheticMetadata;
+    if (block === "passkey") source.login.fido2Credentials = [{ credentialId: "synthetic" }];
+    if (block === "password") source.login.password = "different";
+    if (block === "newer") source.revisionDate = "2026-01-01T00:00:00Z";
+    const [group] = findDuplicates(vault);
+    const selection = [{ entryIndex: 3, uriIndexes: [0] }];
+    const verified = new Set(block === "unverified URL" ? [] : [getUrlKey(source.login.uris[0])]);
+    const result = prepareAutomaticJoin(vault, group, 0, selection, verified, { sourceIndex: 3, removeSource: true });
+    assert.equal(result.newVault.items[0].login.totp, source.login.totp);
+    assert.equal(result.totp.canRemove, false, block);
+    assert.equal(result.newVault.items[3], source, block);
+    assert.equal(result.removed.length, 0);
+  }
+});
+
+test("only a selected TOTP can transfer and no existing key or access boundary is overwritten", () => {
+  const vault = createDemoVault();
+  const [main, source] = vault.items;
+  source.login.totp = "synthetic-key";
+  source.login.uris = structuredClone(main.login.uris);
+  const selection = [{ entryIndex: 1, uriIndexes: [] }, { entryIndex: 3, uriIndexes: [] }];
+  const join = sourceIndex => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection,
+    new Set(), { sourceIndex, removeSource: true });
+  const result = join(1);
+  assert.equal(result.newVault.items[0].login.totp, source.login.totp);
+  assert.deepEqual(result.removed.map(s => s.entry.index), [1]);
+  assert.equal(result.retained[0].source.entry.index, 3);
+  assert.throws(() => join(2), /TOTP/);
+  main.login.totp = "another-key";
+  assert.throws(() => join(1), /TOTP/);
+  main.login.totp = source.login.totp;
+  assert.equal(prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection).removed.length, 0);
+  assert.deepEqual(join(1).removed.map(s => s.entry.index), [1]);
+  main.login.totp = null;
+  source.organizationId = "different";
+  assert.throws(() => join(1), /TOTP/);
+  source.organizationId = null;
+  source.collectionIds = ["different"];
+  assert.throws(() => join(1), /TOTP/);
+});
+
+test("conflicting and unsupported match values preserve the source and its metadata", () => {
+  const vault = createUrlTestVault();
   const [main, source] = vault.items;
   const uri = main.login.uris[0].uri;
   source.login.uris = [

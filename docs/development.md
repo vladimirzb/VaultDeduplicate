@@ -4,6 +4,8 @@
 
 Vault Deduplicate uses Electron, React and TypeScript. Run the built-in demo to explore the review and export flows without using real credentials.
 
+The bundled [demo.json](../src/lib/vault/demo.json) goes through the same validation and decryption as a personal export. **Try the demo vault** fills in the public sample password (`Vault demo password`). Choosing your own file always starts with an empty password field, even if you name it `demo.json`.
+
 ## Development and testing
 
 Run all commands from the repository root, where `package.json` and `.git` live. Use Node.js 24.22.2 to match CI. The app needs a desktop session and the system libraries required by Electron.
@@ -86,7 +88,7 @@ flowchart TB
         Join["JoinDuplicatesDialog.tsx<br/>Join review"]
         Compare["CompareJsonDialog.tsx<br/>JSON diff"]
         Export["ExportVaultDialog.tsx<br/>Native export request"]
-        Demo["demoVault.ts<br/>Shared synthetic vault"]
+        Demo["demo.json<br/>Encrypted sample export"]
 
         Main --> App
         Main -->|Mounts provider| Ctx
@@ -142,7 +144,7 @@ Exact matches take priority across URL pairs. Groups are transitive. If A matche
 
 ## Manual and automatic joining
 
-The dialog has three steps. **Select** builds a read-only `JoinPlan` with `generateJoinPlan()`. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and removal candidates. In automatic mode, `prepareAutomaticJoin()` calculates the exact changes for the pinned summary. **Confirm** displays that same preview. Going back clears the final confirmation. Returning to selection also clears URL approvals.
+The dialog has three steps. **Select** builds a read-only `JoinPlan` with `generateJoinPlan()`. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and removal candidates. In automatic mode, `prepareAutomaticJoin()` also accepts one optional TOTP source. **Confirm** shows the resulting preview. Changing the TOTP removal choice invalidates final confirmation. Going back clears removal approval. Returning to selection also clears URL and TOTP choices.
 
 ```mermaid
 flowchart TD
@@ -153,7 +155,7 @@ flowchart TD
     Manual["Manual review<br/>Copy eligible and verified URLs"]
     Online["Bitwarden web vault<br/>User edits and tests the entry, then decides whether to delete sources"]
     Prepare["applyJoin.ts<br/>prepareAutomaticJoin() builds an immutable candidate"]
-    Preview["JoinDuplicatesDialog.tsx<br/>Shows added/skipped URLs and removed/retained sources"]
+    Preview["JoinDuplicatesDialog.tsx<br/>Shows URLs, TOTP and removed or retained sources"]
     Confirm{"Confirmed exact preview,<br/>with changes and current snapshot?"}
     Commit["jsonImportedContext.tsx<br/>applyVaultChanges() checks snapshot identity and records undo"]
     Unchanged["Application state<br/>Working vault stays as-is"]
@@ -161,7 +163,7 @@ flowchart TD
     Selection --> Plan --> Scope --> Mode
     Mode -->|Manual| Manual --> Online
     Mode -->|Automatic| Prepare --> Preview --> Confirm
-    Preview -->|URL verification changes| Prepare
+    Preview -->|URL or TOTP approval changes| Prepare
     Confirm -->|Yes| Commit
     Confirm -->|No| Unchanged
 ```
@@ -170,13 +172,16 @@ flowchart TD
 | --- | --- |
 | Eligible selected URL | Copy the full record and retain its match rule. Skip identical URL and rule pairs. |
 | New destination or uncertain match scope | Require per-URL verification. This covers fuzzy and transitive matches, unfamiliar auxiliary URLs, unsupported URI forms, and Default, Starts with, Regex and Never match rules. |
-| Different credentials or organizations, or a source with TOTP or passkeys | Require verification for affected new URLs. Keep the source even after verification. |
+| Different passwords, access settings or passkeys | Require verification for affected new URLs. Keep the source even after verification. |
+| Source with TOTP | Require separate URL verification. Copy the full setup string only on request, into an empty field with matching organization and collections. |
+| Multiple TOTP sources | Default to no copy. Allow one source per join and preserve every other TOTP source. Never replace a different key on the kept login. |
+| TOTP source removal | Keep by default. Require explicit approval for that source, an exact match in the final login and all other retention checks to pass. |
 | Differences in notes, fields, history or reprompt settings, attachments, or a newer source revision | Preserve the source for review. |
 | Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |
 | Different folder or favorite status | Explain the difference and keep the main item's settings. |
 | Ignored items | Leave untouched. |
 
-Automatic joining transfers URL records. Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a verification checkbox approves only that URL and match-rule pair. Source removal still requires separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
+Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a website verification checkbox approves only that URL and match-rule pair. Source removal still requires separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
 
 ## Vault state and undo
 
@@ -184,7 +189,7 @@ Automatic joining transfers URL records. Existing explicit Base domain rules cov
 
 ```mermaid
 flowchart TD
-    Input["App.tsx<br/>Validated decrypted JSON or demo snapshot"]
+    Input["App.tsx<br/>Validated decrypted JSON"]
     subgraph State["jsonImportedContext.tsx · Application state"]
         Init["setDecryptedVault()<br/>Starts a session with empty history"]
         Original["originalVault<br/>Original decrypted snapshot"]

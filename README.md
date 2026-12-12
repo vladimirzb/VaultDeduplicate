@@ -65,19 +65,24 @@ A matching hash checks file integrity. It cannot establish who published the fil
 
 ## Try the demo
 
-Choose **Try the demo vault** on the opening screen. The sample contains four logins and a secure note. Open **Duplicates**, expand **Demo main login** and turn on **Only differences** to see which websites, two-factor settings and dates differ.
+Choose **Try the demo vault**, then **Unlock vault**. The app fills in the correct password for the encrypted sample automatically. Your own exports still require the password you chose in Bitwarden.
 
-[![Four sample logins with matching passwords, different websites and a two-factor code on one login](docs/screenshots/demo-preview.png)](docs/screenshots/duplicate-overview.png)
+The sample contains four logins and a secure note. Open **Duplicates**, expand **Demo main login** and turn on **Only differences** to see which websites, two-factor settings and dates differ.
+
+[![Four sample logins with matching passwords and two distinct TOTP keys](docs/screenshots/demo-preview.png)](docs/screenshots/duplicate-overview.png)
 
 <details>
-<summary>Walk through a join and undo it</summary>
+<summary>Try joining two logins with different TOTP keys, then undo it</summary>
 
-The demo shows **one group of four related logins**. One login is protected because it has a two-factor code. The preview updates as you verify websites.
+The TOTP row shows **Configured · 1** and **Configured · 2**. These numbers distinguish the two setup keys without revealing either one.
 
 1. Select **Join**. Choose **Keep** for *Demo main login* and **Join** for *Demo same-domain login* and *Demo protected login*. Leave *Demo similar-domain login* on **Ignore**. [See the selection](docs/screenshots/join-selection.png).
-2. Choose **Review join** → **Automatic join**. [Verify the protected login’s website and match rule](docs/screenshots/join-verification.png). The summary now shows two URLs to add and one item to remove.
-3. Choose **Review changes**. Check the [final preview](docs/screenshots/automatic-join-summary.png), confirm it and choose **Apply join locally**. Open **All items** to see [four remaining items](docs/screenshots/modified-vault.png), including the protected login.
-4. Open **Compare JSON** to [inspect the changes](docs/screenshots/json-comparison.png). Close the comparison and choose **Undo** to restore all five items.
+2. Choose **Review join** → **Automatic join**. Verify both sample websites and match rules. Notice that **Keep all TOTP settings unchanged** is still selected.
+3. Select [**Copy TOTP from Demo same-domain login**](docs/screenshots/join-verification.png), then **Review changes**. Both source logins stay by default.
+4. To test removal, check **Remove Demo same-domain login from the local copy**. The [final preview](docs/screenshots/automatic-join-summary.png) shows one removal. Confirm and select **Apply join locally**. The [four remaining items](docs/screenshots/modified-vault.png) include *Demo main login* with the copied key and *Demo protected login* with its original key.
+5. Open **Compare JSON** to [inspect the changes](docs/screenshots/json-comparison.png). Close the comparison and choose **Undo** to restore all five items.
+
+Try keeping *Demo protected login* and joining *Demo same-domain login* directly. The two keys differ, so the app keeps both logins and blocks the overwrite.
 
 </details>
 
@@ -86,13 +91,17 @@ The demo shows **one group of four related logins**. One login is protected beca
 1. **Export from Bitwarden.** Choose [`.json (Encrypted)` → **Password protected**](https://bitwarden.com/help/encrypted-export/). Keep the original backup. Account-restricted exports are unsupported.
 2. **Unlock the file.** Drag the JSON file into the app or click **Choose file**. Enter the export password and select **Unlock vault**. The file size limit is 32 MiB.
 3. **Compare logins.** Open **Duplicates** to search and sort groups. Logins appear together when their usernames match exactly, including case, and their domains match or look similar. Check the full addresses. A similar domain or a shared password can be misleading.
-4. **Choose what to keep.** Select **Join**, mark one login **Keep** and choose the sources and URLs to transfer. Two-factor codes and passkeys stay with their original entries.
+4. **Choose what to keep.** Select **Join**, mark one login **Keep** and choose the sources and URLs to transfer. Passkeys stay with their original entries.
 5. **Verify the websites.** Choose **Review join** and select a join method. Review each flagged destination and its autofill rule. Unverified URLs are skipped. Choose **Review changes** to check the final list.
 
 | Your goal | Choose | What happens |
 | --- | --- | --- |
 | Update individual entries in Bitwarden | **Manual join** | Copy the reviewed URLs and edit the entries yourself. Test each login before deleting anything. |
-| Create a cleaned export | **Automatic join** | Preview the URLs to add and the entries to remove or preserve. **Apply join locally** changes only your working copy. |
+| Create a cleaned export | **Automatic join** | Review URLs, optional TOTP transfers and the entries to remove or preserve. **Apply join locally** changes only your working copy. |
+
+**Two-factor authentication (TOTP).** In an automatic join, select **Copy TOTP** only after checking that both logins belong to the same account. This copies the setup key used to generate codes. An existing key is never overwritten.
+
+The source login stays by default. If the kept login will have the exact same key and every other check passes, you can separately approve removal on the confirmation screen. Leave that box unchecked to keep a backup.
 
 For a local join, use **Compare JSON** to check the result, **Undo** to reverse the last join or **Reset changes** to start over. Choose **Export vault** to save a new encrypted JSON file with a password of at least 15 characters. The original file stays unchanged.
 
@@ -124,21 +133,31 @@ npm run dev
 
 ### GitHub Actions and releases
 
-The [workflow](.github/workflows/release.yml) tests and compiles the app on Linux and Windows for pull requests, pushes to `main` and manual runs. **Pushing a matching Git tag starts a separate release build.**
+The [workflow](.github/workflows/release.yml) tests and compiles the app on Linux and Windows for pull requests, pushes to `main` and manual runs. **Pushing a matching version tag starts a separate build that prepares a draft release.**
 
-Commit your changes first. With a clean working tree on `main`, choose **one** command. By default, npm updates `package.json` and `package-lock.json`, commits both files and creates an annotated Git tag locally. These examples start at `0.2.6`.
+1. **Commit your code changes in VS Code.**
 
-| Change | Command | New version | Tag created by npm |
-| --- | --- | --- | --- |
-| Bug fix | `npm version patch` | `0.2.7` | `v0.2.7` |
-| New feature | `npm version minor` | `0.3.0` | `v0.3.0` |
-| Breaking change | `npm version major` | `1.0.0` | `v1.0.0` |
+   On `main`, open **Source Control**, stage the changes you want to release and select **Commit**. This saves your work locally. Check that the working tree is clean before running npm.
 
-Push `main` and any missing annotated tags on its history.
+2. **Bump the version from the repository root.**
 
-```bash
-git push --follow-tags origin main
-```
+   Run **one** version command. For a bug fix, use `patch`.
+
+   ```bash
+   npm version patch
+   ```
+
+   Starting from `0.2.7`, this creates `0.2.8` and tags it `v0.2.8`. For a backward-compatible feature, use `npm version minor` instead (`0.3.0`). For a breaking change, use `npm version major` (`1.0.0`).
+
+   npm updates `package.json` and `package-lock.json`, commits both files and creates an annotated Git tag locally. **You don’t need to commit again or create the tag yourself.**
+
+3. **Push the commits and tag to GitHub.**
+
+   ```bash
+   git push --follow-tags
+   ```
+
+   With `main` tracking `origin/main`, this pushes both commits and any missing annotated tags in the branch’s history. A regular push can leave the tag on your machine, so the checks pass without creating a draft.
 
 > In VS Code, use **Git: Push (Follow Tags)** from the Command Palette. If you already pushed `main` with regular **Push**, [push the existing tag](docs/development.md#if-you-pushed-main-without-the-tag) without bumping the version again.
 

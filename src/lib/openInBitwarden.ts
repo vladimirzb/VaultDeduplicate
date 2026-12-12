@@ -5,6 +5,9 @@ import {
 
 export * from "../../electron/vault";
 
+// Public password for the bundled synthetic export only.
+export const DEMO_PASSWORD = "Vault demo password";
+
 export async function readEncryptedBitwardenExport(file: Pick<File, "size" | "text">): Promise<BitwardenVault> {
   if (file.size > MAX_IMPORT_BYTES) {
     throw new Error("Choose a Bitwarden export that is no larger than 32 MiB.");

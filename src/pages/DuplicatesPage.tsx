@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SearchInput } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import { isValidId } from "@/lib/openInBitwarden";
 import { comparisonRows, countLogins, type CellValue } from "@/lib/vault/compareLogins";
@@ -45,19 +46,24 @@ function FieldValues({ values, name, login, id, reveal }: {
     const visible = reveal.active === fieldId;
     const description = `${name.toLowerCase()} for ${login}${values.length > 1 ? `, entry ${i + 1}` : ""}`;
     return (
-      <div className="flex items-start justify-between gap-1" key={fieldId}>
-        <span className="min-w-0 whitespace-pre-wrap py-0.5 [overflow-wrap:anywhere]">
+      <div className="flex items-start justify-between gap-2" key={fieldId}>
+        <span className="min-w-0 whitespace-pre-wrap py-1 [overflow-wrap:anywhere]">
           {visible ? (typeof detail === "string" ? detail : JSON.stringify(detail, null, 2)) : label}
         </span>
-        <Button
-          size="icon-xs" variant="ghost" className="text-muted-foreground"
-          aria-label={`${visible ? "Hide" : "Reveal"} ${description}`}
-          title={visible ? "Hide now" : `Reveal for ${revealSeconds} seconds`}
-          onClick={() => reveal.toggle(fieldId)}
-          onBlur={reveal.hide}
-        >
-          {visible ? <EyeOff /> : <Eye />}
-        </Button>
+        <Tooltip>
+          {/* The default press movement would trigger a scrollbar in short cells. */}
+          <TooltipTrigger
+            render={<Button type="button" size="icon-sm" variant={visible ? "secondary" : "ghost"}
+              className={visible ? undefined : "text-muted-foreground"} />}
+            className="translate-none! focus-visible:ring-0 focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+            aria-label={`${visible ? "Hide" : "Reveal"} ${description}`}
+            onClick={() => reveal.toggle(fieldId)}
+            onBlur={reveal.hide}
+          >
+            {visible ? <EyeOff /> : <Eye />}
+          </TooltipTrigger>
+          <TooltipContent>{visible ? "Hide now" : `Reveal for ${revealSeconds} seconds`}</TooltipContent>
+        </Tooltip>
       </div>
     );
   });

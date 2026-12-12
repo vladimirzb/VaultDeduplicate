@@ -20,6 +20,7 @@ export type JoinSelection = {
 
 export type JoinSource = {
   entry: DuplicateEntry;
+  totp: "copy" | "identical" | "conflict" | "restricted" | null;
   information: string[];
   warnings: string[];
   urlWarnings: string[];
@@ -262,20 +263,18 @@ function getWarnings(
     addSecurityWarning("Different password");
   }
 
-  // Authentication credentials must not be discarded silently.
-  if (normalizeValue(source.login?.totp) !== null) {
-    addSecurityWarning("Contains TOTP");
+  const differentAccess =
+    areDifferent(main.organizationId, source.organizationId) ||
+    areDifferent(main.collectionIds, source.collectionIds);
 
-    if (
-      areDifferent(
-        main.login?.totp,
-        source.login?.totp
-      )
-    ) {
-      addSecurityWarning(
-        "Different TOTP configuration"
-      );
-    }
+  // Approval to use a website never authorizes copying a TOTP secret.
+  let totp: JoinSource["totp"] = null;
+  if (normalizeValue(source.login?.totp) !== null) {
+    if (differentAccess || !source.login?.totp?.trim()) totp = "restricted";
+    else if (normalizeValue(main.login?.totp) === null) totp = "copy";
+    else totp = main.login?.totp === source.login.totp ? "identical" : "conflict";
+
+    urlWarnings.push(totp === "conflict" ? "Different TOTP configuration" : "Contains TOTP");
   }
 
   if (
@@ -308,16 +307,7 @@ function getWarnings(
     );
   }
 
-  if (
-    areDifferent(
-      main.organizationId,
-      source.organizationId
-    ) ||
-    areDifferent(
-      main.collectionIds,
-      source.collectionIds
-    )
-  ) {
+  if (differentAccess) {
     addSecurityWarning(
       "Different organization or collections"
     );
@@ -357,10 +347,11 @@ function getWarnings(
 
   return {
     entry: sourceEntry,
+    totp,
     information,
     warnings,
     urlWarnings,
-    requiresReview: warnings.length > 0,
+    requiresReview: totp !== null || warnings.length > 0,
   };
 }
 
@@ -460,7 +451,7 @@ export function generateJoinPlan(
       );
     }
 
-    source.requiresReview = source.warnings.length > 0;
+    source.requiresReview = source.totp !== null || source.warnings.length > 0;
 
     sources.push(source);
 
@@ -589,6 +580,7 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
   const candidates: JoinSource[] = [];
   for (const source of plan.sources) {
     const reasons = [...source.warnings];
+    if (source.totp) reasons.push("Contains TOTP");
     if (blocked.has(source.entry.index)) reasons.push("A selected URL still requires verification");
     if (reasons.length || source.requiresReview) retained.push({ source, reasons });
     else candidates.push(source);

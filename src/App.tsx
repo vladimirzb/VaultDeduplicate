@@ -5,9 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import {
-  decryptBitwarden, isDecryptedVault, readEncryptedBitwardenExport, type BitwardenVault,
+  DEMO_PASSWORD, decryptBitwarden, isDecryptedVault, readEncryptedBitwardenExport, type BitwardenVault,
 } from "@/lib/openInBitwarden";
-import { createDemoVault } from "@/lib/vault/demoVault";
+import demoJson from "@/lib/vault/demo.json?raw";
 import "./App.css";
 
 const VaultPage = lazy(() => import("@/pages/VaultPage"));
@@ -15,7 +15,7 @@ const VaultPage = lazy(() => import("@/pages/VaultPage"));
 function ImportVault() {
   const { setDecryptedVault } = useJsonImported();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<{ name: string; vault: BitwardenVault } | null>(null);
+  const [file, setFile] = useState<{ name: string; vault: BitwardenVault; isDemo: boolean } | null>(null);
   const [password, setPassword] = useState("");
   const reveal = useTimedReveal();
   const visible = reveal.active === "password";
@@ -23,13 +23,14 @@ function ImportVault() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function selectFile(input: File | undefined) {
+  async function selectFile(input: File | undefined, isDemo = false) {
     if (busy || !input) return;
     setBusy(true);
     setError("");
     try {
       const vault = await readEncryptedBitwardenExport(input);
-      setFile({ name: input.name, vault });
+      setFile({ name: input.name, vault, isDemo });
+      setPassword(isDemo ? DEMO_PASSWORD : "");
     } catch (error) {
       setError(error instanceof Error ? error.message : "Unable to read the file.");
     } finally {
@@ -54,8 +55,9 @@ function ImportVault() {
     try {
       const result = await decryptBitwarden(file.vault, password);
       if (!isDecryptedVault(result)) throw new Error("Invalid vault structure.");
-      setDecryptedVault(result);
+      setDecryptedVault(result, file.isDemo);
     } catch (error) {
+      if (file.isDemo) setPassword(DEMO_PASSWORD);
       setError(error instanceof Error ? error.message : "Unable to unlock this file.");
     } finally {
       setBusy(false);
@@ -66,12 +68,13 @@ function ImportVault() {
     <main className="flex flex-1 items-center justify-center px-6 py-10">
       <section className="w-full max-w-md">
         <h1 className="text-[1.75rem] font-semibold tracking-tight">
-          {file ? "Unlock your export" : "Open a Bitwarden vault"}
+          {file?.isDemo ? "Unlock the demo vault" : file ? "Unlock your export" : "Open a Bitwarden vault"}
         </h1>
         <p className="mt-1.5 mb-6 text-sm leading-relaxed text-muted-foreground">
-          {file
-            ? "Use the password you chose when exporting this file."
-            : "Find duplicate logins and merge them into a new encrypted copy."}
+          {!file ? "Find duplicate logins and merge them into a new encrypted copy."
+            : file.isDemo
+              ? <>The correct demo password is already filled in. Select <strong>Unlock vault</strong> to continue.</>
+              : "Use the password you chose when exporting this file."}
         </p>
 
         {file ? (
@@ -85,7 +88,7 @@ function ImportVault() {
             <div>
               <label className="mb-2 block text-sm font-medium" htmlFor="export-password">Export password</label>
               <div className="relative">
-                <Input id="export-password" type={visible ? "text" : "password"} autoFocus
+                <Input id="export-password" type={visible ? "text" : "password"} autoFocus={!file.isDemo}
                   autoComplete="off" spellCheck={false} className="h-10 bg-card pr-10"
                   value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} />
                 <Button type="button" variant="ghost" size="icon-sm" className="absolute top-1.5 right-1.5"
@@ -94,7 +97,7 @@ function ImportVault() {
                 </Button>
               </div>
             </div>
-            <Button className="h-10 w-full" type="submit" disabled={busy || !password}>
+            <Button className="h-10 w-full" type="submit" autoFocus={file.isDemo} disabled={busy || !password}>
               {busy ? <><Loader2 className="animate-spin" /> Unlocking…</> : <>Unlock vault <ArrowRight /></>}
             </Button>
           </form>
@@ -130,7 +133,7 @@ function ImportVault() {
           <div className="mt-6 flex items-center justify-between gap-2 border-t pt-4 text-sm text-muted-foreground">
             <span>Just exploring?</span>
             <Button variant="link" className="px-0" disabled={busy}
-              onClick={() => setDecryptedVault(createDemoVault(), true)}>Try the demo vault <ArrowRight /></Button>
+              onClick={() => selectFile(new File([demoJson], "demo.json"), true)}>Try the demo vault <ArrowRight /></Button>
           </div>
         )}
       </section>

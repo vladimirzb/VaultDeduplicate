@@ -16,12 +16,18 @@ import {
   type JoinUrl,
 } from "./joinDuplicates";
 
+export type TotpChoice = {
+  sourceIndex: number;
+  removeSource: boolean;
+};
+
 export type JoinResult = {
   expectedVault: DecryptedVault;
   newVault: DecryptedVault;
   plan: JoinPlan;
 
   addedUrls: JoinUrl[];
+  totp?: { source: JoinSource; canRemove: boolean };
 
   omittedUrls: {
     url: JoinUrl;
@@ -187,7 +193,8 @@ export function prepareAutomaticJoin(
   group: DuplicateGroup,
   mainIndex: number,
   selections: JoinSelection[],
-  verifiedUrls: ReadonlySet<string> = new Set()
+  verifiedUrls: ReadonlySet<string> = new Set(),
+  choice?: TotpChoice
 ): JoinResult {
   validateGroup(vault, group);
 
@@ -202,6 +209,12 @@ export function prepareAutomaticJoin(
   if (!main.login) {
     throw new Error("The main item has no login information");
   }
+
+  const totpSource = plan.sources.find(source => source.entry.index === choice?.sourceIndex);
+  if (choice && totpSource?.totp !== "copy" && totpSource?.totp !== "identical") {
+    throw new Error("This login cannot supply TOTP for the main login.");
+  }
+  const copyTotp = totpSource?.totp === "copy";
 
   const mainUris = main.login.uris;
 
@@ -323,15 +336,15 @@ export function prepareAutomaticJoin(
     addedUrls.push(url);
   }
 
-  // Create a new main item only if URLs were added.
+  // Copy the original configuration verbatim, including any otpauth URI parameters.
   const updatedMain: VaultItem =
-    addedUrls.length > 0
+    addedUrls.length > 0 || copyTotp
       ? {
           ...main,
-
           login: {
             ...main.login,
-            uris: finalUrls,
+            ...(addedUrls.length > 0 && { uris: finalUrls }),
+            ...(copyTotp && { totp: totpSource.entry.item.login?.totp }),
           },
         }
       : main;
@@ -340,6 +353,7 @@ export function prepareAutomaticJoin(
     getUrlRecords(updatedMain);
 
   // Decide which source entries can be removed.
+  let canRemoveTotpSource = false;
   for (const source of plan.sources) {
     const sourceItem = source.entry.item;
 
@@ -378,6 +392,17 @@ export function prepareAutomaticJoin(
       );
     }
 
+    // Only the explicitly chosen source can be released from TOTP protection.
+    // Compare the actual final value and keep every other removal check in force.
+    if (source.totp) {
+      if (source === totpSource && sourceItem.login?.totp === updatedMain.login?.totp) {
+        canRemoveTotpSource = reasons.length === 0;
+        if (!choice?.removeSource && canRemoveTotpSource) reasons.push("Kept as a TOTP backup");
+      } else {
+        reasons.push(source.totp === "conflict" ? "Different TOTP configuration" : "Contains TOTP");
+      }
+    }
+
     if (reasons.length > 0) {
       retained.push({
         source,
@@ -395,9 +420,7 @@ export function prepareAutomaticJoin(
     removed.map((source) => source.entry.index)
   );
 
-  const hasChanges =
-    addedUrls.length > 0 ||
-    removed.length > 0;
+  const hasChanges = updatedMain !== main || removed.length > 0;
 
   // Preserve the original reference when nothing changes.
   const newVault: DecryptedVault = hasChanges
@@ -421,6 +444,7 @@ export function prepareAutomaticJoin(
     newVault,
     plan,
     addedUrls,
+    totp: totpSource && { source: totpSource, canRemove: canRemoveTotpSource },
     omittedUrls,
     removed,
     retained,
