@@ -46,3 +46,11 @@ win:
   artifactName: Vault-Deduplicate-${version}-${arch}.${ext}
 nsis:
   artifactName: Vault-Deduplicate-${version}-${arch}-setup.${ext}
+mac:
+  category: public.app-category.utilities
+  icon: build/icon.png
+  target: [dmg]
+  artifactName: Vault-Deduplicate-${version}-macOS-${arch}.${ext}
+  # Ad hoc signing until a Developer ID certificate and notarization are configured.
+  identity: "-"
+  notarize: false

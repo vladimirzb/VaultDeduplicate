@@ -63,6 +63,7 @@ jobs:
         include:
           - name: Linux x64
             platform: ubuntu-24.04
+            arch: x64
             installers: |
               release/*.flatpak
               release/*.deb
@@ -70,9 +71,14 @@ jobs:
               release/*.AppImage
           - name: Windows x64
             platform: windows-latest
+            arch: x64
             installers: |
               release/*-setup.exe
               release/*.msi
+          - name: macOS universal
+            platform: macos-26-intel
+            arch: universal
+            installers: release/*-macOS-universal.dmg
     defaults:
       run:
         shell: bash
@@ -106,7 +112,15 @@ jobs:
         if: needs.prepare.outputs.tag != ''
         env:
           DEBUG: "@malept/flatpak-bundler"
-        run: npm exec -- electron-builder --x64 --publish never
+        run: npm run package:desktop -- --${{ matrix.arch }}
+
+      - name: Verify both Mac architectures, the app signature and the disk image
+        if: runner.os == 'macOS' && needs.prepare.outputs.tag != ''
+        run: |
+          app="release/mac-universal/Vault Deduplicate.app"
+          lipo "$app/Contents/MacOS/Vault Deduplicate" -verify_arch x86_64 arm64
+          codesign --verify --deep --strict "$app"
+          hdiutil verify release/*-macOS-universal.dmg
 
       - name: Upload installers for the release job
         if: needs.prepare.outputs.tag != ''
@@ -147,59 +161,13 @@ jobs:
           echo "afffe6083f01119bfb51261921bab6c2ee0dac4730b0f54aa922e0067bc6f8bb  $RUNNER_TEMP/sdk.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/sdk.tar.gz" --exclude='*/bitwarden_license' -C "$source_tree/upstream"
 
-      - name: Archive the published npm inputs for the frontend bundle
-        run: |
-          node --input-type=module <<'JS'
-          import fs from "node:fs";
-          import path from "node:path";
-          import { build } from "vite";
+      - name: Collect frontend sources and describe locked dependencies
+        run: node .github/ci/collect-dependencies.mjs
 
-          const root = path.resolve("node_modules");
-          const output = path.join(process.env.RUNNER_TEMP, "source-tree", "npm-package-sources");
-          const notices = fs.readFileSync("THIRD_PARTY_NOTICES.md", "utf8");
-          const packages = new Set([
-            "tailwindcss", "tw-animate-css", "shadcn", "@fontsource-variable/geist",
-          ].map(name => path.join(root, name)));
-          const buildResult = await build({
-            logLevel: "silent", build: { write: false, reportCompressedSize: false },
-          });
-          for (const result of [buildResult].flat()) {
-            for (const chunk of result.output) {
-              if (chunk.type !== "chunk") continue;
-              for (const [file, module] of Object.entries(chunk.modules)) {
-                if (!module.renderedLength || !file.startsWith(root + "/")) continue;
-                const separator = "/node_modules/";
-                const offset = file.lastIndexOf(separator) + separator.length;
-                const name = file.slice(offset).match(/^((?:@[^/]+\/)?[^/]+)/)?.[1];
-                if (name) packages.add(file.slice(0, offset) + name);
-              }
-            }
-          }
-          for (const directory of packages) {
-            const pkg = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
-            if (!notices.includes(`${pkg.name} ${pkg.version} (`)) {
-              throw new Error(`Review the frontend notices for ${pkg.name} ${pkg.version}`);
-            }
-            fs.cpSync(directory, path.join(output, path.relative(root, directory)), {
-              recursive: true,
-              filter: source => source === directory || path.basename(source) !== "node_modules",
-            });
-          }
-          JS
-
-      - name: Describe locked dependencies
+      - name: Package source archive and notices
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          node --input-type=module <<'JS' > release-artifacts/THIRD_PARTY_LOCKED_COMPONENTS.tsv
-          import fs from "node:fs";
-          const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
-          console.log("Ecosystem\tPackage\tVersion\tDeclared license\tRegistry or upstream");
-          for (const [name, info] of Object.entries(lock.packages)) {
-            if (name) console.log(["npm", info.name ?? name.split("node_modules/").at(-1),
-              info.version, info.license ?? "Review required", info.resolved].join("\t"));
-          }
-          JS
           cp LICENSE THIRD_PARTY_NOTICES.md release-artifacts/
           tar -czf "release-artifacts/vault-deduplicate-$TAG-source.tar.gz" -C "$RUNNER_TEMP/source-tree" .
 
@@ -229,7 +197,7 @@ jobs:
         with:
           path: artifacts
 
-      - name: Check all six installers and the source files before creating the draft
+      - name: Check all seven installers and the source files before creating the draft
         shell: bash
         run: |
           export LC_ALL=C
@@ -254,6 +222,7 @@ jobs:
           stage artifacts/installers-Linux/*.AppImage
           stage artifacts/installers-Windows/*-setup.exe
           stage artifacts/installers-Windows/*.msi
+          stage artifacts/installers-macOS/*-macOS-universal.dmg
           stage "artifacts/release-source/vault-deduplicate-$TAG-source.tar.gz"
           stage artifacts/release-source/LICENSE
           stage artifacts/release-source/THIRD_PARTY_NOTICES.md
@@ -268,6 +237,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_NOTES: |
             **Windows x64** — Download the `-setup.exe` installer or the `.msi` package.
+
+            **macOS (Apple silicon and Intel)** — The universal `.dmg` contains an ad hoc signed app for testing. Apple has not notarized it, so macOS may block it.
 
             **Linux x64** — We recommend **Flatpak** (`.flatpak`). Its sandbox blocks direct network access by default and limits access to your files. You can also use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` for a standalone build.
 

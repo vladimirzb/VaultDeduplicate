@@ -31,6 +31,14 @@ flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/fl
 npm run dist -- --linux flatpak --x64
 ```
 
+On a Mac, build the same [universal DMG](https://www.electron.build/v26/docs/mac/) as the release workflow. The app includes both Intel and Apple silicon executables.
+
+```bash
+npm run dist -- --universal
+```
+
+The macOS build uses ad hoc signing for testing. Before distributing a trusted build, configure Developer ID signing and Apple notarization in the packaging config and release workflow. Verify the downloaded app on both architectures and update the signing notice in the README and release notes. [Apple explains how Gatekeeper checks downloaded apps](https://support.apple.com/en-us/102445).
+
 ### Test an export in Bitwarden
 
 1. In a dedicated Bitwarden test account, create synthetic logins, custom fields, a folder, a secure note, and other supported items you want to verify. Use reserved domains and fictional credentials. Export a password-protected JSON file.
@@ -71,7 +79,9 @@ Paths below are relative to the repository root.
 | [src/context](../src/context) | Vault snapshots, undo and export status |
 | [src/lib/vault](../src/lib/vault) | Duplicate detection, URL matching, join plans, search and synthetic demo data |
 | [src/pages](../src/pages) and [src/components/dialogs](../src/components/dialogs) | Item review, comparison, joins and export |
-| [electron-builder.yml](../electron-builder.yml) | Package targets, Electron fuses, application ID and Flatpak permissions |
+| [.github/workflows/release.yml](../.github/workflows/release.yml) | GitHub Actions triggers, build jobs and draft release checks |
+| [.github/ci/collect-dependencies.mjs](../.github/ci/collect-dependencies.mjs) | Frontend package sources and the release dependency inventory |
+| [.github/ci/electron-builder.yml](../.github/ci/electron-builder.yml) | Package targets, Electron fuses, application ID and Flatpak permissions |
 
 ### Code dependencies
 
@@ -249,7 +259,7 @@ The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk
 
 - The renderer has no Node integration. Context isolation, the Chromium sandbox and web security stay enabled. The preload exposes four specific operations. The main process denies navigation, popups, downloads, clipboard reads and unexpected permissions. Manual joins can copy text to the system clipboard.
 - The custom protocol only serves packaged UI assets. A content security policy with `connect-src 'none'` and a session request filter block renderer network requests. There is no analytics or update client. These restrictions do not impose an OS firewall on the Electron main process or Node workers.
-- The [Flatpak configuration](../electron-builder.yml#L34-L42) requests Wayland, fallback X11, shared IPC and graphics access. It omits network and home-directory permissions. File selection uses [desktop portals](https://docs.flatpak.org/en/latest/sandbox-permissions.html#portals). For other packages, use OS network controls if you need enforced isolation.
+- The [Flatpak configuration](../.github/ci/electron-builder.yml#L34-L42) requests Wayland, fallback X11, shared IPC and graphics access. It omits network and home-directory permissions. File selection uses [desktop portals](https://docs.flatpak.org/en/latest/sandbox-permissions.html#portals). For other packages, use OS network controls if you need enforced isolation.
 - **Open in Bitwarden** requires confirmation and opens the system browser at a fixed Bitwarden web vault URL with the selected UUID. The browser runs outside the app's network policy. The demo disables these links.
 - Plaintext snapshots, passwords, undo history, diffs and IPC messages may be present in memory. The worker clears mutable key buffers and exits after each operation. JavaScript strings, garbage collection, swap and crash dumps prevent a guarantee of complete erasure. Clipboard managers may retain copied URLs.
 - Normal saves sync an encrypted temporary file and hard-link it into place without overwriting. Choose a filesystem that supports hard links. Linux document portals grant access to the selected destination, so those saves use exclusive creation directly. Interruption can leave an encrypted temporary file or an incomplete portal export. New files request mode `0600` on Unix. Windows uses the destination ACL.
@@ -261,7 +271,7 @@ The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk
 
 | Trigger | Result |
 | --- | --- |
-| Pull request, push to `main` or **Run workflow** | Check the version, test and compile on Linux and Windows. No draft is created. |
+| Pull request, push to `main` or **Run workflow** | Check the version, test and compile on Linux, Windows and macOS. No draft is created. |
 | Create a local tag | Nothing runs until you push the tag to GitHub. |
 | Push a `v*` tag | Check the tag and both npm version files, run the tests, build the installers and prepare a draft. A version mismatch stops the run before packaging. |
 | Select **Publish release** in GitHub | Make the reviewed release and its downloads public. |
@@ -292,9 +302,9 @@ Run `git tag --points-at main` to check the latest commit. Use the version from 
 ### What the tag run does
 
 1. **Check the app version.** The tag must match `v<version>` in the tagged commit. The workflow checks both `package.json` and `package-lock.json`.
-2. **Build and test.** Windows and Linux runners install locked dependencies, run the tests and compile the app in parallel. [electron-builder](https://www.electron.build/v26/docs/features/github-actions/) builds NSIS and MSI on Windows, and Flatpak, DEB, RPM and AppImage on Ubuntu. The build jobs use `--publish never` and have read-only repository access.
+2. **Build and test.** Three runners install locked dependencies, run the tests and compile the app in parallel. [electron-builder](https://www.electron.build/v26/docs/features/github-actions/) builds NSIS and MSI on Windows, Flatpak, DEB, RPM and AppImage on Ubuntu, and one universal DMG on `macos-26-intel`. The Mac job verifies both CPU architectures, the app signature and the disk image before uploading it. The build jobs use `--publish never` and have read-only repository access.
 3. **Package the source.** A separate job archives the app commit, the pinned Bitwarden SDK source and npm inputs used by the frontend bundle. It includes the license, notices and a list of locked dependencies, including build tools.
-4. **Prepare the draft.** Only this job can write to the repository. It checks for all six installers and the source files, creates `SHA256SUMS.txt`, and confirms the tag still points to the tested commit. It uses [`gh release create --verify-tag --draft`](https://cli.github.com/manual/gh_release_create), uploads the files and verifies their SHA-256 hashes against GitHub’s records.
+4. **Prepare the draft.** Only this job can write to the repository. It checks for all seven installers and the source files, creates `SHA256SUMS.txt`, and confirms the tag still points to the tested commit. It uses [`gh release create --verify-tag --draft`](https://cli.github.com/manual/gh_release_create), uploads the files and verifies their SHA-256 hashes against GitHub’s records.
 
 If an upload fails, [rerun the failed jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) from the original tag run. The workflow reuses the draft, skips matching files and refuses to update a published release. Temporary [Actions artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data) expire after seven days. After that, rerun all jobs to rebuild them. The files attached to the release remain available.
 

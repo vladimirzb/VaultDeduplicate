@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vladimirzb/VaultDeduplicate/releases"><strong>Download for Linux or Windows</strong></a> ·
+  <a href="https://github.com/vladimirzb/VaultDeduplicate/releases"><strong>Download for Linux, Windows or macOS</strong></a> ·
   <a href="#try-the-demo">Try the demo</a> ·
   <a href="#review-your-vault">User guide</a> ·
   <a href="#privacy">Privacy</a> ·
@@ -25,8 +25,11 @@ Choose a package from [GitHub Releases](https://github.com/vladimirzb/VaultDedup
 | --- | --- | --- |
 | Linux x64 | **Flatpak** (`.flatpak`) | `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` |
 | Windows x64 | **Windows installer** (`-setup.exe`) | `.msi` for managed installations |
+| macOS (Apple silicon and Intel) | **Universal disk image** (`-macOS-universal.dmg`) | Test build |
 
 **We recommend Flatpak on Linux.** Its [sandbox](https://docs.flatpak.org/en/latest/sandbox-permissions.html) blocks direct network access by default. You can open and save files without giving the app access to your entire home folder.
+
+**macOS preview.** Open the disk image and drag **Vault Deduplicate** into **Applications**. The app uses an ad hoc signature and has no Apple notarization. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. Use the demo vault for testing.
 
 <details>
 <summary>Install and launch the Flatpak</summary>
@@ -58,6 +61,7 @@ Compare the file’s SHA-256 hash with its entry in the release’s `SHA256SUMS.
 | --- | --- |
 | Linux | `sha256sum "filename"` |
 | Windows PowerShell | `Get-FileHash "filename" -Algorithm SHA256` |
+| macOS | `shasum -a 256 "filename"` |
 
 A matching hash checks file integrity. It cannot establish who published the file. Unsigned builds may trigger an operating system warning.
 
@@ -133,7 +137,7 @@ npm run dev
 
 ### GitHub Actions and releases
 
-The [workflow](.github/workflows/release.yml) tests and compiles the app on Linux and Windows for pull requests, pushes to `main` and manual runs. **Pushing a matching version tag starts a separate build that prepares a draft release.**
+The [GitHub Actions workflow](.github/workflows/release.yml) tests and compiles the app on Linux, Windows and macOS for pull requests, pushes to `main` and manual runs. **Pushing a matching version tag starts a separate build that prepares a draft release.** See [.github/ci](.github/ci/) for the installer settings and dependency script.
 
 1. **Commit your code changes in VS Code.**
 
@@ -161,7 +165,7 @@ The [workflow](.github/workflows/release.yml) tests and compiles the app on Linu
 
 > In VS Code, use **Git: Push (Follow Tags)** from the Command Palette. If you already pushed `main` with regular **Push**, [push the existing tag](docs/development.md#if-you-pushed-main-without-the-tag) without bumping the version again.
 
-The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds six installers. It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Review the draft and select **Publish release** when ready.
+The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds seven installers. It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Review the draft and select **Publish release** when ready.
 
 ## Contributing
 
