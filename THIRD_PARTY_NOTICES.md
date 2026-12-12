@@ -13,7 +13,7 @@ the resolved dependency versions.
 - **Electron 45.7.0** embeds Chromium and Node.js. The distribution includes
   Electron's MIT license and Chromium's third-party notices. See the
   [Electron source](https://github.com/electron/electron/tree/v45.7.0).
-- **shadcn/ui** components in `VaultDeduplicate/src/components/ui/` are adapted
+- **shadcn/ui** components in `src/components/ui/` are adapted
   from upstream templates.
 - **Geist Variable** is bundled under the SIL Open Font License 1.1.
 

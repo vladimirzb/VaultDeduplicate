@@ -11,8 +11,8 @@ files:
   - "!node_modules/type-fest/**/*"
   - "!node_modules/tagged-tag/**/*"
 extraResources:
-  - from: ../LICENSE
-  - from: ../THIRD_PARTY_NOTICES.md
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
 asar: true
 npmRebuild: false
 electronFuses:

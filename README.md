@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="VaultDeduplicate/public/vault-deduplicate.svg" alt="" width="84" height="84" />
+  <img src="public/vault-deduplicate.svg" alt="" width="84" height="84" />
 </p>
 
 <h1 align="center">Vault Deduplicate</h1>
@@ -112,10 +112,9 @@ Read about [encryption and security limits](docs/development.md#cryptography) or
 
 ## Development
 
-The desktop app uses Electron, React and TypeScript. From the repository root, use Node.js 24.22.2 to match CI.
+The desktop app uses Electron, React and TypeScript. Use Node.js 24.22.2 to match CI and run these commands from the repository root.
 
 ```bash
-cd VaultDeduplicate
 npm ci
 npm test
 npm run dev
@@ -125,24 +124,23 @@ npm run dev
 
 ### GitHub Actions and releases
 
-The [workflow](.github/workflows/release.yml) tests and compiles the app on Linux and Windows for pull requests, pushes to `main` and manual runs. **Only pushing a matching Git tag starts the release build.** [npm tags](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/) like `latest` and `beta` label packages in the npm registry.
+The [workflow](.github/workflows/release.yml) tests and compiles the app on Linux and Windows for pull requests, pushes to `main` and manual runs. **Pushing a matching Git tag starts a separate release build.**
 
-From the `VaultDeduplicate/` app folder, choose **one** command. These examples start at `0.2.4`.
+Commit your changes first. With a clean working tree on `main`, choose **one** command. By default, npm updates `package.json` and `package-lock.json`, commits both files and creates an annotated Git tag locally. These examples start at `0.2.6`.
 
-| Change | Command | New version | Git tag to create |
+| Change | Command | New version | Tag created by npm |
 | --- | --- | --- | --- |
-| Bug fix | `npm version patch --no-git-tag-version` | `0.2.5` | `v0.2.5` |
-| New feature | `npm version minor --no-git-tag-version` | `0.3.0` | `v0.3.0` |
-| Breaking change | `npm version major --no-git-tag-version` | `1.0.0` | `v1.0.0` |
+| Bug fix | `npm version patch` | `0.2.7` | `v0.2.7` |
+| New feature | `npm version minor` | `0.3.0` | `v0.3.0` |
+| Breaking change | `npm version major` | `1.0.0` | `v1.0.0` |
 
-`--no-git-tag-version` leaves the commit and tag to you. [Commit and push](docs/development.md#prepare-a-release) both `package.json` and `package-lock.json` to `main`. Once checks pass, tag the tested commit and push the tag as in this patch example.
+Push `main` and any missing annotated tags on its history.
 
 ```bash
-git tag v0.2.5 main
-git push origin v0.2.5
+git push --follow-tags origin main
 ```
 
-> In VS Code, regular **Push** sends the branch. Use **Source Control → … → Tags → Push Tags** to send all local tags missing from GitHub, or use `git push origin v0.2.5` to send just one.
+> In VS Code, use **Git: Push (Follow Tags)** from the Command Palette. If you already pushed `main` with regular **Push**, [push the existing tag](docs/development.md#if-you-pushed-main-without-the-tag) without bumping the version again.
 
 The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds six installers. It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Review the draft and select **Publish release** when ready.
 

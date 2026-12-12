@@ -27,12 +27,11 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            VaultDeduplicate/package.json
-            VaultDeduplicate/package-lock.json
+            package.json
+            package-lock.json
 
       - name: Validate the version and any pushed release tag
         id: version
-        working-directory: VaultDeduplicate
         shell: bash
         run: |
           version=$(jq -er '.version | strings' package.json)
@@ -65,18 +64,17 @@ jobs:
           - name: Linux x64
             platform: ubuntu-24.04
             installers: |
-              VaultDeduplicate/release/*.flatpak
-              VaultDeduplicate/release/*.deb
-              VaultDeduplicate/release/*.rpm
-              VaultDeduplicate/release/*.AppImage
+              release/*.flatpak
+              release/*.deb
+              release/*.rpm
+              release/*.AppImage
           - name: Windows x64
             platform: windows-latest
             installers: |
-              VaultDeduplicate/release/*-setup.exe
-              VaultDeduplicate/release/*.msi
+              release/*-setup.exe
+              release/*.msi
     defaults:
       run:
-        working-directory: VaultDeduplicate
         shell: bash
 
     steps:
@@ -97,7 +95,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: VaultDeduplicate/package-lock.json
 
       - name: Test and build the desktop app
         run: |
@@ -138,20 +135,19 @@ jobs:
 
       - name: Archive app and Bitwarden SDK source
         run: |
-          mkdir -p source-tree/upstream release-artifacts
-          git archive "$GITHUB_SHA" | tar -x -C source-tree
-          printf '%s\n' "$GITHUB_SHA" > source-tree/BUILD_COMMIT
-          cd VaultDeduplicate
+          source_tree="$RUNNER_TEMP/source-tree"
+          mkdir -p "$source_tree/upstream" release-artifacts
+          git archive "$GITHUB_SHA" | tar -x -C "$source_tree"
+          printf '%s\n' "$GITHUB_SHA" > "$source_tree/BUILD_COMMIT"
           npm ci --no-audit --no-fund
           revision=$(cat node_modules/@bitwarden/sdk-internal/VERSION)
           [[ "$revision" == 950fdceb9884ae3f23ee75c769ad7f23f2906ad0 ]]
           curl --fail --silent --show-error --location --proto '=https' --retry 3 \
             "https://codeload.github.com/bitwarden/sdk-internal/tar.gz/$revision" -o "$RUNNER_TEMP/sdk.tar.gz"
           echo "afffe6083f01119bfb51261921bab6c2ee0dac4730b0f54aa922e0067bc6f8bb  $RUNNER_TEMP/sdk.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/sdk.tar.gz" --exclude='*/bitwarden_license' -C ../source-tree/upstream
+          tar -xzf "$RUNNER_TEMP/sdk.tar.gz" --exclude='*/bitwarden_license' -C "$source_tree/upstream"
 
       - name: Archive the published npm inputs for the frontend bundle
-        working-directory: VaultDeduplicate
         run: |
           node --input-type=module <<'JS'
           import fs from "node:fs";
@@ -159,8 +155,8 @@ jobs:
           import { build } from "vite";
 
           const root = path.resolve("node_modules");
-          const output = path.resolve("../source-tree/VaultDeduplicate/npm-package-sources");
-          const notices = fs.readFileSync("../THIRD_PARTY_NOTICES.md", "utf8");
+          const output = path.join(process.env.RUNNER_TEMP, "source-tree", "npm-package-sources");
+          const notices = fs.readFileSync("THIRD_PARTY_NOTICES.md", "utf8");
           const packages = new Set([
             "tailwindcss", "tw-animate-css", "shadcn", "@fontsource-variable/geist",
           ].map(name => path.join(root, name)));
@@ -197,7 +193,7 @@ jobs:
         run: |
           node --input-type=module <<'JS' > release-artifacts/THIRD_PARTY_LOCKED_COMPONENTS.tsv
           import fs from "node:fs";
-          const lock = JSON.parse(fs.readFileSync("VaultDeduplicate/package-lock.json", "utf8"));
+          const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
           console.log("Ecosystem\tPackage\tVersion\tDeclared license\tRegistry or upstream");
           for (const [name, info] of Object.entries(lock.packages)) {
             if (name) console.log(["npm", info.name ?? name.split("node_modules/").at(-1),
@@ -205,7 +201,7 @@ jobs:
           }
           JS
           cp LICENSE THIRD_PARTY_NOTICES.md release-artifacts/
-          tar -czf "release-artifacts/vault-deduplicate-$TAG-source.tar.gz" -C source-tree .
+          tar -czf "release-artifacts/vault-deduplicate-$TAG-source.tar.gz" -C "$RUNNER_TEMP/source-tree" .
 
       - name: Upload release source and notices
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

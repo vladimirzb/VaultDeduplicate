@@ -6,10 +6,9 @@ Vault Deduplicate uses Electron, React and TypeScript. Run the built-in demo to 
 
 ## Development and testing
 
-Use Node.js 24.22.2 to match CI. The app needs a desktop session and the system libraries required by Electron.
+Run all commands from the repository root, where `package.json` and `.git` live. Use Node.js 24.22.2 to match CI. The app needs a desktop session and the system libraries required by Electron.
 
 ```bash
-cd VaultDeduplicate
 npm ci
 npm test
 npm run dev
@@ -21,7 +20,7 @@ On NixOS, `npm run dev` uses `nix-build` to get the matching Electron major vers
 
 ### Build installers
 
-Use `npm run pack` for an unpacked application or `npm run dist` to build the configured installers for the current platform. Outputs go in `VaultDeduplicate/release/`. Both commands disable publishing.
+Use `npm run pack` for an unpacked application or `npm run dist` to build the configured installers for the current platform. Outputs go in `release/`. Both commands disable publishing.
 
 Linux release builds need RPM tools, Flatpak and Flatpak Builder. Configure Flathub for the build user to fetch the Freedesktop 26.08 runtime and Electron BaseApp. The [electron-builder Flatpak target](https://www.electron.build/v26/docs/flatpak/) packages the Electron app directory directly into a single `.flatpak` bundle for GitHub Releases.
 
@@ -55,22 +54,22 @@ flowchart LR
 
 ## Project structure
 
-Paths below are relative to [VaultDeduplicate/](../VaultDeduplicate/).
+Paths below are relative to the repository root.
 
 | File | Responsibility |
 | --- | --- |
-| [electron/main.ts](../VaultDeduplicate/electron/main.ts) | Window, in-memory session, IPC sender checks, dialogs and browser handoff |
-| [electron/policy.ts](../VaultDeduplicate/electron/policy.ts) | Local asset allowlist, content security policy and Bitwarden URL construction |
-| [electron/preload.cts](../VaultDeduplicate/electron/preload.cts) | Exposes decrypt, export, open item and zoom through the isolated bridge |
-| [electron/vault.ts](../VaultDeduplicate/electron/vault.ts) | Shared vault types, runtime checks and bridge contract |
-| [electron/operations.ts](../VaultDeduplicate/electron/operations.ts) | Input bounds and worker lifetime |
-| [electron/worker.ts](../VaultDeduplicate/electron/worker.ts) and [crypto.ts](../VaultDeduplicate/electron/crypto.ts) | Key derivation and authenticated encryption |
-| [electron/save.ts](../VaultDeduplicate/electron/save.ts) | Exclusive creation of encrypted exports |
-| [src/main.tsx](../VaultDeduplicate/src/main.tsx) and [App.tsx](../VaultDeduplicate/src/App.tsx) | Theme, zoom, close guard, import, unlock and demo |
-| [src/context](../VaultDeduplicate/src/context) | Vault snapshots, undo and export status |
-| [src/lib/vault](../VaultDeduplicate/src/lib/vault) | Duplicate detection, URL matching, join plans, search and synthetic demo data |
-| [src/pages](../VaultDeduplicate/src/pages) and [src/components/dialogs](../VaultDeduplicate/src/components/dialogs) | Item review, comparison, joins and export |
-| [electron-builder.yml](../VaultDeduplicate/electron-builder.yml) | Package targets, Electron fuses, application ID and Flatpak permissions |
+| [electron/main.ts](../electron/main.ts) | Window, in-memory session, IPC sender checks, dialogs and browser handoff |
+| [electron/policy.ts](../electron/policy.ts) | Local asset allowlist, content security policy and Bitwarden URL construction |
+| [electron/preload.cts](../electron/preload.cts) | Exposes decrypt, export, open item and zoom through the isolated bridge |
+| [electron/vault.ts](../electron/vault.ts) | Shared vault types, runtime checks and bridge contract |
+| [electron/operations.ts](../electron/operations.ts) | Input bounds and worker lifetime |
+| [electron/worker.ts](../electron/worker.ts) and [crypto.ts](../electron/crypto.ts) | Key derivation and authenticated encryption |
+| [electron/save.ts](../electron/save.ts) | Exclusive creation of encrypted exports |
+| [src/main.tsx](../src/main.tsx) and [App.tsx](../src/App.tsx) | Theme, zoom, close guard, import, unlock and demo |
+| [src/context](../src/context) | Vault snapshots, undo and export status |
+| [src/lib/vault](../src/lib/vault) | Duplicate detection, URL matching, join plans, search and synthetic demo data |
+| [src/pages](../src/pages) and [src/components/dialogs](../src/components/dialogs) | Item review, comparison, joins and export |
+| [electron-builder.yml](../electron-builder.yml) | Package targets, Electron fuses, application ID and Flatpak permissions |
 
 ### Code dependencies
 
@@ -118,7 +117,7 @@ flowchart TB
 
 `findDuplicates.ts` considers non-deleted login items (`type === 1`) with non-blank usernames. It groups them by the original, case-sensitive username and normalizes repeated URLs once per scan. The duplicate page defers its first scan until you open it. Each group renders its comparison table on expansion.
 
-[`compareLogins.ts`](../VaultDeduplicate/src/lib/vault/compareLogins.ts) counts the groups’ related logins and counts each login with TOTP or passkeys once as protected. **Only differences** compares the original field values before formatting and masking them. Two URLs on the same host can differ in their match rules or paths.
+[`compareLogins.ts`](../src/lib/vault/compareLogins.ts) counts the groups’ related logins and counts each login with TOTP or passkeys once as protected. **Only differences** compares the original field values before formatting and masking them. Two URLs on the same host can differ in their match rules or paths.
 
 ```mermaid
 flowchart TD
@@ -224,7 +223,7 @@ Original and working snapshots initially share an object reference. Joins create
 
 Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. Select one masked line to inspect its value. The comparison is read-only.
 
-[`useTimedReveal`](../VaultDeduplicate/src/components/useTimedReveal.ts) tracks the active field by identifier. Revealing another value replaces it. The 15-second timeout, Escape, window blur and page visibility changes all hide the value.
+[`useTimedReveal`](../src/components/useTimedReveal.ts) tracks the active field by identifier. Revealing another value replaces it. The 15-second timeout, Escape, window blur and page visibility changes all hide the value.
 
 ## Import and export
 
@@ -245,7 +244,7 @@ The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk
 
 - The renderer has no Node integration. Context isolation, the Chromium sandbox and web security stay enabled. The preload exposes four specific operations. The main process denies navigation, popups, downloads, clipboard reads and unexpected permissions. Manual joins can copy text to the system clipboard.
 - The custom protocol only serves packaged UI assets. A content security policy with `connect-src 'none'` and a session request filter block renderer network requests. There is no analytics or update client. These restrictions do not impose an OS firewall on the Electron main process or Node workers.
-- The [Flatpak configuration](../VaultDeduplicate/electron-builder.yml#L34-L42) requests Wayland, fallback X11, shared IPC and graphics access. It omits network and home-directory permissions. File selection uses [desktop portals](https://docs.flatpak.org/en/latest/sandbox-permissions.html#portals). For other packages, use OS network controls if you need enforced isolation.
+- The [Flatpak configuration](../electron-builder.yml#L34-L42) requests Wayland, fallback X11, shared IPC and graphics access. It omits network and home-directory permissions. File selection uses [desktop portals](https://docs.flatpak.org/en/latest/sandbox-permissions.html#portals). For other packages, use OS network controls if you need enforced isolation.
 - **Open in Bitwarden** requires confirmation and opens the system browser at a fixed Bitwarden web vault URL with the selected UUID. The browser runs outside the app's network policy. The demo disables these links.
 - Plaintext snapshots, passwords, undo history, diffs and IPC messages may be present in memory. The worker clears mutable key buffers and exits after each operation. JavaScript strings, garbage collection, swap and crash dumps prevent a guarantee of complete erasure. Clipboard managers may retain copied URLs.
 - Normal saves sync an encrypted temporary file and hard-link it into place without overwriting. Choose a filesystem that supports hard links. Linux document portals grant access to the selected destination, so those saves use exclusive creation directly. Interruption can leave an encrypted temporary file or an incomplete portal export. New files request mode `0600` on Unix. Windows uses the destination ACL.
@@ -264,23 +263,26 @@ The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk
 
 ### Prepare a release
 
-Choose a [patch, minor or major version](../README.md#github-actions-and-releases). This example goes from `0.2.4` to `0.2.5` on `main`. Run it from the repository root, skipping the [npm version](https://docs.npmjs.com/cli/v11/commands/npm-version/) command if you already updated the files in the app folder.
+Start on `main` with a clean working tree. Choose a [patch, minor or major version](../README.md#github-actions-and-releases). For a patch release from `0.2.6`, run the following commands once.
 
 ```bash
-npm --prefix VaultDeduplicate version patch --no-git-tag-version
-git add VaultDeduplicate/package.json VaultDeduplicate/package-lock.json
-git commit -m "Prepare v0.2.5"
-git push origin main
+npm version patch
+git push --follow-tags origin main
 ```
 
-Once the checks pass, make sure your local `main` still points to the tested commit. Use the version in its [package.json](../VaultDeduplicate/package.json) with a `v` prefix. The first command creates the tag locally. The second pushes just that tag and starts a separate release run.
+1. [`npm version patch`](https://docs.npmjs.com/cli/v11/commands/npm-version/) updates [package.json](../package.json) and [package-lock.json](../package-lock.json), commits both files and creates the annotated Git tag `v0.2.7` locally with npm’s default settings.
+2. [`git push --follow-tags`](https://git-scm.com/docs/git-push) pushes `main` and any missing annotated tags reachable from it. GitHub runs the branch checks and the tag build separately. The tag build prepares the draft.
 
-```bash
-git tag v0.2.5 main
-git push origin v0.2.5
-```
+This project distributes installers through GitHub Releases. [npm distribution tags](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/) such as `latest` and `beta` apply to packages published to the npm registry.
 
 Wait for the **tag run** to finish. Open the draft from its summary or [GitHub Releases](https://github.com/vladimirzb/VaultDeduplicate/releases). Check the release notes, test the installers with sample data and review the [third-party notices](../THIRD_PARTY_NOTICES.md), source coverage and signing status. Select **Publish release** when ready.
+
+### If you pushed main without the tag
+
+Run `git tag --points-at main` to check the latest commit. Use the version from that commit in place of `0.2.7`.
+
+- If `v0.2.7` is listed, push it with `git push origin v0.2.7`. Skip the version bump.
+- If you committed the version manually and never created the tag, confirm that `main` points to the release commit. Run `git tag v0.2.7 main`, then `git push origin v0.2.7`.
 
 ### What the tag run does
 
