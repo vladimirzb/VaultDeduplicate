@@ -133,11 +133,13 @@ npm test
 npm run dev
 ```
 
+Electron starts directly from [electron/main.ts](electron/main.ts). It opens the window where [src/main.tsx](src/main.tsx) starts React. `npm run build` checks the types and builds the interface and [desktop bridge](electron/desktopBridge.cts) in `dist/`.
+
 [Development and testing](docs/development.md#development-and-testing) · [Architecture](docs/development.md#architecture) · [Build installers](docs/development.md#build-installers) · [Release guide](docs/development.md#releases)
 
 ### GitHub Actions and releases
 
-The [GitHub Actions workflow](.github/workflows/release.yml) tests and compiles the app on Linux, Windows and macOS for pull requests, pushes to `main` and manual runs. **Pushing a matching version tag starts a separate build that prepares a draft release.** See [.github/ci](.github/ci/) for the installer settings and dependency script.
+The [GitHub Actions workflow](.github/workflows/release.yml) runs tests, checks types and builds the interface on Linux, Windows and macOS for pull requests, pushes to `main` and manual runs. **Pushing a matching version tag starts a separate build that prepares a draft release.** See [.github/ci](.github/ci/) for the installer settings and dependency script.
 
 1. **Commit your code changes in VS Code.**
 

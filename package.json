@@ -7,13 +7,14 @@
   "homepage": "https://github.com/vladimirzb/VaultDeduplicate",
   "license": "GPL-3.0-only",
   "type": "module",
-  "main": "dist-electron/main.js",
+  "main": "electron/main.ts",
   "desktopName": "io.github.vladimirzb.vaultdeduplicate.desktop",
   "scripts": {
     "dev": "npm run build && node scripts/dev.mjs .",
-    "build": "tsc --noEmit && vite build && npm run build:desktop",
-    "build:desktop": "tsc -p tsconfig.electron.json",
-    "test": "npm run build:desktop && node --test --test-isolation=none tests/*.test.mjs",
+    "build": "tsc --noEmit && npm run check:desktop && vite build && npm run build:preload",
+    "build:preload": "tsc --ignoreConfig electron/desktopBridge.cts --outDir dist --noResolve --noCheck",
+    "check:desktop": "tsc -p tsconfig.electron.json",
+    "test": "npm run check:desktop && node --test --test-isolation=none tests/*.test.mjs",
     "package:desktop": "electron-builder --config .github/ci/electron-builder.yml --publish never",
     "pack": "npm run build && npm run package:desktop -- --dir",
     "dist": "npm run build && npm run package:desktop --"

@@ -1,7 +1,7 @@
-import { contextBridge, ipcRenderer, webFrame } from "electron";
-import type { Desktop } from "./vault.js";
+const { contextBridge, ipcRenderer, webFrame }: typeof import("electron") = require("electron");
+import type { Desktop } from "./vault.ts";
 
-// Sandboxed preloads can only require a limited subset of Electron and Node APIs.
+// Electron runs this preload before React starts. React calls these methods through window.desktop.
 const desktop: Desktop = {
   decrypt: (json, password) => ipcRenderer.invoke("vault:decrypt", json, password),
   exportVault: (json, password) => ipcRenderer.invoke("vault:export", json, password),

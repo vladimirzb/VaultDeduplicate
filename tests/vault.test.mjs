@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
-import { runOperation } from "../dist-electron/operations.js";
+import { runCryptoInWorker } from "../electron/cryptoWorker.ts";
 
 const sourceRoot = new URL("../src/", import.meta.url);
 
@@ -49,7 +49,7 @@ const { hasUnexportedVaultChanges, recordVaultExport } =
 // Decrypt the bundled sample once and give each test a fresh copy.
 const demoFile = new File([readFileSync(new URL("lib/vault/demo.json", sourceRoot))], "demo.json");
 const demoJson = JSON.stringify(await readEncryptedBitwardenExport(demoFile));
-const demo = await runOperation({ mode: "decrypt", json: demoJson, password: DEMO_PASSWORD });
+const demo = await runCryptoInWorker({ mode: "decrypt", json: demoJson, password: DEMO_PASSWORD });
 assert.equal(demo.ok, true, "The prefilled password must unlock the demo");
 const createDemoVault = () => JSON.parse(demo.value);
 
@@ -61,7 +61,7 @@ function createUrlTestVault() {
 }
 
 test("the demo requires its password and opens with the expected sample items", async () => {
-  const wrong = await runOperation({ mode: "decrypt", json: demoJson, password: "wrong" });
+  const wrong = await runCryptoInWorker({ mode: "decrypt", json: demoJson, password: "wrong" });
   assert.equal(wrong.ok, false);
   const vault = createDemoVault();
   assert.equal(vault.items.length, 5);
@@ -321,9 +321,9 @@ test("a TOTP-only join copies the exact setup URI and keeps the source by defaul
   assert.equal(move.newVault.items[0].login.totp, source.login.totp);
   assert.deepEqual(vault, original);
   const password = "Synthetic TOTP export";
-  const encrypted = await runOperation({ mode: "encrypt", json: JSON.stringify(move.newVault), password });
+  const encrypted = await runCryptoInWorker({ mode: "encrypt", json: JSON.stringify(move.newVault), password });
   assert.equal(encrypted.ok, true);
-  const reopened = await runOperation({ mode: "decrypt", json: encrypted.value, password });
+  const reopened = await runCryptoInWorker({ mode: "decrypt", json: encrypted.value, password });
   assert.equal(reopened.ok, true);
   assert.deepEqual(JSON.parse(reopened.value), move.newVault);
 });

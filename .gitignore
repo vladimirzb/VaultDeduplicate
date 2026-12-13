@@ -37,7 +37,6 @@ id_ed25519
 node_modules/
 dist/
 dist-ssr/
-dist-electron/
 release/
 logs/
 npm-debug.log*

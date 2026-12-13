@@ -16,7 +16,13 @@ npm test
 npm run dev
 ```
 
-`npm run dev` compiles both TypeScript targets, builds the UI with Vite and launches Electron. Restart after editing. `npm run build` compiles without opening a window.
+`npm run dev` checks types, builds the React interface with Vite, compiles the desktop bridge with TypeScript and launches Electron. Restart after editing. `npm run build` performs the same checks and writes both outputs to `dist/` without opening a window.
+
+The main process and worker run TypeScript directly. Use explicit `.ts` extensions in desktop imports. [Node’s built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping) removes types at runtime. Run `npm run check:desktop` to check the desktop code, including the bridge, without writing any files.
+
+The [sandboxed preload](https://www.electronjs.org/docs/latest/tutorial/esm#sandboxed-preload-scripts-cant-use-esm-imports) runs inside the window before React starts. It expects plain JavaScript and loads Electron with `require("electron")`. Edit [electron/desktopBridge.cts](../electron/desktopBridge.cts). The `.cts` extension tells TypeScript to produce CommonJS JavaScript.
+
+After the type checks and Vite build, `npm run build:preload` removes the type annotations and writes just `dist/desktopBridge.cjs`. Electron loads that file automatically. The bridge imports `Desktop` only as a type, so it needs no runtime access to `vault.ts`.
 
 On NixOS, `npm run dev` uses `nix-build` to get the matching Electron major version from `<nixpkgs>` with its GTK libraries. The first run may download the package. If you already have a compatible Electron, set `ELECTRON_OVERRIDE_DIST_PATH` to the directory containing its executable. Release builds still use the version pinned in `package.json`.
 
@@ -64,17 +70,23 @@ flowchart LR
 
 ## Project structure
 
-Paths below are relative to the repository root.
+**Start with [`startApp()` in electron/main.ts](../electron/main.ts).** The `main` field in [package.json](../package.json) points directly to `electron/main.ts`. Electron runs this file to open the window. Inside that window, [src/main.tsx](../src/main.tsx) starts React.
+
+To follow a request, select **Try the demo vault** and then **Unlock vault**.
+
+1. React calls `window.desktop.decrypt(json, password)`. The desktop bridge sends the request to the `vault:decrypt` handler in `main.ts`.
+2. The handler checks which window sent the request. It calls `runCryptoInWorker()`, which checks the input limits and starts a temporary background thread called a worker.
+3. The worker loads `crypto.ts`, decrypts the vault and returns the result. The worker exits and React displays the items. The original file stays untouched.
 
 | File | Responsibility |
 | --- | --- |
-| [electron/main.ts](../electron/main.ts) | Window, in-memory session, IPC sender checks, dialogs and browser handoff |
-| [electron/policy.ts](../electron/policy.ts) | Local asset allowlist, content security policy and Bitwarden URL construction |
-| [electron/preload.cts](../electron/preload.cts) | Exposes decrypt, export, open item and zoom through the isolated bridge |
-| [electron/vault.ts](../electron/vault.ts) | Shared vault types, runtime checks and bridge contract |
-| [electron/operations.ts](../electron/operations.ts) | Input bounds and worker lifetime |
-| [electron/worker.ts](../electron/worker.ts) and [crypto.ts](../electron/crypto.ts) | Key derivation and authenticated encryption |
-| [electron/save.ts](../electron/save.ts) | Exclusive creation of encrypted exports |
+| [electron/main.ts](../electron/main.ts) | Starts the app, creates the window, checks requests from React and opens system dialogs. |
+| [electron/windowSecurity.ts](../electron/windowSecurity.ts) | Limits what the window can load and which permissions it gets. Builds a Bitwarden link from a valid item ID. |
+| [electron/desktopBridge.cts](../electron/desktopBridge.cts) | Defines the preload script. Gives React four methods through `window.desktop` to decrypt, export, open an item and zoom. |
+| [electron/cryptoWorker.ts](../electron/cryptoWorker.ts) | Checks file and password limits, then runs one encryption or decryption request in the background. |
+| [electron/crypto.ts](../electron/crypto.ts) | Derives keys and uses the Bitwarden SDK to encrypt and decrypt vaults. |
+| [electron/vault.ts](../electron/vault.ts) | Defines vault data types, checks imported JSON and describes the methods React can call. |
+| [electron/save.ts](../electron/save.ts) | Writes the encrypted export to a new file and refuses to overwrite existing files. |
 | [src/main.tsx](../src/main.tsx) and [App.tsx](../src/App.tsx) | Theme, zoom, close guard, import, unlock and demo |
 | [src/context](../src/context) | Vault snapshots, undo and export status |
 | [src/lib/vault](../src/lib/vault) | Duplicate detection, URL matching, join plans, search and synthetic demo data |
@@ -271,7 +283,7 @@ The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk
 
 | Trigger | Result |
 | --- | --- |
-| Pull request, push to `main` or **Run workflow** | Check the version, test and compile on Linux, Windows and macOS. No draft is created. |
+| Pull request, push to `main` or **Run workflow** | Check the version, run tests, check types and build the UI on Linux, Windows and macOS. No draft is created. |
 | Create a local tag | Nothing runs until you push the tag to GitHub. |
 | Push a `v*` tag | Check the tag and both npm version files, run the tests, build the installers and prepare a draft. A version mismatch stops the run before packaging. |
 | Select **Publish release** in GitHub | Make the reviewed release and its downloads public. |
@@ -302,7 +314,7 @@ Run `git tag --points-at main` to check the latest commit. Use the version from 
 ### What the tag run does
 
 1. **Check the app version.** The tag must match `v<version>` in the tagged commit. The workflow checks both `package.json` and `package-lock.json`.
-2. **Build and test.** Three runners install locked dependencies, run the tests and compile the app in parallel. [electron-builder](https://www.electron.build/v26/docs/features/github-actions/) builds NSIS and MSI on Windows, Flatpak, DEB, RPM and AppImage on Ubuntu, and one universal DMG on `macos-26-intel`. The Mac job verifies both CPU architectures, the app signature and the disk image before uploading it. The build jobs use `--publish never` and have read-only repository access.
+2. **Build and test.** Three runners install locked dependencies, run tests, check types and build the UI in parallel. Each installer includes the desktop TypeScript files, the JavaScript preload and the built UI. [electron-builder](https://www.electron.build/v26/docs/features/github-actions/) builds NSIS and MSI on Windows, Flatpak, DEB, RPM and AppImage on Ubuntu, and one universal DMG on `macos-26-intel`. The Mac job verifies both CPU architectures, the app signature and the disk image before uploading it. The build jobs use `--publish never` and have read-only repository access.
 3. **Package the source.** A separate job archives the app commit, the pinned Bitwarden SDK source and npm inputs used by the frontend bundle. It includes the license, notices and a list of locked dependencies, including build tools.
 4. **Prepare the draft.** Only this job can write to the repository. It checks for all seven installers and the source files, creates `SHA256SUMS.txt`, and confirms the tag still points to the tested commit. It uses [`gh release create --verify-tag --draft`](https://cli.github.com/manual/gh_release_create), uploads the files and verifies their SHA-256 hashes against GitHub’s records.
 

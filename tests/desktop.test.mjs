@@ -4,16 +4,16 @@ import { mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { runOperation } from "../dist-electron/operations.js";
-import { bitwardenURL, csp, entryURL, localAsset } from "../dist-electron/policy.js";
-import { saveEncrypted } from "../dist-electron/save.js";
-import { MAX_IMPORT_BYTES } from "../dist-electron/vault.js";
+import { runCryptoInWorker } from "../electron/cryptoWorker.ts";
+import { bitwardenURL, csp, entryURL, localAsset } from "../electron/windowSecurity.ts";
+import { saveEncrypted } from "../electron/save.ts";
+import { MAX_IMPORT_BYTES } from "../electron/vault.ts";
 
 const fixture = JSON.parse(await readFile(new URL("./fixtures/pbkdf2.json", import.meta.url), "utf8"));
 const decrypt = (vault, password = "Synthetic import password") =>
-  runOperation({ mode: "decrypt", json: JSON.stringify(vault), password });
+  runCryptoInWorker({ mode: "decrypt", json: JSON.stringify(vault), password });
 const encrypt = (vault, password = "Synthetic export password 🔑") =>
-  runOperation({ mode: "encrypt", json: JSON.stringify(vault), password });
+  runCryptoInWorker({ mode: "encrypt", json: JSON.stringify(vault), password });
 
 test("opens the original PBKDF2 fixture with all item fields intact", async () => {
   const result = await decrypt(fixture);
@@ -57,7 +57,7 @@ test("checks IPC types, import size, export password and nested fields", async (
   assert.equal((await encrypt({ items: [{}] })).ok, false);
   assert.equal((await encrypt({ items: [], encrypted: true })).ok, false);
   for (const json of [null, "x".repeat(MAX_IMPORT_BYTES + 1), "invalid private data"]) {
-    const result = await runOperation({ mode: "decrypt", json, password: "test" });
+    const result = await runCryptoInWorker({ mode: "decrypt", json, password: "test" });
     assert.equal(result.ok, false);
     assert.doesNotMatch(result.error, /private data/);
   }
@@ -124,8 +124,9 @@ test("allowlists local UI assets and exact Bitwarden item IDs only", () => {
   assert.equal(localAsset("vault://app/assets/index-123.js").mime, "text/javascript; charset=utf-8");
   for (const url of [
     "https://example.com", "file:///private", "vault://other/index.html",
-    "vault://app/assets/../main.js", "vault://app/assets/%2e%2e%2fpreload.js",
-    "vault://app/dist-electron/main.js", "vault://app/index.html?url=https://example.com",
+    "vault://app/assets/../main.js", "vault://app/assets/%2e%2e%2fmain.js",
+    "vault://app/desktopBridge.cjs", "vault://app/electron/desktopBridge.cts",
+    "vault://app/electron/main.ts", "vault://app/index.html?url=https://example.com",
   ]) assert.equal(localAsset(url), undefined);
   const id = "00000000-0000-4000-8000-000000000001";
   assert.equal(bitwardenURL(id), "https://vault.bitwarden.com/#/vault?itemId=" + id + "&action=view");

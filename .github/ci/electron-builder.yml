@@ -4,7 +4,7 @@ directories:
   output: release
 files:
   - dist/**/*
-  - dist-electron/**/*
+  - electron/*.ts
   - build/icon.png
   - "!node_modules/@bitwarden/sdk-internal/*.{js,wasm,ts}"
   - "!node_modules/@bitwarden/sdk-internal/node/*.d.ts"

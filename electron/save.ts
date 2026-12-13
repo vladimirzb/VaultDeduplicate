@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { link, open, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import type { Result } from "./vault.js";
+import type { Result } from "./vault.ts";
 
 async function writeAndSync(file: FileHandle, encrypted: string) {
   try {

@@ -2,13 +2,14 @@
   "compilerOptions": {
     "target": "ES2023",
     "module": "NodeNext",
-    "rootDir": "electron",
-    "outDir": "dist-electron",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "types": ["node"],
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noEmitOnError": true,
     "skipLibCheck": true
   },
   "include": ["electron"]

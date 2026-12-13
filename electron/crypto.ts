@@ -3,7 +3,7 @@ import { PureCrypto, type Kdf } from "@bitwarden/sdk-internal";
 import {
   isDecryptedVault, isEncryptedBitwardenVault, MAX_IMPORT_BYTES,
   type BitwardenVault, type Result,
-} from "./vault.js";
+} from "./vault.ts";
 
 const exportParams = { iterations: 6, memory: 32, parallelism: 4 };
 
@@ -80,9 +80,9 @@ function encrypt(vault: unknown, password: string): Result<string> {
     : { ok: true, value };
 }
 
-export type Operation = { mode: "decrypt" | "encrypt"; json: string; password: string };
+export type CryptoRequest = { mode: "decrypt" | "encrypt"; json: string; password: string };
 
-export function processVault({ mode, json, password }: Operation): Result<string> {
+export function processVault({ mode, json, password }: CryptoRequest): Result<string> {
   try {
     const vault: unknown = JSON.parse(json);
     return mode === "decrypt" ? decrypt(vault, password) : encrypt(vault, password);
