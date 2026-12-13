@@ -246,8 +246,13 @@ jobs:
         run: |
           export LC_ALL=C
           repo="$GITHUB_REPOSITORY"
-          target_sha=$(gh api "repos/$repo/commits/tags%2F$TAG" --jq .sha)
-          if [[ "$target_sha" != "$GITHUB_SHA" ]]; then
+          # Lightweight tags point directly to a commit. npm creates annotated tags.
+          target=$(gh api "repos/$repo/git/ref/tags/$TAG" --jq .object)
+          if [[ $(jq -r .type <<< "$target") == tag ]]; then
+            tag_sha=$(jq -er .sha <<< "$target")
+            target=$(gh api "repos/$repo/git/tags/$tag_sha" --jq .object)
+          fi
+          if ! jq -e --arg sha "$GITHUB_SHA" '.type == "commit" and .sha == $sha' <<< "$target" > /dev/null; then
             echo "Tag $TAG no longer points to $GITHUB_SHA."
             exit 1
           fi
