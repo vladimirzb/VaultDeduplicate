@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Eye, EyeOff, FileLock2, FolderOpen, Loader2, LockKeyhole, X } from "lucide-react";
-import { useTimedReveal } from "@/components/useTimedReveal";
+import { useReveal } from "@/components/useReveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useJsonImported } from "@/context/jsonImportedContext";
@@ -17,8 +17,8 @@ function ImportVault() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<{ name: string; vault: BitwardenVault; isDemo: boolean } | null>(null);
   const [password, setPassword] = useState("");
-  const reveal = useTimedReveal();
-  const visible = reveal.active === "password";
+  const reveal = useReveal();
+  const visible = reveal.visible.has("password");
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 
-export const revealSeconds = 15;
-
-// Keep only the active field's identifier in state. A new reveal replaces the previous one.
-export function useTimedReveal() {
-  const [active, setActive] = useState<string | null>(null);
-  const hide = useCallback(() => setActive(null), []);
+export function useReveal() {
+  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
+  const hide = useCallback(() => setVisible(current => current.size ? new Set() : current), []);
+  const active = visible.size > 0;
 
   useEffect(() => {
-    if (active === null) return;
-    const timeout = window.setTimeout(hide, revealSeconds * 1000);
+    if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      // Mask the value first. A second Escape can dismiss the enclosing dialog.
+      // Mask the values first. A second Escape can dismiss the enclosing dialog.
       event.stopPropagation();
       event.preventDefault();
       hide();
@@ -21,7 +18,6 @@ export function useTimedReveal() {
     window.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("visibilitychange", hide);
     return () => {
-      window.clearTimeout(timeout);
       window.removeEventListener("blur", hide);
       window.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("visibilitychange", hide);
@@ -29,8 +25,17 @@ export function useTimedReveal() {
   }, [active, hide]);
 
   function toggle(id: string) {
-    setActive(current => current === id ? null : id);
+    setVisible(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
-  return { active, toggle, hide };
+  function showAll(ids: string[]) {
+    setVisible(new Set(ids));
+  }
+
+  return { visible, active, toggle, showAll, hide };
 }

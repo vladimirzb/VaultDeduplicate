@@ -1,21 +1,94 @@
 <p align="center">
-  <img src="public/vault-deduplicate.svg" alt="" width="84" height="84" />
+  <img src="public/vault-deduplicate.svg" alt="" width="96" height="96" />
 </p>
 
 <h1 align="center">Vault Deduplicate</h1>
 
 <p align="center">
-  Find duplicate logins in a Bitwarden export.<br />
-  Compare them on your device, review each change and save a new encrypted copy.
+  <strong>Find and merge duplicate logins in a Bitwarden export.</strong><br />
+  Compare entries on your device, review each change and save a new encrypted copy.
 </p>
 
 <p align="center">
-  <a href="https://github.com/vladimirzb/VaultDeduplicate/releases"><strong>Download for Linux, Windows or macOS</strong></a> ·
-  <a href="#try-the-demo">Try the demo</a> ·
-  <a href="#review-your-vault">User guide</a> ·
-  <a href="#privacy">Privacy</a> ·
-  <a href="docs/development.md">Developer guide</a>
+  <a href="https://github.com/vladimirzb/VaultDeduplicate/releases"><strong>Download for Linux, Windows or macOS</strong></a><br />
+  <a href="#installation">Install</a> &nbsp;·&nbsp;
+  <a href="#review-your-vault">Guide</a> &nbsp;·&nbsp;
+  <a href="#privacy">Privacy</a> &nbsp;·&nbsp;
+  <a href="#development">Development</a>
 </p>
+
+## Try the demo
+
+Choose **Try the demo vault** → **Unlock vault**. The sample password is already filled in. Open **Duplicates** and expand **Demo main login** to compare four logins side by side.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/comparison-light.png" />
+  <img src="docs/screenshots/demo-preview.png" alt="Four demo logins share a password but have different websites, two-factor settings and modification dates. Passwords and notes are masked." />
+</picture>
+
+All four passwords match. Two logins use **different keys** to generate time-based one-time passwords (TOTP). The labels **Configured · 1** and **Configured · 2** let you tell the keys apart while keeping both hidden.
+
+<details>
+<summary><strong>Open the sample vault and compare only the differences</strong></summary>
+
+| Choose the built-in demo | Unlock the sample file |
+| :---: | :---: |
+| [![Opening screen with Try the demo vault below the file picker](docs/screenshots/open-vault.png)](docs/screenshots/open-vault.png) | [![Unlock screen with demo.json selected and the sample password masked](docs/screenshots/unlock-demo.png)](docs/screenshots/unlock-demo.png) |
+
+**All items** starts with four logins and a secure note. In **Duplicates**, turn on **Only differences** to hide matching rows. Notice how the websites differ even though the passwords match.
+
+![Filtered comparison showing only the websites, TOTP settings and last modified dates](docs/screenshots/duplicate-overview.png)
+
+</details>
+
+<details>
+<summary><strong>Join two sources, keep the protected login and undo the change</strong></summary>
+
+**1. Choose the login to keep**
+
+Select **Join**. Keep *Demo main login*, select **Join** for *Demo same-domain login* and *Demo protected login*, and leave *Demo similar-domain login* on **Ignore**.
+
+![Join selection with one login to keep, two joining and one ignored](docs/screenshots/join-selection.png)
+
+**2. Verify both websites and review the removal**
+
+Select **Review join** → **Automatic join**. Check each sample website and its autofill rule. The default keeps all TOTP settings unchanged.
+
+| Verify the destinations | Confirm the local changes |
+| --- | --- |
+| Choose **Copy TOTP from Demo same-domain login**, then **Review changes**. Both source logins stay by default. | Select **Remove Demo same-domain login from the local copy**. Check that *Demo protected login* appears under **Preserved items**. |
+| [![Both websites verified and the same-domain login selected as the TOTP source](docs/screenshots/join-verification.png)](docs/screenshots/join-verification.png) | [![Confirmation lists two URLs to add, one login to remove and one protected login to preserve](docs/screenshots/automatic-join-summary.png)](docs/screenshots/automatic-join-summary.png) |
+
+**3. Check the result**
+
+Confirm the review, choose **Apply join locally** and open **All items**. The main login now has the copied key. The protected login keeps its own key.
+
+| Before · 5 items | After · 4 items |
+| :---: | :---: |
+| [![Original demo vault with four logins and one secure note](docs/screenshots/all-items.png)](docs/screenshots/all-items.png) | [![Modified vault with the same-domain login removed and the protected login still present](docs/screenshots/modified-vault.png)](docs/screenshots/modified-vault.png) |
+
+**4. Inspect the changes and undo**
+
+Open **Compare JSON**. The summary identifies the removed login and the modified login. The comparison hides sensitive values by default.
+
+![Original and modified JSON side by side with item names visible and sensitive values masked](docs/screenshots/json-comparison.png)
+
+Close the comparison and choose **Undo** to restore all five items.
+
+To test a conflict, keep *Demo protected login* and join *Demo same-domain login* directly. Their TOTP keys differ, so the app keeps both logins and prevents the overwrite.
+
+</details>
+
+<details>
+<summary><strong>Preview a manual join without changing the vault</strong></summary>
+
+Keep *Demo main login* and select both logins marked **TOTP** as sources. Choose **Review join** → **Manual join**. Verify both sample websites and choose **Review changes**. The app lists the URLs and match rules you would use in Bitwarden. Both source logins stay under **Keep for review**.
+
+![Manual review with two URLs ready to copy, no removal candidates and two logins to keep for review](docs/screenshots/manual-join.png)
+
+Choose **Done** to close the review. Your working copy stays unchanged.
+
+</details>
 
 ## Installation
 
@@ -27,9 +100,9 @@ Choose a package from [GitHub Releases](https://github.com/vladimirzb/VaultDedup
 | Windows x64 | **Windows installer** (`-setup.exe`) | `.msi` for managed installations |
 | macOS (Apple silicon and Intel) | **Universal disk image** (`-macOS-universal.dmg`) | Test build |
 
-**We recommend Flatpak on Linux.** Its [sandbox](https://docs.flatpak.org/en/latest/sandbox-permissions.html) blocks direct network access by default. You can open and save files without giving the app access to your entire home folder.
+**Linux** · We recommend Flatpak. Its [sandbox](https://docs.flatpak.org/en/latest/sandbox-permissions.html) blocks direct network access by default. You can open and save files without giving the app access to your entire home folder.
 
-**macOS preview.** Open the disk image and drag **Vault Deduplicate** into **Applications**. The app uses an ad hoc signature and has no Apple notarization. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. Use the demo vault for testing.
+**macOS preview** · Open the disk image and drag **Vault Deduplicate** into **Applications**. The app uses an ad hoc signature and has no Apple notarization. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. Use the demo vault for testing.
 
 <details>
 <summary>Install and launch the Flatpak</summary>
@@ -67,47 +140,42 @@ A matching hash checks file integrity. It cannot establish who published the fil
 
 </details>
 
-## Try the demo
-
-Choose **Try the demo vault**, then **Unlock vault**. The app fills in the correct password for the encrypted sample automatically. Your own exports still require the password you chose in Bitwarden.
-
-The sample contains four logins and a secure note. Open **Duplicates**, expand **Demo main login** and turn on **Only differences** to see which websites, two-factor settings and dates differ.
-
-[![Four sample logins with matching passwords and two distinct TOTP keys](docs/screenshots/demo-preview.png)](docs/screenshots/duplicate-overview.png)
-
-<details>
-<summary>Try joining two logins with different TOTP keys, then undo it</summary>
-
-The TOTP row shows **Configured · 1** and **Configured · 2**. These numbers distinguish the two setup keys without revealing either one.
-
-1. Select **Join**. Choose **Keep** for *Demo main login* and **Join** for *Demo same-domain login* and *Demo protected login*. Leave *Demo similar-domain login* on **Ignore**. [See the selection](docs/screenshots/join-selection.png).
-2. Choose **Review join** → **Automatic join**. Verify both sample websites and match rules. Notice that **Keep all TOTP settings unchanged** is still selected.
-3. Select [**Copy TOTP from Demo same-domain login**](docs/screenshots/join-verification.png), then **Review changes**. Both source logins stay by default.
-4. To test removal, check **Remove Demo same-domain login from the local copy**. The [final preview](docs/screenshots/automatic-join-summary.png) shows one removal. Confirm and select **Apply join locally**. The [four remaining items](docs/screenshots/modified-vault.png) include *Demo main login* with the copied key and *Demo protected login* with its original key.
-5. Open **Compare JSON** to [inspect the changes](docs/screenshots/json-comparison.png). Close the comparison and choose **Undo** to restore all five items.
-
-Try keeping *Demo protected login* and joining *Demo same-domain login* directly. The two keys differ, so the app keeps both logins and blocks the overwrite.
-
-</details>
-
 ## Review your vault
 
-1. **Export from Bitwarden.** Choose [`.json (Encrypted)` → **Password protected**](https://bitwarden.com/help/encrypted-export/). Keep the original backup. Account-restricted exports are unsupported.
-2. **Unlock the file.** Drag the JSON file into the app or click **Choose file**. Enter the export password and select **Unlock vault**. The file size limit is 32 MiB.
-3. **Compare logins.** Open **Duplicates** to search and sort groups. Logins appear together when their usernames match exactly, including case, and their domains match or look similar. Check the full addresses. A similar domain or a shared password can be misleading.
-4. **Choose what to keep.** Select **Join**, mark one login **Keep** and choose the sources and URLs to transfer. Passkeys stay with their original entries.
-5. **Verify the websites.** Choose **Review join** and select a join method. Review each flagged destination and its autofill rule. Unverified URLs are skipped. Choose **Review changes** to check the final list.
+### Open a password-protected export
 
-| Your goal | Choose | What happens |
-| --- | --- | --- |
-| Update individual entries in Bitwarden | **Manual join** | Copy the reviewed URLs and edit the entries yourself. Test each login before deleting anything. |
-| Create a cleaned export | **Automatic join** | Review URLs, optional TOTP transfers and the entries to remove or preserve. **Apply join locally** changes only your working copy. |
+In Bitwarden, choose [`.json (Encrypted)` → **Password protected**](https://bitwarden.com/help/encrypted-export/). Keep the original backup. Vault Deduplicate accepts files up to **32 MiB** and cannot open account-restricted exports.
 
-**Two-factor authentication (TOTP).** In an automatic join, select **Copy TOTP** only after checking that both logins belong to the same account. This copies the setup key used to generate codes. An existing key is never overwritten.
+Drag the file into the app or select **Choose file**. Enter the password you chose for the export and select **Unlock vault**.
 
-The source login stays by default. If the kept login will have the exact same key and every other check passes, you can separately approve removal on the confirmation screen. Leave that box unchecked to keep a backup.
+### Compare and join logins
 
-For a local join, use **Compare JSON** to check the result, **Undo** to reverse the last join or **Reset changes** to start over. Choose **Export vault** to save a new encrypted JSON file with a password of at least 15 characters. The original file stays unchanged.
+1. **Compare** · Open **Duplicates** to search and sort groups. Usernames must match exactly, including case. Domains can match or look similar. Check the full addresses even when passwords match.
+2. **Select** · Choose **Join**, mark one login **Keep** and select the sources and URLs to transfer. Passkeys stay with their original entries.
+3. **Verify** · Choose **Review join** and select a method below. Check each flagged destination and autofill rule. The app skips unverified URLs. Select **Review changes** to see the result before you commit.
+
+| Method | What happens |
+| --- | --- |
+| **Manual join** | Copy the reviewed URLs and edit the entries yourself in Bitwarden. Test each login before deleting anything. |
+| **Automatic join** | Review URLs, optional TOTP transfers and the entries to remove or preserve. **Apply join locally** changes only your working copy. |
+
+> [!IMPORTANT]
+> Choose **Copy TOTP** only after checking that both logins belong to the same account. This copies the setup key used to generate codes. The app never overwrites an existing key.
+>
+> The source login stays by default. You can approve its removal separately if the kept login will have the same key and all other checks pass.
+
+### Save a new encrypted copy
+
+Use **Compare JSON** to check local changes, **Undo** to reverse the last join or **Reset changes** to start over. When you’re ready, choose **Export vault**. Check the item counts, enter a strong password of at least 15 characters twice and select **Export encrypted JSON**. Your original file stays unchanged.
+
+<details>
+<summary><strong>Preview the export dialog with four demo items</strong></summary>
+
+<p align="center">
+  <img src="docs/screenshots/export-vault.png" alt="Encrypted export showing five original items, four to export, one removed and two empty password fields" />
+</p>
+
+</details>
 
 > [!WARNING]
 > **Importing into a populated Bitwarden vault can create more duplicates.** [Bitwarden imports](https://bitwarden.com/help/import-data/) add entries without checking for duplicates. Test the workflow with sample data in a separate, empty vault first.
@@ -116,9 +184,9 @@ For a local join, use **Compare JSON** to check the result, **Undo** to reverse 
 
 ## Privacy
 
-- **Local processing.** Decryption, comparison and encryption run on your device. There is no analytics or automatic update client. Other installers lack Flatpak’s OS-level network restriction.
+- **Local processing.** Decryption, comparison and encryption run on your device. The app has no analytics or automatic update client. [Window security rules](electron/windowSecurity.ts) block network requests from the interface. Only the Flatpak package adds an OS-level network restriction.
 - **External links.** If you confirm **Open in Bitwarden**, the app opens a `vault.bitwarden.com` link containing the selected item ID in your default browser. The browser has its own network access. Demo links are disabled.
-- **Sensitive data.** Use the eye icon in a comparison or select a masked line in **Compare JSON** to reveal one value for 15 seconds. Press **Esc** to hide it sooner. Item names remain visible.
+- **Sensitive data.** Use the eye icons or select masked lines in **Compare JSON** to reveal multiple values side by side. **Reveal all** shows every masked value in the current group or JSON view. **Hide all**, **Esc**, or switching away from the app masks them again.
 - **After use.** Close the vault when finished. The unlocked vault is held in memory while you work. Complete memory erasure cannot be guaranteed, and clipboard managers may retain copied URLs.
 
 Read about [encryption and security limits](docs/development.md#cryptography) or [how joins protect source entries](docs/development.md#manual-and-automatic-joining).
@@ -133,13 +201,27 @@ npm test
 npm run dev
 ```
 
-Electron starts directly from [electron/main.ts](electron/main.ts). It opens the window where [src/main.tsx](src/main.tsx) starts React. `npm run build` checks the types and builds the interface and [desktop bridge](electron/desktopBridge.cts) in `dist/`.
+`npm run dev` builds the app and opens Electron. `npm run build` checks types and builds the interface and desktop bridge in `dist/` without launching the app.
+
+<details>
+<summary>Why does the desktop bridge use <code>.cts</code>?</summary>
+
+[Electron’s main process](electron/main.ts) runs TypeScript directly. Before [React](src/main.tsx) starts, Electron runs a small script called a preload in the sandboxed window. [Sandboxed preloads](https://www.electronjs.org/docs/latest/tutorial/esm#sandboxed-preload-scripts-cant-use-esm-imports) run as plain JavaScript and use `require("electron")` to load Electron’s APIs.
+
+The [`.cts` extension](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html#new-file-extensions) tells TypeScript to compile [desktopBridge.cts](electron/desktopBridge.cts) as CommonJS. The build produces `dist/desktopBridge.cjs`, the file Electron loads.
+
+Renaming the source to `.ts` alone would produce `desktopBridge.js` with an `export {}` statement under our [current build settings](package.json). The sandboxed preload cannot run that syntax. Using `.cts` keeps the bridge type-checked without a separate bundler.
+
+</details>
 
 [Development and testing](docs/development.md#development-and-testing) · [Architecture](docs/development.md#architecture) · [Build installers](docs/development.md#build-installers) · [Release guide](docs/development.md#releases)
 
 ### GitHub Actions and releases
 
-The [GitHub Actions workflow](.github/workflows/release.yml) runs tests, checks types and builds the interface on Linux, Windows and macOS for pull requests, pushes to `main` and manual runs. **Pushing a matching version tag starts a separate build that prepares a draft release.** See [.github/ci](.github/ci/) for the installer settings and dependency script.
+The [workflow](.github/workflows/release.yml) runs tests, checks types and builds the interface on Linux, Windows and macOS for pull requests, pushes to `main` and manual runs. **Pushing a matching version tag prepares a draft release.**
+
+<details>
+<summary>Prepare and publish a release</summary>
 
 1. **Commit your code changes in VS Code.**
 
@@ -153,7 +235,7 @@ The [GitHub Actions workflow](.github/workflows/release.yml) runs tests, checks 
    npm version patch
    ```
 
-   Starting from `0.2.7`, this creates `0.2.8` and tags it `v0.2.8`. For a backward-compatible feature, use `npm version minor` instead (`0.3.0`). For a breaking change, use `npm version major` (`1.0.0`).
+   For a backward-compatible feature, use `npm version minor`. For a breaking change, use `npm version major`.
 
    npm updates `package.json` and `package-lock.json`, commits both files and creates an annotated Git tag locally. **You don’t need to commit again or create the tag yourself.**
 
@@ -167,7 +249,9 @@ The [GitHub Actions workflow](.github/workflows/release.yml) runs tests, checks 
 
 > In VS Code, use **Git: Push (Follow Tags)** from the Command Palette. If you already pushed `main` with regular **Push**, [push the existing tag](docs/development.md#if-you-pushed-main-without-the-tag) without bumping the version again.
 
-The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds seven installers. It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Review the draft and select **Publish release** when ready.
+The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds [seven installers](.github/ci/). It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Review the draft and select **Publish release** when ready.
+
+</details>
 
 ## Contributing
 
@@ -177,4 +261,7 @@ Use the demo or synthetic data for bug reports. Include the app version, platfor
 
 ---
 
-Vault Deduplicate is an independent project unaffiliated with Bitwarden. [GPL-3.0-only](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+<p align="center">
+  Vault Deduplicate is an independent project unaffiliated with Bitwarden.<br />
+  <a href="LICENSE">GPL-3.0-only</a> · <a href="THIRD_PARTY_NOTICES.md">Third-party notices</a> · <a href="#vault-deduplicate">Back to top</a>
+</p>

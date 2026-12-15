@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { CircleCheck, Eye, EyeOff, ShieldCheck, TriangleAlert } from "lucide-react";
 
 import JoinDuplicatesDialog from "@/components/dialogs/JoinDuplicatesDialog";
 import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
-import { revealSeconds, useTimedReveal } from "@/components/useTimedReveal";
+import RevealAllButton from "@/components/RevealAllButton";
+import { useReveal } from "@/components/useReveal";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -35,18 +36,17 @@ function reason(group: DuplicateGroup) {
   return `Similar domains · ${[...new Set(similar.map(match => match.domain.commonText))].join(", ")}`;
 }
 
-type Reveal = ReturnType<typeof useTimedReveal>;
+type Reveal = ReturnType<typeof useReveal>;
 
-function FieldValues({ values, name, login, id, reveal }: {
-  values: CellValue[]; name: string; login: string; id: string; reveal: Reveal;
+function FieldValues({ values, name, login, reveal }: {
+  values: CellValue[]; name: string; login: string; reveal: Reveal;
 }) {
-  return values.map(({ label, detail }, i) => {
-    if (detail == null) return <span key={i}>{label}</span>;
-    const fieldId = `${id}-${i}`;
-    const visible = reveal.active === fieldId;
+  return values.map(({ label, detail, id }, i) => {
+    if (!id) return <span key={i}>{label}</span>;
+    const visible = reveal.visible.has(id);
     const description = `${name.toLowerCase()} for ${login}${values.length > 1 ? `, entry ${i + 1}` : ""}`;
     return (
-      <div className="flex items-start justify-between gap-2" key={fieldId}>
+      <div className="flex items-start justify-between gap-2" key={id}>
         <span className="min-w-0 whitespace-pre-wrap py-1 [overflow-wrap:anywhere]">
           {visible ? (typeof detail === "string" ? detail : JSON.stringify(detail, null, 2)) : label}
         </span>
@@ -57,23 +57,56 @@ function FieldValues({ values, name, login, id, reveal }: {
               className={visible ? undefined : "text-muted-foreground"} />}
             className="translate-none! focus-visible:ring-0 focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
             aria-label={`${visible ? "Hide" : "Reveal"} ${description}`}
-            onClick={() => reveal.toggle(fieldId)}
-            onBlur={reveal.hide}
+            onClick={() => reveal.toggle(id)}
           >
             {visible ? <EyeOff /> : <Eye />}
           </TooltipTrigger>
-          <TooltipContent>{visible ? "Hide now" : `Reveal for ${revealSeconds} seconds`}</TooltipContent>
+          <TooltipContent>{visible ? "Hide value" : "Reveal value"}</TooltipContent>
         </Tooltip>
       </div>
     );
   });
 }
 
-function Comparison({ group, differences, reveal }: {
-  group: DuplicateGroup; differences: boolean; reveal: Reveal;
+function Comparison({ group, differences, active }: {
+  group: DuplicateGroup; differences: boolean; active: boolean;
+}) {
+  const reveal = useReveal();
+  const { hide } = reveal;
+  useLayoutEffect(() => { hide(); }, [active, differences, group, hide]);
+
+  const rows = useMemo(() => comparisonRows(group, differences), [group, differences]);
+  const ids = useMemo(() => {
+    const fields: string[] = [];
+    for (const row of rows) {
+      for (const { id } of row.cells.flat()) {
+        if (id) fields.push(id);
+      }
+    }
+    return fields;
+  }, [rows]);
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5">
+        <span className={`inline-flex items-center gap-2 text-sm font-medium ${group.passwordStatus === "match"
+          ? "text-emerald-700 dark:text-emerald-300" : "text-amber-800 dark:text-amber-300"}`}>
+          {group.passwordStatus === "match" ? <CircleCheck className="size-4" /> : <TriangleAlert className="size-4" />}
+          {passwordLabels[group.passwordStatus]}
+        </span>
+        <div className="flex items-center gap-2">
+          <RevealAllButton ids={ids} reveal={reveal} />
+          <JoinDuplicatesDialog group={group} />
+        </div>
+      </div>
+      <ComparisonTable group={group} rows={rows} reveal={reveal} />
+    </>
+  );
+}
+
+function ComparisonTable({ group, rows, reveal }: {
+  group: DuplicateGroup; rows: ReturnType<typeof comparisonRows>; reveal: Reveal;
 }) {
   const { isDemo } = useJsonImported();
-  const rows = useMemo(() => comparisonRows(group, differences), [group, differences]);
   const latest = useMemo(() => getRecentItems(group), [group]);
   const entries = group.entries;
   const showLinks = !isDemo && entries.some(({ item }) => isValidId(item.id));
@@ -103,8 +136,7 @@ function Comparison({ group, differences, reveal }: {
               {entries.map(({ item, index }, i) => (
                 <td key={index}>
                   <div className="max-h-40 overflow-auto">
-                    <FieldValues values={row.cells[i]} name={row.name} login={item.name}
-                      id={`${index}-${row.name}`} reveal={reveal} />
+                    <FieldValues values={row.cells[i]} name={row.name} login={item.name} reveal={reveal} />
                   </div>
                 </td>
               ))}
@@ -132,12 +164,8 @@ function Comparison({ group, differences, reveal }: {
 function Groups({ groups, differences, active }: {
   groups: DuplicateGroup[]; differences: boolean; active: boolean;
 }) {
-  const reveal = useTimedReveal();
-  const { hide } = reveal;
-  useEffect(() => { hide(); }, [active, differences, groups, hide]);
-
   return (
-    <Accordion multiple className="gap-3" onValueChange={hide}>
+    <Accordion multiple className="gap-3">
       {groups.map(group => (
         <AccordionItem key={group.id} value={String(group.id)}
           className="min-w-0 overflow-hidden rounded-xl border bg-card">
@@ -155,15 +183,7 @@ function Groups({ groups, differences, active }: {
           </AccordionTrigger>
 
           <AccordionContent className="min-w-0 pb-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5">
-              <span className={`inline-flex items-center gap-2 text-sm font-medium ${group.passwordStatus === "match"
-                ? "text-emerald-700 dark:text-emerald-300" : "text-amber-800 dark:text-amber-300"}`}>
-                {group.passwordStatus === "match" ? <CircleCheck className="size-4" /> : <TriangleAlert className="size-4" />}
-                {passwordLabels[group.passwordStatus]}
-              </span>
-              <JoinDuplicatesDialog group={group} />
-            </div>
-            <Comparison group={group} differences={differences} reveal={reveal} />
+            <Comparison group={group} differences={differences} active={active} />
           </AccordionContent>
         </AccordionItem>
       ))}

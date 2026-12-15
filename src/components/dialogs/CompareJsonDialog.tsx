@@ -12,7 +12,8 @@ import { diffLines } from "diff";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault, VaultItem } from "@/lib/openInBitwarden";
 
-import { useTimedReveal, revealSeconds } from "@/components/useTimedReveal";
+import RevealAllButton from "@/components/RevealAllButton";
+import { useReveal } from "@/components/useReveal";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -566,6 +567,17 @@ function ChangesSummary({ changes }: { changes: ItemChanges }) {
   );
 }
 
+function revealId(
+  side: "original" | "modified",
+  line: JsonLine | null,
+  names: Map<number, ItemState>,
+  hiddenLines: string[],
+) {
+  if (line && !names.has(line.number) && hiddenLines[line.number - 1] !== line.text) {
+    return `${side}-${line.number}`;
+  }
+}
+
 // Display one side of a diff row.
 function JsonCell({
   line,
@@ -576,7 +588,7 @@ function JsonCell({
 }: {
   line: JsonLine | null;
   hiddenLines: string[];
-  reveal: ReturnType<typeof useTimedReveal>;
+  reveal: ReturnType<typeof useReveal>;
   side: "original" | "modified";
   names: Map<number, ItemState>;
 }) {
@@ -603,10 +615,9 @@ function JsonCell({
       "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300";
   }
 
-  const id = `${side}-${line.number}`;
-  const visible = reveal.active === id;
+  const id = revealId(side, line, names, hiddenLines);
+  const visible = id !== undefined && reveal.visible.has(id);
   const masked = hiddenLines[line.number - 1] ?? hiddenValue;
-  const canReveal = !isItemName && masked !== line.text;
 
   return (
     <td className={`border-r align-top ${style}`}>
@@ -632,12 +643,12 @@ function JsonCell({
             isItemName ? "font-semibold" : ""
           }`}
         >
-          {canReveal ? (
+          {id ? (
             <button type="button" aria-pressed={visible}
               className="block max-w-full rounded text-left whitespace-pre-wrap break-all hover:bg-primary/10 focus-visible:outline-2"
-              title={visible ? "Hide value" : `Reveal for ${revealSeconds} seconds`}
+              title={visible ? "Hide value" : "Reveal value"}
               aria-label={`${visible ? "Hide" : "Reveal"} ${side} value on line ${line.number}`}
-              onClick={() => reveal.toggle(id)} onBlur={reveal.hide}>
+              onClick={() => reveal.toggle(id)}>
               {visible ? line.text : masked}
             </button>
           ) : line.text}
@@ -655,7 +666,7 @@ function JsonComparison({
   original: DecryptedVault;
   modified: DecryptedVault;
 }) {
-  const reveal = useTimedReveal();
+  const reveal = useReveal();
 
   const [onlyChanges, setOnlyChanges] =
     useState(true);
@@ -713,6 +724,18 @@ function JsonComparison({
     modifiedNames,
   ]);
 
+  const ids = useMemo(() => {
+    const fields: string[] = [];
+    for (const row of visibleRows) {
+      if (!row) continue;
+      const left = revealId("original", row.original, originalNames, hiddenOriginalLines);
+      const right = revealId("modified", row.modified, modifiedNames, hiddenModifiedLines);
+      if (left) fields.push(left);
+      if (right) fields.push(right);
+    }
+    return fields;
+  }, [visibleRows, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines]);
+
   if (!result) {
     return (
       <div className="min-h-0 space-y-3 overflow-y-auto">
@@ -740,21 +763,24 @@ function JsonComparison({
           <span className="text-emerald-700 dark:text-emerald-300">+{result.added} lines</span>
           <span className="text-destructive">−{result.removed} lines</span>
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <Checkbox checked={onlyChanges} onCheckedChange={checked => {
-            reveal.hide();
-            setOnlyChanges(checked === true);
-          }} />
-          Only changes
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <Checkbox checked={onlyChanges} onCheckedChange={checked => {
+              reveal.hide();
+              setOnlyChanges(checked === true);
+            }} />
+            Only changes
+          </label>
+          {hasDifferences && <RevealAllButton ids={ids} reveal={reveal} />}
+        </div>
       </div>
 
       <div className="flex shrink-0 items-start gap-2 text-xs text-muted-foreground">
         <ShieldAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-300" />
         <p>
           {reveal.active
-            ? "One sensitive value is visible. Select it again or press Escape to hide it."
-            : `Item names are visible. Select a masked line to reveal one value for ${revealSeconds} seconds.`}
+            ? "Sensitive values are visible. Select a value to hide it or press Escape to hide all."
+            : "Item names are visible. Select a masked line to reveal its value."}
         </p>
       </div>
 

@@ -248,9 +248,9 @@ Original and working snapshots initially share an object reference. Joins create
 | Amber | Modified item names, even when the name itself is unchanged. |
 | Green | Added JSON lines, such as transferred URLs. |
 
-Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. Select one masked line to inspect its value. The comparison is read-only.
+Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. The comparison is read-only.
 
-[`useTimedReveal`](../src/components/useTimedReveal.ts) tracks the active field by identifier. Revealing another value replaces it. The 15-second timeout, Escape, window blur and page visibility changes all hide the value.
+[`useReveal`](../src/components/useReveal.ts) tracks visible fields by identifier. Each expanded duplicate group and the JSON comparison have independent selections. **Reveal all** applies to the fields shown by the current filter. Select a value again to hide it, or press **Escape** to hide all revealed values. The app also masks them when the window loses focus or the page becomes hidden.
 
 ## Import and export
 

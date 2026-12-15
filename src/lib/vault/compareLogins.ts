@@ -22,7 +22,7 @@ function count(value: unknown) {
   return Array.isArray(value) ? String(value.length) : "—";
 }
 
-export type CellValue = { label: string; detail?: unknown };
+export type CellValue = { label: string; id?: string; detail?: unknown };
 
 type ComparisonRow = {
   name: string;
@@ -50,7 +50,11 @@ function row(
     if (!options.reveal) return [{ label: format(value, i) + variant }];
     // Reveal separate URL, custom field and password history records independently.
     const records = Array.isArray(value) ? value : [value];
-    return records.map((detail, index) => ({ label: format(detail, index) + variant, detail }));
+    return records.map((detail, index) => ({
+      label: format(detail, index) + variant,
+      id: detail == null ? undefined : `${name}-${i}-${index}`,
+      detail,
+    }));
   });
   return { name, different: keys.some(key => key !== keys[0]), cells };
 }
