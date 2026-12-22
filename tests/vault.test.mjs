@@ -37,9 +37,9 @@ registerHooks({
   },
 });
 
-const { findDuplicates } = await import("../src/lib/vault/findDuplicates.ts");
+const { findDuplicates, scanInput, scanDuplicates, duplicateGroups } = await import("../src/lib/vault/findDuplicates.ts");
 const { comparisonRows, countLogins } = await import("../src/lib/vault/compareLogins.ts");
-const { generateJoinPlan, getUrlKey, prepareManualReview } = await import("../src/lib/vault/joinDuplicates.ts");
+const { generateJoinPlan, getUrlKey, prepareManualReview, getRecentItems, getRevision } = await import("../src/lib/vault/joinDuplicates.ts");
 const { prepareAutomaticJoin } = await import("../src/lib/vault/applyJoin.ts");
 const { DEMO_PASSWORD, isDecryptedVault, readEncryptedBitwardenExport, MAX_IMPORT_BYTES } =
   await import("../src/lib/openInBitwarden.ts");
@@ -171,7 +171,7 @@ test("joining both demo TOTP logins copies at most one key and protects the othe
 test("filters on actual login values while keeping secrets out of visible comparison labels", () => {
   const vault = createDemoVault();
   const [initial] = findDuplicates(vault);
-  assert.deepEqual(comparisonRows(initial, true).map(row => row.name), ["Websites", "TOTP", "Last modified"]);
+  assert.deepEqual(comparisonRows(initial, true).map(row => row.name), ["Websites", "TOTP", "Additional data", "Last modified"]);
   const [main, other] = vault.items;
   vault.items = [main, other];
   other.login.uris = [{ ...main.login.uris[0], match: 3 }];
@@ -404,4 +404,102 @@ test("successful export records the captured snapshot, even after later edits or
   assert.equal(hasUnexportedVaultChanges(recordVaultExport(state, original, second)), false);
   assert.equal(recordVaultExport(state, createDemoVault(), first), state);
   assert.equal(hasUnexportedVaultChanges({ ...state, current: original }), false);
+});
+
+test("manual and automatic removal account for additional item, login and URL properties", () => {
+  const selected = [{ entryIndex: 1, uriIndexes: [0] }];
+  for (const location of ["item", "login", "existing URL", "new URL", "matching URL"]) {
+    const vault = createUrlTestVault();
+    const [main, source] = vault.items;
+    if (location !== "new URL") source.login.uris = structuredClone(main.login.uris);
+    const record = location === "item" ? source : location === "login" ? source.login : source.login.uris[0];
+    record.extra = { preserve: true };
+    if (location === "matching URL") main.login.uris[0].extra = structuredClone(record.extra);
+    const [group] = findDuplicates(vault);
+    const plan = generateJoinPlan(group, 0, selected);
+    const manual = prepareManualReview(plan, new Set());
+    const automatic = prepareAutomaticJoin(vault, group, 0, selected);
+    assert.equal(manual.candidates.length, Number(location === "matching URL"), location);
+    assert.equal(automatic.removed.length, Number(["new URL", "matching URL"].includes(location)), location);
+    if (location === "new URL") {
+      assert.deepEqual(automatic.newVault.items[0].login.uris.at(-1), record);
+    }
+  }
+});
+
+test("sub-millisecond revisions protect newer sources and equivalent instants tie", () => {
+  const vault = createUrlTestVault();
+  vault.items = vault.items.slice(0, 2);
+  const [main, source] = vault.items;
+  main.revisionDate = "2026-06-20T10:00:00.1231000Z";
+  source.revisionDate = "2026-06-20T10:00:00.1239000Z";
+  const [group] = findDuplicates(vault);
+  const selected = [{ entryIndex: 1, uriIndexes: [0] }];
+  assert.deepEqual([...getRecentItems(group)], [1]);
+  const dates = comparisonRows(group, true).find(row => row.name === "Last modified");
+  assert.notEqual(dates.cells[0][0].label, dates.cells[1][0].label);
+  const plan = generateJoinPlan(group, 0, selected);
+  assert.equal(prepareManualReview(plan, new Set()).candidates.length, 0);
+  assert.equal(prepareAutomaticJoin(vault, group, 0, selected).removed.length, 0);
+  source.revisionDate = "2026-06-20T12:00:00.1231+02:00";
+  assert.deepEqual([...getRecentItems(group)], [0, 1]);
+  assert.equal(prepareAutomaticJoin(vault, group, 0, selected).removed.length, 1);
+  source.revisionDate = "invalid";
+  assert.equal(getRevision(group.entries[1]), null);
+  assert.deepEqual([...getRecentItems(group)], [0]);
+});
+
+test("comparison identifies access, attachment and unknown metadata differences without exposing values", () => {
+  const vault = createUrlTestVault();
+  const main = vault.items[0];
+  const source = structuredClone(main);
+  vault.items = [main, source];
+  Object.assign(source, {
+    folderId: "private-folder", organizationId: "private-organization", collectionIds: ["private-collection"],
+    reprompt: 1, attachments: [{ fileName: "private-file" }], extra: "private-data",
+  });
+  source.login.extra = "private-login";
+  main.reprompt = 0;
+  main.attachments = [{ fileName: "different-file" }];
+  const rows = comparisonRows(findDuplicates(vault)[0], true);
+  assert.deepEqual(rows.map(row => row.name), [
+    "Folder", "Password reprompt", "Organization", "Collections", "Attachments", "Additional data",
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows), /private|different-file/);
+  for (const row of rows) assert.notDeepEqual(row.cells[0], row.cells[1]);
+});
+
+test("indexed scans retain only connecting links and bind groups to the original snapshot", () => {
+  const vault = { items: Array.from({ length: 500 }, (_, i) => ({
+    type: 1, name: "Login " + i, login: {
+      username: "sample", password: "private", totp: "private",
+      uris: [{ uri: "https://example.com/" + i }, { uri: "https://example.com" }],
+    },
+  })) };
+  const payload = scanInput(vault);
+  assert.doesNotMatch(JSON.stringify(payload), /sample|private/);
+  const result = structuredClone(scanDuplicates(structuredClone(payload)));
+  const [group] = duplicateGroups(vault, result);
+  assert.equal(group.matches.length, 499);
+  assert.equal(group.entries.length, 500);
+  assert.ok(group.entries.every(entry => entry.item === vault.items[entry.index]));
+  assert.ok(group.matches.every(match => match.domain.type === "same-domain"));
+});
+
+test("indexed scans preserve direct, fuzzy and transitive matches without merging unrelated logins", () => {
+  const login = (...sites) => ({
+    name: "Synthetic", type: 1, login: { username: "case", uris: sites.map(site => ({ uri: "https://" + site })) },
+  });
+  const items = [
+    login("alpha.com", "short.net"), login("alpha.org", "short.net"), login("beta-alpha.io"),
+    login("a.io"), login("a.com"), login("a.io"), login("xn--bcher-kva.de"), login("bcher-kva.com"),
+    login("abcdefghijklmno.com"), login("abcdefghijklmno.net"), login("abcde9876543210.net"),
+    login("alpha.com"), login("alpha.com"), login("alpha.com"),
+  ];
+  items[11].login.username = "Case";
+  items[12].deletedDate = "2026-01-01";
+  items[13].type = 2;
+  const groups = findDuplicates({ items });
+  assert.deepEqual(groups.map(group => group.entries.map(entry => entry.index)), [[0, 1, 2], [3, 5], [8, 9]]);
+  assert.deepEqual(groups[0].matches.map(match => match.domain.type), ["same-domain", "similar-domain"]);
 });

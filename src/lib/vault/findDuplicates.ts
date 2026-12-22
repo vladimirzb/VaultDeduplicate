@@ -163,61 +163,6 @@ function compareNormalized(
   };
 }
 
-// Normalize all valid domains belonging to an item.
-function getDomains(
-  item: VaultItem,
-  normalizedUrls: Map<string, NormalizedDomain | null>
-): NormalizedDomain[] {
-  const uris = item.login?.uris;
-
-  if (!Array.isArray(uris)) {
-    return [];
-  }
-
-  const domains: NormalizedDomain[] = [];
-  for (const entry of uris) {
-    const uri = entry?.uri;
-    if (typeof uri !== "string") continue;
-
-    let domain = normalizedUrls.get(uri);
-    if (domain === undefined) {
-      const url = parseHttpUrl(uri);
-      domain = url ? getNormalizedDomain(url) : null;
-      normalizedUrls.set(uri, domain);
-    }
-    if (domain) domains.push(domain);
-  }
-  return domains;
-}
-
-// Prioritize exact matches over similar domains.
-function getBestMatch(
-  domainsA: NormalizedDomain[],
-  domainsB: NormalizedDomain[]
-): DomainMatch | null {
-  let best: DomainMatch | null = null;
-
-  for (const a of domainsA) {
-    for (const b of domainsB) {
-      const match = compareNormalized(a, b);
-
-      if (!match) {
-        continue;
-      }
-
-      if (match.type === "same-domain") {
-        return match;
-      }
-
-      if (!best || match.similarity > best.similarity) {
-        best = match;
-      }
-    }
-  }
-
-  return best;
-}
-
 // Compare passwords without exposing their values.
 function comparePasswords(
   entries: DuplicateEntry[]
@@ -237,146 +182,132 @@ function comparePasswords(
     : "unknown";
 }
 
-// Group active logins by their exact username.
-function groupByUsername(
-  vault: DecryptedVault
-): Map<string, DuplicateEntry[]> {
-  const groups = new Map<string, DuplicateEntry[]>();
+type ScanEntry = { index: number; uris: string[] };
+type ScanMatch = { a: number; b: number; domain: DomainMatch };
+export type ScanGroup = { indexes: number[]; matches: ScanMatch[] };
 
+// Keep password fields, TOTP and the original item objects in the renderer. A bucket represents
+// an exact, case-sensitive username, so the scan does not need the username itself.
+export function scanInput(vault: DecryptedVault): ScanEntry[][] {
+  const buckets = new Map<string, ScanEntry[]>();
   vault.items.forEach((item, index) => {
-    const login = item.login;
-    const username = login?.username;
-
-    if (
-      item.type !== 1 ||
-      item.deletedDate ||
-      typeof username !== "string" ||
-      !username.trim()
-    ) {
-      return;
-    }
-
-    const entry: DuplicateEntry = {
-      index,
-      item,
-      hasTotp:
-        typeof login?.totp === "string" &&
-        login.totp.trim() !== "",
-      hasPasskey:
-        Array.isArray(login?.fido2Credentials) &&
-        login.fido2Credentials.length > 0,
-    };
-
-    const group = groups.get(username);
-
-    if (group) {
-      group.push(entry);
-    } else {
-      groups.set(username, [entry]);
-    }
+    const username = item.login?.username;
+    if (item.type !== 1 || item.deletedDate || !username?.trim()) return;
+    const uris = item.login?.uris?.flatMap(record => record?.uri ? [record.uri] : []);
+    if (!uris?.length) return;
+    const bucket = buckets.get(username) ?? [];
+    bucket.push({ index, uris });
+    buckets.set(username, bucket);
   });
-
-  return groups;
+  return [...buckets.values()].filter(bucket => bucket.length > 1);
 }
 
-// Connect matching entries and collect their duplicate groups.
-function getDuplicateGroups(
-  username: string,
-  entries: DuplicateEntry[],
-  normalizedUrls: Map<string, NormalizedDomain | null>
-): DuplicateGroup[] {
-  const connections = new Map<DuplicateEntry, DuplicateMatch[]>();
+function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | null>): ScanGroup[] {
+  const parent = new Map<number, number>();
+  const links: ScanMatch[] = [];
 
-  // Normalize domains only once per entry.
-  const prepared = entries.map((entry) => {
-    connections.set(entry, []);
+  function root(index: number): number {
+    while (parent.has(index)) {
+      const next = parent.get(index)!;
+      parent.set(index, parent.get(next) ?? next);
+      index = next;
+    }
+    return index;
+  }
 
-    return {
-      entry,
-      domains: getDomains(entry.item, normalizedUrls),
-    };
-  });
+  // A single link between two components is enough to explain their connection.
+  function connect(a: number, b: number, left: NormalizedDomain, right: NormalizedDomain) {
+    const first = root(a);
+    const second = root(b);
+    if (first === second) return;
+    const domain = compareNormalized(left, right);
+    if (!domain) return;
+    parent.set(second, first);
+    links.push({ a, b, domain });
+  }
 
-  // Compare each pair only once.
-  for (const [i, a] of prepared.entries()) {
-    for (let j = i + 1; j < prepared.length; j++) {
-      const b = prepared[j];
-      const domain = getBestMatch(a.domains, b.domains);
-
-      if (!domain) {
-        continue;
+  // Connect exact matches first. Only one representative per domain needs fuzzy matching.
+  type Representative = { index: number; domain: NormalizedDomain };
+  const domains = new Map<string, Representative>();
+  for (const { index, uris } of entries) {
+    for (const uri of uris) {
+      let domain = cache.get(uri);
+      if (domain === undefined) {
+        const url = parseHttpUrl(uri);
+        domain = url ? getNormalizedDomain(url) : null;
+        cache.set(uri, domain);
       }
+      if (!domain) continue;
+      const first = domains.get(domain.domain);
+      if (first) connect(first.index, index, first.domain, domain);
+      else domains.set(domain.domain, { index, domain });
+    }
+  }
 
-      const match: DuplicateMatch = {
-        entryA: a.entry,
-        entryB: b.entry,
-        domain,
+  // Every qualifying fuzzy pair shares at least one five-character substring.
+  // Check the original similarity threshold once per candidate, even for repeated text.
+  const bySubstring = new Map<string, Representative[]>();
+  for (const current of domains.values()) {
+    const { name } = current.domain;
+    if (name.startsWith("xn--")) continue;
+    const candidates = new Set<Representative>();
+    const substrings = new Set<string>();
+    for (let i = 0; i <= name.length - MINIMUM_COMMON_CHARACTERS; i++) {
+      substrings.add(name.slice(i, i + MINIMUM_COMMON_CHARACTERS));
+    }
+    for (const text of substrings) {
+      const previous = bySubstring.get(text) ?? [];
+      for (const candidate of previous) candidates.add(candidate);
+      previous.push(current);
+      bySubstring.set(text, previous);
+    }
+    for (const other of candidates) {
+      connect(other.index, current.index, other.domain, current.domain);
+    }
+  }
+
+  const groups = new Map<number, ScanGroup>();
+  for (const { index } of entries) {
+    const id = root(index);
+    const group = groups.get(id) ?? { indexes: [], matches: [] };
+    group.indexes.push(index);
+    groups.set(id, group);
+  }
+  for (const link of links) groups.get(root(link.a))!.matches.push(link);
+  return [...groups.values()].filter(group => group.indexes.length > 1);
+}
+
+export function scanDuplicates(buckets: ScanEntry[][]): ScanGroup[] {
+  const cache = new Map<string, NormalizedDomain | null>();
+  return buckets.flatMap(entries => scanBucket(entries, cache));
+}
+
+// Bind results to the exact snapshot checked by the join dialog.
+export function duplicateGroups(vault: DecryptedVault, groups: ScanGroup[]): DuplicateGroup[] {
+  return groups.map(({ indexes, matches }) => {
+    const entries = indexes.map(index => {
+      const item = vault.items[index];
+      return {
+        index, item,
+        hasTotp: !!item.login?.totp?.trim(),
+        hasPasskey: !!item.login?.fido2Credentials?.length,
       };
-
-      connections.get(a.entry)?.push(match);
-      connections.get(b.entry)?.push(match);
-    }
-  }
-
-  const visited = new Set<DuplicateEntry>();
-  const duplicates: DuplicateGroup[] = [];
-
-  // Traverse connected entries to form disjoint groups.
-  for (const entry of entries) {
-    if (visited.has(entry)) {
-      continue;
-    }
-
-    const group: DuplicateEntry[] = [];
-    const matches = new Set<DuplicateMatch>();
-    const pending = [entry];
-
-    while (pending.length > 0) {
-      const current = pending.pop();
-
-      if (!current || visited.has(current)) {
-        continue;
-      }
-
-      visited.add(current);
-      group.push(current);
-
-      for (const match of connections.get(current) ?? []) {
-        matches.add(match);
-
-        const neighbor =
-          match.entryA === current ? match.entryB : match.entryA;
-
-        if (!visited.has(neighbor)) {
-          pending.push(neighbor);
-        }
-      }
-    }
-
-    if (group.length < 2) {
-      continue;
-    }
-
-    duplicates.push({
-      id: entry.index,
-      username,
-      entries: group,
-      matches: Array.from(matches),
-      passwordStatus: comparePasswords(group),
-      hasTotp: group.some((entry) => entry.hasTotp),
-      hasPasskey: group.some((entry) => entry.hasPasskey),
     });
-  }
-
-  return duplicates;
+    const byIndex = new Map(entries.map(entry => [entry.index, entry]));
+    return {
+      id: indexes[0],
+      username: entries[0].item.login!.username!,
+      entries,
+      matches: matches.map(({ a, b, domain }) => ({
+        entryA: byIndex.get(a)!, entryB: byIndex.get(b)!, domain,
+      })),
+      passwordStatus: comparePasswords(entries),
+      hasTotp: entries.some(entry => entry.hasTotp),
+      hasPasskey: entries.some(entry => entry.hasPasskey),
+    };
+  });
 }
 
-// Find potential duplicate login items in the vault.
 export function findDuplicates(vault: DecryptedVault): DuplicateGroup[] {
-  const normalizedUrls = new Map<string, NormalizedDomain | null>();
-  return [...groupByUsername(vault)].flatMap(([username, entries]) => {
-    return entries.length > 1
-      ? getDuplicateGroups(username, entries, normalizedUrls)
-      : [];
-  });
+  return duplicateGroups(vault, scanDuplicates(scanInput(vault)));
 }

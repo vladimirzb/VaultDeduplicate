@@ -191,13 +191,18 @@ function Groups({ groups, differences, active }: {
   );
 }
 
-export default function DuplicatesPage({ groups, active }: { groups: DuplicateGroup[]; active: boolean }) {
+export default function DuplicatesPage({ groups, active, retry }: {
+  groups: DuplicateGroup[] | null | undefined;
+  active: boolean;
+  retry: () => void;
+}) {
   const { changeCount } = useJsonImported();
   const [sort, setSort] = useState("desc");
   const [search, setSearch] = useState("");
   const [differences, setDifferences] = useState(false);
 
   const visibleGroups = useMemo(() => {
+    if (!groups) return [];
     const matches = groups.filter(group => group.entries.some(entry => matchesSearch(entry.item, search)));
     return matches.sort((a, b) => {
       const bySize = a.entries.length - b.entries.length;
@@ -205,6 +210,14 @@ export default function DuplicatesPage({ groups, active }: { groups: DuplicateGr
       return order || a.entries[0].item.name.localeCompare(b.entries[0].item.name);
     });
   }, [groups, search, sort]);
+  if (groups === undefined) return <p role="status">Scanning for duplicates…</p>;
+  if (groups === null) return (
+    <div role="alert" className="flex items-center gap-3">
+      Unable to scan this vault.
+      <Button variant="outline" size="sm" onClick={retry}>Try again</Button>
+    </div>
+  );
+
   const { related, protectedCount } = countLogins(visibleGroups);
   const count = visibleGroups.length;
 

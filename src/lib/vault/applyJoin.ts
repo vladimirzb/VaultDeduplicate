@@ -4,10 +4,12 @@ import type {
   VaultUri,
 } from "@/lib/openInBitwarden";
 
+import { compatibleRecords } from "./additionalData";
 import type { DuplicateGroup } from "./findDuplicates";
 
 import {
   generateJoinPlan,
+  removalReasons,
   getUrls,
   getUrlKey,
   type JoinPlan,
@@ -41,131 +43,6 @@ export type JoinResult = {
     reasons: string[];
   }[];
 };
-
-type UrlRecord = {
-  key: string;
-  index: number;
-  record: VaultUri;
-};
-
-// These properties are already handled by the join planner
-// or intentionally retained from the main item.
-const knownItemFields = new Set([
-  "id",
-  "name",
-  "type",
-  "login",
-  "folderId",
-  "favorite",
-  "notes",
-  "fields",
-  "passwordHistory",
-  "reprompt",
-  "organizationId",
-  "collectionIds",
-  "attachments",
-  "creationDate",
-  "revisionDate",
-  "deletedDate",
-]);
-
-const knownLoginFields = new Set([
-  "username",
-  "password",
-  "uris",
-  "totp",
-  "fido2Credentials",
-]);
-
-const knownUrlFields = new Set([
-  "uri",
-  "match",
-]);
-
-// Detect additional source data that would not be preserved.
-function containsAdditionalData(
-  main: Record<string, unknown>,
-  source: Record<string, unknown>,
-  knownFields: ReadonlySet<string>
-): boolean {
-  return Object.entries(source).some(([field, value]) => {
-    if (knownFields.has(field)) {
-      return false;
-    }
-
-    return (
-      JSON.stringify(value) !==
-      JSON.stringify(main[field])
-    );
-  });
-}
-
-// Protect properties not handled by the existing join planner.
-function containsUncomparedData(
-  main: VaultItem,
-  source: VaultItem
-): boolean {
-  return (
-    containsAdditionalData(
-      main,
-      source,
-      knownItemFields
-    ) ||
-    containsAdditionalData(
-      main.login ?? {},
-      source.login ?? {},
-      knownLoginFields
-    )
-  );
-}
-
-// Obtain complete URL records, including additional properties.
-function getUrlRecords(
-  item: VaultItem
-): UrlRecord[] {
-  const uris = item.login?.uris;
-
-  if (!Array.isArray(uris)) {
-    return [];
-  }
-
-  const records: UrlRecord[] = [];
-
-  for (const url of getUrls(item)) {
-    const record = uris[url.index];
-
-    if (!record) {
-      continue;
-    }
-
-    records.push({
-      key: getUrlKey(url),
-      index: url.index,
-      record,
-    });
-  }
-
-  return records;
-}
-
-// Compare additional properties in otherwise identical URLs.
-function compatibleRecords(
-  a: VaultUri,
-  b: VaultUri
-): boolean {
-  return (
-    !containsAdditionalData(
-      a,
-      b,
-      knownUrlFields
-    ) &&
-    !containsAdditionalData(
-      b,
-      a,
-      knownUrlFields
-    )
-  );
-}
 
 // Ensure that duplicate entries still belong to the current vault.
 function validateGroup(
@@ -251,20 +128,15 @@ export function prepareAutomaticJoin(
 
     const indexes = new Set(selection.uriIndexes);
 
-    for (const url of getUrlRecords(source.entry.item)) {
+    for (const url of getUrls(source.entry.item)) {
       if (!indexes.has(url.index)) {
         continue;
       }
 
-      const records =
-        selectedRecords.get(url.key) ?? [];
-
+      const key = getUrlKey(url);
+      const records = selectedRecords.get(key) ?? [];
       records.push(url.record);
-
-      selectedRecords.set(
-        url.key,
-        records
-      );
+      selectedRecords.set(key, records);
     }
   }
 
@@ -349,48 +221,14 @@ export function prepareAutomaticJoin(
         }
       : main;
 
-  const finalRecords =
-    getUrlRecords(updatedMain);
+  const finalRecords = getUrls(updatedMain).map(url => url.record);
 
   // Decide which source entries can be removed.
   let canRemoveTotpSource = false;
   for (const source of plan.sources) {
     const sourceItem = source.entry.item;
 
-    const reasons = [...source.warnings];
-
-    // Protect additional item or login properties.
-    if (
-      containsUncomparedData(
-        updatedMain,
-        sourceItem
-      )
-    ) {
-      reasons.push(
-        "Contains additional data not covered by the join"
-      );
-    }
-
-    // Verify that every source URL exists in the final main item.
-    const sourceUrls = getUrlRecords(sourceItem);
-
-    const allUrlsPreserved = sourceUrls.every((url) => {
-      return finalRecords.some((finalRecord) => {
-        return (
-          finalRecord.key === url.key &&
-          compatibleRecords(
-            finalRecord.record,
-            url.record
-          )
-        );
-      });
-    });
-
-    if (!allUrlsPreserved) {
-      reasons.push(
-        "Not all URL records have been preserved"
-      );
-    }
+    const reasons = removalReasons(source, finalRecords);
 
     // Only the explicitly chosen source can be released from TOTP protection.
     // Compare the actual final value and keep every other removal check in force.

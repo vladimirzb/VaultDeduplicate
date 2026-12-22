@@ -1,3 +1,4 @@
+import { additionalData } from "./additionalData";
 import { parseHttpUrl, type DuplicateGroup } from "./findDuplicates";
 import { formatRevision, getRevision, normalizeValue, parseItemDate } from "./joinDuplicates";
 
@@ -71,6 +72,13 @@ export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boo
     row("Notes", items.map(item => item.notes), () => "Present", { reveal: true, variants: true }),
     row("Custom fields", items.map(item => item.fields), (_, i) => `Field ${i + 1}`, { reveal: true, variants: true }),
     row("Password history", items.map(item => item.passwordHistory), (_, i) => `Entry ${i + 1}`, { reveal: true, variants: true }),
+    row("Folder", items.map(item => item.folderId), () => "Assigned", { variants: true }),
+    row("Password reprompt", items.map(item => item.reprompt),
+      value => value === 1 ? "Required" : value === 0 ? "Off" : "Other", { variants: true }),
+    row("Organization", items.map(item => item.organizationId), () => "Assigned", { variants: true }),
+    row("Collections", items.map(item => item.collectionIds), count, { variants: true }),
+    row("Attachments", items.map(item => item.attachments), count, { variants: true }),
+    row("Additional data", items.map(additionalData), () => "Present", { variants: true }),
     row("Favorite", items.map(item => item.favorite ?? false), value => value ? "Yes" : "No"),
     row("Created", items.map(item => item.creationDate), date),
     row("Last modified", entries.map(getRevision), (_, i) => formatRevision(entries[i])),

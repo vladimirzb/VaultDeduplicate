@@ -1,5 +1,6 @@
-import type { VaultItem } from "@/lib/openInBitwarden";
+import type { VaultItem, VaultUri } from "@/lib/openInBitwarden";
 
+import { compatibleRecords, hasMissingData } from "./additionalData";
 import {
   getNormalizedDomain,
   parseHttpUrl,
@@ -8,6 +9,7 @@ import {
 } from "./findDuplicates";
 
 export type JoinUri = {
+  record: VaultUri;
   index: number;
   uri: string;
   match: number | null;
@@ -24,7 +26,6 @@ export type JoinSource = {
   information: string[];
   warnings: string[];
   urlWarnings: string[];
-  requiresReview: boolean;
 };
 
 export type JoinUrl = {
@@ -39,8 +40,6 @@ export type JoinPlan = {
   main: DuplicateEntry;
   urlsToAdd: JoinUrl[];
   sources: JoinSource[];
-  removalCandidates: JoinSource[];
-  requiresReview: JoinSource[];
   ignored: DuplicateEntry[];
 };
 
@@ -54,23 +53,29 @@ export function parseItemDate(value: unknown): number | null {
   return Number.isFinite(date) ? date : null;
 }
 
-export function getRevision(entry: DuplicateEntry): number | null {
-  return parseItemDate(entry.item.revisionDate);
+// Date.parse normalizes timezone offsets but truncates Bitwarden's sub-millisecond digits.
+// Use a fixed UTC prefix and keep the remaining digits for ordering and ties.
+export function getRevision(entry: DuplicateEntry): string | null {
+  const value = entry.item.revisionDate;
+  const time = parseItemDate(value);
+  if (time === null || !value) return null;
+  const digits = value.trim().match(/\.(\d+)(?:Z|[+-]\d{2}:?\d{2})?$/i)?.[1] ?? "";
+  return new Date(time).toISOString().slice(0, -1) + digits.slice(3).replace(/0+$/, "");
 }
 
 // Identify all entries sharing the latest revision.
 export function getRecentItems(group: DuplicateGroup): Set<number> {
-  let latestRevision = -Infinity;
+  let latestRevision: string | null = null;
   const recentItems = new Set<number>();
 
   for (const entry of group.entries) {
     const revision = getRevision(entry);
 
-    if (revision === null || revision < latestRevision) {
+    if (revision === null || (latestRevision !== null && revision < latestRevision)) {
       continue;
     }
 
-    if (revision > latestRevision) {
+    if (latestRevision === null || revision > latestRevision) {
       latestRevision = revision;
       recentItems.clear();
     }
@@ -81,19 +86,19 @@ export function getRecentItems(group: DuplicateGroup): Set<number> {
   return recentItems;
 }
 
-export function formatRevision(
-  entry: DuplicateEntry
-): string {
+const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const preciseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+export function formatRevision(entry: DuplicateEntry): string {
   const revision = getRevision(entry);
+  if (revision === null) return "Unknown";
 
-  if (revision === null) {
-    return "Unknown";
-  }
-
-  return new Date(revision).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  const time = new Date(revision + "Z");
+  const fraction = revision.split(".")[1].replace(/0+$/, "");
+  if (!fraction && time.getSeconds() === 0) return shortDate.format(time);
+  return preciseDate.formatToParts(time).map(part =>
+    part.type === "second" && fraction ? part.value + "." + fraction : part.value
+  ).join("");
 }
 
 // Bitwarden URI match detection labels.
@@ -148,6 +153,7 @@ export function getUrls(item: VaultItem): JoinUri[] {
     }
 
     result.push({
+      record: entry,
       index,
       uri: entry.uri,
       match,
@@ -317,6 +323,10 @@ function getWarnings(
     warnings.push("Contains attachments");
   }
 
+  if (hasMissingData(main, source)) {
+    warnings.push("Contains additional data not covered by the join");
+  }
+
   // Folder and favorite differences are informational.
   if (areDifferent(main.folderId, source.folderId)) {
     information.push("Different folder");
@@ -351,7 +361,6 @@ function getWarnings(
     information,
     warnings,
     urlWarnings,
-    requiresReview: totp !== null || warnings.length > 0,
   };
 }
 
@@ -451,8 +460,6 @@ export function generateJoinPlan(
       );
     }
 
-    source.requiresReview = source.totp !== null || source.warnings.length > 0;
-
     sources.push(source);
 
     for (const url of selectedUrls) {
@@ -493,8 +500,6 @@ export function generateJoinPlan(
       if (!source.warnings.includes(warning)) {
         source.warnings.push(warning);
       }
-
-      source.requiresReview = true;
 
       continue;
     }
@@ -550,14 +555,6 @@ export function generateJoinPlan(
     urlsToAdd,
     sources,
 
-    removalCandidates: sources.filter((source) => {
-      return !source.requiresReview;
-    }),
-
-    requiresReview: sources.filter((source) => {
-      return source.requiresReview;
-    }),
-
     ignored: group.entries.filter((entry) => {
       return (
         entry.index !== mainEntry.index &&
@@ -565,6 +562,16 @@ export function generateJoinPlan(
       );
     }),
   };
+}
+
+// Both join modes must account for every complete source URL before suggesting removal.
+export function removalReasons(source: JoinSource, finalUrls: VaultUri[]) {
+  const reasons = [...source.warnings];
+  const preserved = getUrls(source.entry.item).every(url => finalUrls.some(final =>
+    final.uri === url.uri && (final.match ?? null) === url.match && compatibleRecords(final, url.record)
+  ));
+  if (!preserved) reasons.push("Not all URL records have been preserved");
+  return reasons;
 }
 
 // Manual instructions must never suggest removing a source with an unverified URL.
@@ -575,14 +582,20 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
     if (url.requiresReview && !verified.has(getUrlKey(url))) pending.push(url);
     else urls.push(url);
   }
+  // A manual transfer only copies the address and its match rule.
+  const finalUrls = [
+    ...getUrls(plan.main.item).map(url => url.record),
+    ...urls.map(({ uri, match }) => ({ uri, match })),
+  ];
   const blocked = new Set(pending.flatMap(url => url.sourceIndexes));
   const retained: { source: JoinSource; reasons: string[] }[] = [];
   const candidates: JoinSource[] = [];
   for (const source of plan.sources) {
-    const reasons = [...source.warnings];
+    const reasons = blocked.has(source.entry.index)
+      ? [...source.warnings, "A selected URL still requires verification"]
+      : removalReasons(source, finalUrls);
     if (source.totp) reasons.push("Contains TOTP");
-    if (blocked.has(source.entry.index)) reasons.push("A selected URL still requires verification");
-    if (reasons.length || source.requiresReview) retained.push({ source, reasons });
+    if (reasons.length) retained.push({ source, reasons });
     else candidates.push(source);
   }
   return {

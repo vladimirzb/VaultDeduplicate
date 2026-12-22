@@ -134,3 +134,36 @@ test("allowlists local UI assets and exact Bitwarden item IDs only", () => {
     assert.equal(bitwardenURL(input), undefined);
   }
 });
+
+test("rejects numeric metadata that would silently change on export", async () => {
+  const password = "Synthetic numeric test";
+  const request = number => runCryptoInWorker({
+    mode: "encrypt", password,
+    json: `{"items":[{"type":1,"name":"Synthetic","future":{"id":${number}}}]}`,
+  });
+  for (const token of ["9007199254740993", "-9007199254740993", "1.234567890123456789", "1e999", "1e-999"]) {
+    const result = await request(token);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /number.*preserved/);
+    assert.ok(!result.error.includes(token));
+  }
+  const valid = await request('[9007199254740991,1.20,12e-1,0.000001,"9007199254740993"]');
+  assert.equal(valid.ok, true);
+  const reopened = await decrypt(JSON.parse(valid.value), password);
+  assert.equal(reopened.ok, true);
+  assert.deepEqual(JSON.parse(reopened.value).items[0].future.id, [
+    Number.MAX_SAFE_INTEGER, 1.2, 1.2, 0.000001, "9007199254740993",
+  ]);
+});
+
+test("checks the plaintext number tokens on import before returning a vault to React", async t => {
+  const { PureCrypto } = await import("@bitwarden/sdk-internal");
+  const { processVault } = await import("../electron/crypto.ts");
+  // Simulate an external exporter that can write larger integer IDs than JavaScript.
+  t.mock.method(PureCrypto, "symmetric_decrypt_string", () =>
+    '{"items":[{"name":"Synthetic","type":1,"metadata":[9007199254740993]}]}');
+  const result = processVault({ mode: "decrypt", json: JSON.stringify(fixture), password: "Synthetic test" });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /number.*preserved/);
+  assert.doesNotMatch(result.error, /9007199254740993|Synthetic/);
+});

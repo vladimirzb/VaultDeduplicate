@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   Undo2,
@@ -8,8 +8,8 @@ import {
 
 import { useJsonImported } from "@/context/jsonImportedContext";
 
-import { findDuplicates } from "@/lib/vault/findDuplicates";
-import { isValidId } from "@/lib/openInBitwarden";
+import { duplicateGroups, scanInput, type DuplicateGroup, type ScanGroup } from "@/lib/vault/findDuplicates";
+import { isValidId, type DecryptedVault } from "@/lib/openInBitwarden";
 import { matchesSearch } from "@/lib/vault/searchVault";
 
 import DuplicatesPage from "@/pages/DuplicatesPage";
@@ -59,6 +59,46 @@ function getItemType(type: number): string {
   return itemTypes[type] ?? "Unknown";
 }
 
+function useDuplicateScan(vault: DecryptedVault | null) {
+  const [result, setResult] = useState<{ vault: DecryptedVault; groups: DuplicateGroup[] | null }>();
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!vault) return;
+    let worker: Worker | undefined;
+    const failed = () => {
+      worker?.terminate();
+      setResult({ vault, groups: null });
+    };
+    try {
+      worker = new Worker(new URL("../lib/vault/duplicateWorker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = ({ data }: MessageEvent<ScanGroup[]>) => {
+        worker?.terminate();
+        setResult({ vault, groups: duplicateGroups(vault, data) });
+      };
+      worker.onerror = failed;
+      worker.onmessageerror = failed;
+      worker.postMessage(scanInput(vault));
+    } catch {
+      failed();
+    }
+    // Discard late messages from a prior snapshot after a join, Undo, Reset or close.
+    return () => {
+      if (!worker) return;
+      worker.onmessage = worker.onerror = worker.onmessageerror = null;
+      worker.terminate();
+    };
+  }, [vault, attempt]);
+
+  return {
+    groups: result?.vault === vault ? result.groups : undefined,
+    retry: () => {
+      setResult(undefined);
+      setAttempt(attempt + 1);
+    },
+  };
+}
+
 export default function VaultPage({ goBack }: Props) {
   const {
     originalVault,
@@ -105,10 +145,7 @@ export default function VaultPage({ goBack }: Props) {
   const totalItems =
     decryptedVault?.items.length ?? 0;
 
-  const groups = useMemo(
-    () => hasOpenedDuplicates && decryptedVault ? findDuplicates(decryptedVault) : [],
-    [hasOpenedDuplicates, decryptedVault]
-  );
+  const { groups, retry } = useDuplicateScan(hasOpenedDuplicates ? decryptedVault : null);
 
   function clearSearch() {
     setSearch("");
@@ -187,7 +224,7 @@ export default function VaultPage({ goBack }: Props) {
             All items <span>{totalItems}</span>
           </button>
           <button className="vault-tab" aria-pressed={tab === "duplicates"} onClick={showDuplicates}>
-            Duplicates {hasOpenedDuplicates && <span>{groups.length}</span>}
+            Duplicates {groups && <span>{groups.length}</span>}
           </button>
         </nav>
         <div className="flex flex-wrap items-center gap-2 pb-2">
@@ -297,7 +334,7 @@ export default function VaultPage({ goBack }: Props) {
       {/* Defer scanning until the first visit, then preserve the page across tab switches. */}
       {hasOpenedDuplicates && (
         <div hidden={tab !== "duplicates"}>
-          <DuplicatesPage groups={groups} active={tab === "duplicates"} />
+          <DuplicatesPage groups={groups} active={tab === "duplicates"} retry={retry} />
         </div>
       )}
 

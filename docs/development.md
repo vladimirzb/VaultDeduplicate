@@ -18,7 +18,9 @@ npm run dev
 
 `npm run dev` checks types, builds the React interface with Vite, compiles the desktop bridge with TypeScript and launches Electron. Restart after editing. `npm run build` performs the same checks and writes both outputs to `dist/` without opening a window.
 
-The main process and worker run TypeScript directly. Use explicit `.ts` extensions in desktop imports. [Node’s built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping) removes types at runtime. Run `npm run check:desktop` to check the desktop code, including the bridge, without writing any files.
+After `npm run build`, run `npm run test:ui` in a desktop session. The [Playwright tests](../tests/ui/vault.test.mjs) launch the built interface in sandboxed Electron with temporary profiles. They check the demo join, URL verification, confirmation, masking, Undo and an encrypted 2,500-item synthetic vault. Linux CI uses `xvfb-run -a npm run test:ui` for a virtual display.
+
+The main process and encryption worker run TypeScript directly. Use explicit `.ts` extensions in desktop imports. [Node’s built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping) removes types at runtime. Run `npm run check:desktop` to check the desktop code, including the bridge, without writing any files.
 
 The [sandboxed preload](https://www.electronjs.org/docs/latest/tutorial/esm#sandboxed-preload-scripts-cant-use-esm-imports) runs inside the window before React starts. It expects plain JavaScript and loads Electron with `require("electron")`. Edit [electron/desktopBridge.cts](../electron/desktopBridge.cts). The `.cts` extension tells TypeScript to produce CommonJS JavaScript.
 
@@ -61,6 +63,7 @@ The React renderer handles search, comparison, merging and undo. Electron loads 
 ```mermaid
 flowchart LR
     File["Selected encrypted JSON"] --> UI["React renderer<br/>Editing session"]
+    UI <-->|"URL lists and item indexes"| Scan["Local duplicate scan<br/>Web Worker"]
     UI <-->|"Typed methods"| Bridge["Isolated preload"]
     Bridge <-->|"Validated IPC"| Main["Electron main process"]
     Main <-->|"One operation at a time"| Worker["Temporary worker<br/>Bitwarden SDK · WebAssembly"]
@@ -131,6 +134,7 @@ flowchart TB
         Plan["joinDuplicates.ts<br/>Join planning and URL scope"]
 
         View --> Find
+        View --> Scan["duplicateWorker.ts"] --> Find
         JoinUI --> Apply & Plan
         Apply -->|Regenerates plan| Plan
         Plan -->|Shares public/private suffix parsing| Find
@@ -139,9 +143,9 @@ flowchart TB
 
 ## Duplicate detection
 
-`findDuplicates.ts` considers non-deleted login items (`type === 1`) with non-blank usernames. It groups them by the original, case-sensitive username and normalizes repeated URLs once per scan. The duplicate page defers its first scan until you open it. Each group renders its comparison table on expansion.
+`findDuplicates.ts` considers non-deleted login items (`type === 1`) with non-blank usernames. It groups them by the original, case-sensitive username and normalizes repeated URLs once per scan. The duplicate page defers its first scan until you open it. A [local Web Worker](../src/lib/vault/duplicateWorker.ts) receives lists of item indexes and URL strings grouped by username. It sends back group membership and the links connecting each group. React attaches the original items from the matching vault snapshot and calculates password status. Search and sorting reuse those results. A new snapshot cancels the previous scan. Each group renders its comparison table on expansion.
 
-[`compareLogins.ts`](../src/lib/vault/compareLogins.ts) counts the groups’ related logins and counts each login with TOTP or passkeys once as protected. **Only differences** compares the original field values before formatting and masking them. Two URLs on the same host can differ in their match rules or paths.
+[`compareLogins.ts`](../src/lib/vault/compareLogins.ts) counts the groups’ related logins and counts each login with TOTP or passkeys once as protected. **Only differences** compares the original field values before formatting and masking them. Two URLs on the same host can differ in their match rules or paths. The comparison also covers folders, reprompt settings, organizations, collections, attachments and extra item or login properties. The **Additional data** row uses presence and numbered variants to keep their contents hidden.
 
 ```mermaid
 flowchart TD
@@ -149,8 +153,8 @@ flowchart TD
     subgraph Detection["findDuplicates.ts · Duplicate detection"]
         Group["Filter active logins with non-blank usernames<br/>Group by exact, case-sensitive username"]
         Normalize["Normalize each distinct URL in eligible groups<br/>tldts JavaScript library · parse()"]
-        Pair["Compare each pair within a username group<br/>Prefer an exact domain match, otherwise use the best qualifying fuzzy match"]
-        Connected["Record edges for matching pairs<br/>Keep connected components of at least two items"]
+        Pair["Connect identical domains first<br/>Check similarity for labels sharing five consecutive characters"]
+        Connected["Keep one link for each connection between separate groups<br/>Discard singleton groups"]
         Annotate["Add password status and TOTP/passkey indicators"]
         Group --> Normalize --> Pair --> Connected --> Annotate
     end
@@ -162,7 +166,7 @@ flowchart TD
 - A **fuzzy match** needs a run of at least five consecutive characters covering at least 35% of the shorter domain label. For example, `steampowered.com` and `steamcommunity.com` share `steam`.
 - **URL normalization** handles HTTP(S) addresses, supported addresses without a scheme and public and private suffixes. It skips IP addresses, embedded credentials and unrecognized suffixes. Fuzzy matching also skips Punycode labels.
 
-Exact matches take priority across URL pairs. Groups are transitive. If A matches B and B matches C, all three appear together even if A and C have no direct match. Password status is calculated after grouping, not used as the grouping criterion.
+Exact matches take priority. For example, 500 logins with the same username and domain need 499 links to connect the group. Storing every matching pair would require 124,750 links. Groups are transitive. If A matches B and B matches C, all three appear together even if A and C have no direct match. Password status is calculated after grouping, not used as the grouping criterion.
 
 ## Manual and automatic joining
 
@@ -202,6 +206,8 @@ flowchart TD
 | Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |
 | Different folder or favorite status | Explain the difference and keep the main item's settings. |
 | Ignored items | Leave untouched. |
+
+Both modes check for extra item, login and URL properties before suggesting a removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record. Revision checks preserve fractional seconds beyond milliseconds and compare instants across timezone offsets.
 
 Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a website verification checkbox approves only that URL and match-rule pair. Source removal still requires separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
 
@@ -248,9 +254,9 @@ Original and working snapshots initially share an object reference. Joins create
 | Amber | Modified item names, even when the name itself is unchanged. |
 | Green | Added JSON lines, such as transferred URLs. |
 
-Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. The comparison is read-only.
+Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. The comparison is read-only. Both the full diff and **Only changes** render up to 200 rows per page. Original and modified line numbers stay global. Switching pages or filters clears revealed values.
 
-[`useReveal`](../src/components/useReveal.ts) tracks visible fields by identifier. Each expanded duplicate group and the JSON comparison have independent selections. **Reveal all** applies to the fields shown by the current filter. Select a value again to hide it, or press **Escape** to hide all revealed values. The app also masks them when the window loses focus or the page becomes hidden.
+[`useReveal`](../src/components/useReveal.ts) tracks visible fields by identifier. Each expanded duplicate group and the JSON comparison have independent selections. **Reveal all** applies to the fields shown in the current group or JSON page. Select a value again to hide it, or press **Escape** to hide all revealed values. The app also masks them when the window loses focus or the page becomes hidden.
 
 ## Import and export
 
@@ -258,6 +264,8 @@ Ambiguous item identities are not guessed. The diff is computed before masking v
 2. The main process checks the calling window and frame, input size and password limits. Only one operation can run at a time. A fresh worker validates the envelope and key derivation parameters, authenticates both encrypted strings and checks the decrypted vault structure.
 3. The renderer receives the complete decrypted vault so it can preserve unknown properties across edits. The SDK stays in the worker.
 4. On export the worker validates and encrypts a captured snapshot. The user chooses a new `.json` destination in Electron's native save dialog. The renderer records the snapshot as exported only after a successful save.
+
+On import and export the worker checks each original numeric token before accepting a vault. It rejects non-finite results, integers outside the JavaScript safe range and decimals that would change when serialized. For example, an unquoted ID of `9007199254740993` would become `9007199254740992`. The same ID stored as a string is preserved. Errors omit the original value.
 
 ### Cryptography
 

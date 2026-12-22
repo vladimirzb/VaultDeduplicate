@@ -108,6 +108,10 @@ jobs:
           npm test
           npm run build
 
+      - name: Test the native demo and large vault workflow
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:ui
+
       - name: Build Electron installers
         if: needs.prepare.outputs.tag != ''
         env:

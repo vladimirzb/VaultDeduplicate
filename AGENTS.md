@@ -1,0 +1,28 @@
+# Vault Deduplicate
+
+Vault Deduplicate is an Electron, React and TypeScript desktop app for reviewing duplicate logins in encrypted Bitwarden exports. See [the developer guide](docs/development.md) for architecture, join rules and security limits.
+
+## Code and architecture
+
+- Keep native operations in `electron/`, vault logic in `src/lib/vault/` and React views in `src/pages/` and `src/components/`.
+- Expose only the specific desktop operations the UI needs through `electron/desktopBridge.cts`. The build compiles this sandboxed preload to CommonJS.
+- Prefer simple code, descriptive names and existing dependencies. Add abstractions or dependencies only when they solve a concrete problem.
+- Use comments to explain decisions that would be hard to infer from the code.
+
+## Security and privacy
+
+- Keep the Electron sandbox and context isolation enabled. Keep Node integration disabled in the renderer.
+- Keep vault processing local. Do not add network requests or weaken the restrictions in `electron/windowSecurity.ts`.
+- Never log passwords, TOTP keys or decrypted vault contents. Use only the built-in demo or synthetic data for tests and screenshots.
+- Preserve the original export. Apply joins to the working copy and save encrypted exports to new files.
+
+## UI and verification
+
+- Reuse existing UI components and preserve keyboard access, accessible labels and light and dark themes.
+- Run `npm test` after changing application logic and `npm run build` before finishing code changes. Run both from the repository root.
+- Verify UI changes in the native app with `npm run dev`. Choose **Try the demo vault** → **Unlock vault**. For join changes, check the preview, protected logins and Undo.
+- Capture README screenshots from the built-in demo with sensitive values masked. Save PNGs in `docs/screenshots/` and use relative links with descriptive alt text.
+
+## Git and releases
+
+- Only commit, push or bump the application version when the user explicitly requests it.

@@ -35,9 +35,9 @@ All four passwords match. Two logins use **different keys** to generate time-bas
 | :---: | :---: |
 | [![Opening screen with Try the demo vault below the file picker](docs/screenshots/open-vault.png)](docs/screenshots/open-vault.png) | [![Unlock screen with demo.json selected and the sample password masked](docs/screenshots/unlock-demo.png)](docs/screenshots/unlock-demo.png) |
 
-**All items** starts with four logins and a secure note. In **Duplicates**, turn on **Only differences** to hide matching rows. Notice how the websites differ even though the passwords match.
+**All items** starts with four logins and a secure note. In **Duplicates**, turn on **Only differences** to hide matching rows. The **Additional data** row shows that *Demo protected login* has extra information. Its contents stay hidden, and the join keeps that login for review.
 
-![Filtered comparison showing only the websites, TOTP settings and last modified dates](docs/screenshots/duplicate-overview.png)
+![Filtered comparison showing websites, TOTP settings, additional data on the protected login and modification dates](docs/screenshots/duplicate-overview.png)
 
 </details>
 
@@ -186,7 +186,7 @@ Use **Compare JSON** to check local changes, **Undo** to reverse the last join o
 
 - **Local processing.** Decryption, comparison and encryption run on your device. The app has no analytics or automatic update client. [Window security rules](electron/windowSecurity.ts) block network requests from the interface. Only the Flatpak package adds an OS-level network restriction.
 - **External links.** If you confirm **Open in Bitwarden**, the app opens a `vault.bitwarden.com` link containing the selected item ID in your default browser. The browser has its own network access. Demo links are disabled.
-- **Sensitive data.** Use the eye icons or select masked lines in **Compare JSON** to reveal multiple values side by side. **Reveal all** shows every masked value in the current group or JSON view. **Hide all**, **Esc**, or switching away from the app masks them again.
+- **Sensitive data.** Use the eye icons or select masked lines in **Compare JSON** to reveal multiple values side by side. **Reveal all** shows masked values in the current group or JSON page. Use **Hide all** or **Esc** to mask them again. Changing pages or switching away from the app also hides them.
 - **After use.** Close the vault when finished. The unlocked vault is held in memory while you work. Complete memory erasure cannot be guaranteed, and clipboard managers may retain copied URLs.
 
 Read about [encryption and security limits](docs/development.md#cryptography) or [how joins protect source entries](docs/development.md#manual-and-automatic-joining).
@@ -201,7 +201,7 @@ npm test
 npm run dev
 ```
 
-`npm run dev` builds the app and opens Electron. `npm run build` checks types and builds the interface and desktop bridge in `dist/` without launching the app.
+`npm run dev` builds the app and opens Electron. `npm run build` checks types and builds the interface and desktop bridge in `dist/` without launching the app. After building, run `npm run test:ui` to exercise the demo and a large synthetic vault in Electron.
 
 <details>
 <summary>Why does the desktop bridge use <code>.cts</code>?</summary>

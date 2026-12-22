@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
   GitCompare,
@@ -63,6 +63,7 @@ type ItemChanges = {
 };
 
 const contextLineCount = 3;
+const rowsPerPage = 200;
 const hiddenValue = "••••••••";
 
 const lineStyles: Record<LineType, string> = {
@@ -668,8 +669,15 @@ function JsonComparison({
 }) {
   const reveal = useReveal();
 
-  const [onlyChanges, setOnlyChanges] =
-    useState(true);
+  const [onlyChanges, setOnlyChanges] = useState(true);
+  const [page, setPage] = useState(0);
+  const region = useRef<HTMLDivElement>(null);
+
+  function goToPage(index: number) {
+    reveal.hide();
+    setPage(index);
+    region.current?.scrollTo(0, 0);
+  }
 
   // Calculate item-level changes.
   const changes = useMemo(() => {
@@ -724,9 +732,13 @@ function JsonComparison({
     modifiedNames,
   ]);
 
+  const start = page * rowsPerPage;
+  const pageCount = Math.ceil(visibleRows.length / rowsPerPage);
+  const pageRows = useMemo(() => visibleRows.slice(start, start + rowsPerPage), [visibleRows, start]);
+
   const ids = useMemo(() => {
     const fields: string[] = [];
-    for (const row of visibleRows) {
+    for (const row of pageRows) {
       if (!row) continue;
       const left = revealId("original", row.original, originalNames, hiddenOriginalLines);
       const right = revealId("modified", row.modified, modifiedNames, hiddenModifiedLines);
@@ -734,7 +746,7 @@ function JsonComparison({
       if (right) fields.push(right);
     }
     return fields;
-  }, [visibleRows, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines]);
+  }, [pageRows, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines]);
 
   if (!result) {
     return (
@@ -766,12 +778,12 @@ function JsonComparison({
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox checked={onlyChanges} onCheckedChange={checked => {
-              reveal.hide();
+              goToPage(0);
               setOnlyChanges(checked === true);
             }} />
             Only changes
           </label>
-          {hasDifferences && <RevealAllButton ids={ids} reveal={reveal} />}
+          {hasDifferences && <RevealAllButton ids={ids} reveal={reveal} paged={pageCount > 1} />}
         </div>
       </div>
 
@@ -784,9 +796,21 @@ function JsonComparison({
         </p>
       </div>
 
+      {pageCount > 1 && (
+        <nav aria-label="JSON comparison pages" className="flex shrink-0 items-center justify-center gap-3">
+          <Button size="sm" variant="outline" disabled={page === 0} onClick={() => goToPage(page - 1)}>
+            Previous page
+          </Button>
+          <span role="status" className="text-sm tabular-nums">Page {page + 1} of {pageCount}</span>
+          <Button size="sm" variant="outline" disabled={page + 1 === pageCount} onClick={() => goToPage(page + 1)}>
+            Next page
+          </Button>
+        </nav>
+      )}
+
       {/* Scrolling the summary and diff together keeps the table accessible on short displays. */}
       <div className="min-h-0 flex-1 overflow-auto rounded-lg border" tabIndex={0}
-        role="region" aria-label="JSON comparison">
+        ref={region} role="region" aria-label="JSON comparison">
         <div className="p-2.5">
           <ChangesSummary changes={changes} />
         </div>
@@ -819,10 +843,10 @@ function JsonComparison({
             </thead>
 
             <tbody>
-              {visibleRows.map((row, index) => {
+              {pageRows.map((row, index) => {
                 if (!row) {
                   return (
-                    <tr key={`separator-${index}`}>
+                    <tr key={`separator-${start + index}`}>
                       <td
                         colSpan={2}
                         className="border-y bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground"
@@ -835,7 +859,7 @@ function JsonComparison({
 
                 return (
                   <tr
-                    key={`line-${index}`}
+                    key={`line-${start + index}`}
                     className="border-b border-border/30"
                   >
                     <JsonCell
