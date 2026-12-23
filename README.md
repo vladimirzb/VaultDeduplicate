@@ -99,11 +99,13 @@ Choose a package from [GitHub Releases](https://github.com/vladimirzb/VaultDedup
 | --- | --- | --- |
 | Linux x64 | **Flatpak** (`.flatpak`) | `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` |
 | Windows x64 | **Windows installer** (`-setup.exe`) | `.msi` for managed installations |
-| macOS (Apple silicon and Intel) | **Universal disk image** (`-macOS-universal.dmg`) | Test build |
+| macOS (Apple silicon and Intel) | **Universal disk image** (`-macOS-universal.dmg`) | — |
 
 **Linux** · We recommend Flatpak. Its [sandbox](https://docs.flatpak.org/en/latest/sandbox-permissions.html) blocks direct network access by default. You can open and save files without giving the app access to your entire home folder.
 
-**macOS preview** · Open the disk image and drag **Vault Deduplicate** into **Applications**. The app uses an ad hoc signature and has no Apple notarization. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. Use the demo vault for testing.
+**macOS** · Open the disk image and drag **Vault Deduplicate** into **Applications**. [Gatekeeper](https://support.apple.com/en-us/102445) may block previews without Apple notarization.
+
+**Windows and macOS** · Check the release notes for signing status. Windows may warn about unsigned installers. Use the demo vault when testing preview builds.
 
 <details>
 <summary>Install and launch the Flatpak</summary>
@@ -245,6 +247,17 @@ Renaming the source to `.ts` alone would produce `desktopBridge.js` with an `exp
 The [workflow](.github/workflows/release.yml) runs tests, checks types and builds the interface on Linux, Windows and macOS for pull requests, pushes to `main` and manual runs. **Pushing a matching version tag prepares a draft release.**
 
 <details>
+<summary>Download test installers without publishing a release</summary>
+
+1. Open [Actions](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml), select **Run workflow** and choose a branch.
+2. Check **Build test installers for all platforms without creating a release** and start the run.
+3. Open the run summary and download the ZIP for your platform under **Artifacts**. Extract it before installing.
+
+Each platform uploads its own packages after the app passes a startup check. A successful platform’s download stays available for seven days even if another platform fails. These builds use no signing credentials and never create a release.
+
+</details>
+
+<details>
 <summary>Prepare and publish a release</summary>
 
 1. **Commit your code changes in VS Code.**
@@ -273,7 +286,9 @@ The [workflow](.github/workflows/release.yml) runs tests, checks types and build
 
 > In VS Code, use **Git: Push (Follow Tags)** from the Command Palette. If you already pushed `main` with regular **Push**, [push the existing tag](docs/development.md#if-you-pushed-main-without-the-tag) without bumping the version again.
 
-The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds [seven installers](.github/ci/). It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Before selecting **Publish release**, review the draft and [test a synthetic export in an empty Bitwarden vault](docs/development.md#test-an-export-in-bitwarden).
+The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds [seven installers](.github/ci/). It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Versions such as `v1.0.0-rc.1` are marked as prereleases.
+
+Before selecting **Publish release**, verify the [signing status](docs/development.md#release-signing) and [test a synthetic export in an empty Bitwarden vault](docs/development.md#test-an-export-in-bitwarden). New published releases are immutable. To correct a published installer, release a new version.
 
 </details>
 

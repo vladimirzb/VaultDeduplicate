@@ -45,7 +45,20 @@ On a Mac, build the same [universal DMG](https://www.electron.build/v26/docs/mac
 npm run dist -- --universal
 ```
 
-The macOS build uses ad hoc signing for testing. Before distributing a trusted build, configure Developer ID signing and Apple notarization in the packaging config and release workflow. Verify the downloaded app on both architectures and update the signing notice in the README and release notes. [Apple explains how Gatekeeper checks downloaded apps](https://support.apple.com/en-us/102445).
+After packaging, run `node .github/ci/smoke-test.mjs` from the repository root on a desktop. On Linux CI, prefix the command with `xvfb-run -a`. The test launches the unpacked application in a temporary profile and checks the import screen, desktop bridge and Bitwarden SDK using an empty synthetic vault. It exits after the check and fails if the app hangs for 45 seconds. Test the actual installers separately.
+
+Ubuntu runners with restricted user namespaces load a temporary AppArmor profile for each of the two Electron executables. The sandbox stays enabled. If a native test fails to launch, check the `pw:browser` lines in the Linux job for missing libraries or sandbox errors.
+
+### Release signing
+
+For [Windows signing](https://www.electron.build/v26/docs/features/code-signing/) and [macOS notarization](https://www.electron.build/v26/docs/features/code-signing/notarization/), configure the following GitHub Actions repository secrets for each platform you sign. Keep certificate files and passwords out of Git. Only the matching platform’s packaging step receives its credentials on a version tag push.
+
+| Platform | Secrets | Verification |
+| --- | --- | --- |
+| Windows | `WIN_CSC_LINK` with the base64-encoded code signing PFX and `WIN_CSC_KEY_PASSWORD` | Both the EXE and MSI must have valid Authenticode signatures. |
+| macOS | `MAC_CSC_LINK` with the base64-encoded Developer ID Application P12, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_SPECIFIC_PASSWORD` | The workflow verifies the universal app signature, stapled Apple notarization ticket and disk image. |
+
+With no credentials for a platform, the workflow builds an unsigned Windows preview or an ad hoc signed Mac preview. Partial credentials fail the build. Review the signing status in the draft before publishing. Manual test builds always use preview settings.
 
 ### Test an export in Bitwarden
 
@@ -300,10 +313,13 @@ The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk
 
 | Trigger | Result |
 | --- | --- |
-| Pull request, push to `main` or **Run workflow** | Check the version, run tests, check types and build the UI on Linux, Windows and macOS. No draft is created. |
+| Pull request, push to `main` or **Run workflow** with default settings | Check the version, run tests, check types and build the UI on Linux, Windows and macOS. No draft is created. |
+| **Run workflow** with **Build test installers** checked | Package each platform independently and upload test installers for seven days. Even when you select a tag, this creates no draft. |
 | Create a local tag | Nothing runs until you push the tag to GitHub. |
 | Push a `v*` tag | Check the tag and both npm version files, run the tests, build the installers and prepare a draft. A version mismatch stops the run before packaging. |
-| Select **Publish release** in GitHub | Make the reviewed release and its downloads public. |
+| Select **Publish release** in GitHub | Make the reviewed release and its downloads public. GitHub locks the published files and tag. |
+
+This repository protects `v*` tags against updates and deletion. For a code change after tagging, choose a new version. GitHub’s [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) apply to releases published after the setting was enabled. Drafts remain editable. A prerelease version such as `v1.0.0-beta.1` creates a draft marked as a prerelease.
 
 ### Prepare a release
 

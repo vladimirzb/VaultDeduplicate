@@ -3,6 +3,11 @@ name: Test Electron and draft tagged releases
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      installers:
+        description: Build test installers for all platforms without creating a release
+        type: boolean
+        default: false
   push:
     branches: [main]
     tags: ["v*"]
@@ -20,6 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      package: ${{ steps.version.outputs.tag != '' || inputs.installers == true }}
     steps:
       - name: Check out the npm manifests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -35,7 +41,10 @@ jobs:
         shell: bash
         run: |
           version=$(jq -er '.version | strings' package.json)
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$ ]]; then
+          number='(0|[1-9][0-9]*)'
+          pre="($number|[0-9]*[A-Za-z-][A-Za-z0-9-]*)"
+          metadata='[A-Za-z0-9-]+'
+          if [[ ! "$version" =~ ^$number\.$number\.$number(-$pre(\.$pre)*)?(\+$metadata(\.$metadata)*)?$ ]]; then
             echo "The app version must use semantic versioning."
             exit 1
           fi
@@ -44,7 +53,7 @@ jobs:
             exit 1
           fi
 
-          # Only a tag push enables packaging, even when a manual run selects a tag.
+          # Manual builds never sign or create releases, even when run on a tag.
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
             if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
               echo "The release tag must be v$version."
@@ -56,6 +65,9 @@ jobs:
   build:
     name: Build and test ${{ matrix.name }}
     needs: prepare
+    outputs:
+      windows_signed: ${{ steps.package.outputs.windows_signed }}
+      mac_signed: ${{ steps.package.outputs.mac_signed }}
     runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -89,12 +101,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Linux packaging tools
-        if: runner.os == 'Linux' && needs.prepare.outputs.tag != ''
+      - name: Install Electron runtime and Linux packaging tools
+        if: runner.os == 'Linux'
         run: |
+          packages=(xvfb xauth apparmor libgtk-3-0t64 libnss3 libasound2t64 libgbm1)
+          if [[ "${{ needs.prepare.outputs.package }}" == true ]]; then
+            packages+=(rpm flatpak flatpak-builder)
+          fi
           sudo apt-get update
-          sudo apt-get install -y rpm flatpak flatpak-builder
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sudo apt-get install -y "${packages[@]}"
+          if [[ "${{ needs.prepare.outputs.package }}" == true ]]; then
+            flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -108,26 +126,90 @@ jobs:
           npm test
           npm run build
 
+      - name: Allow sandboxed Electron on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          # Only these two executables need user namespaces on this temporary runner.
+          if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
+            sudo apparmor_parser -r <<EOF
+          abi <abi/4.0>,
+          profile vault-electron "$GITHUB_WORKSPACE/node_modules/electron/dist/electron" flags=(unconfined) {
+            userns,
+          }
+          profile vault-packaged "$GITHUB_WORKSPACE/release/linux-unpacked/vault-deduplicate" flags=(unconfined) {
+            userns,
+          }
+          EOF
+          fi
+
       - name: Test the native demo and large vault workflow
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:ui
+        timeout-minutes: 5
+        run: DEBUG=pw:browser xvfb-run -a npm run test:ui
 
       - name: Build Electron installers
-        if: needs.prepare.outputs.tag != ''
+        id: package
+        if: needs.prepare.outputs.package == 'true'
         env:
-          DEBUG: "@malept/flatpak-bundler"
-        run: npm run package:desktop -- --${{ matrix.arch }}
+          WIN_CSC_LINK: ${{ runner.os == 'Windows' && needs.prepare.outputs.tag != '' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && needs.prepare.outputs.tag != '' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          CSC_LINK: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.APPLE_ID || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+        run: |
+          args=(--${{ matrix.arch }})
+          if [[ -n "$WIN_CSC_LINK$WIN_CSC_KEY_PASSWORD" ]]; then
+            : "${WIN_CSC_LINK:?Missing Windows certificate}" "${WIN_CSC_KEY_PASSWORD:?Missing certificate password}"
+            args+=(-c.forceCodeSigning=true)
+          elif [[ -n "$CSC_LINK$CSC_KEY_PASSWORD$APPLE_ID$APPLE_TEAM_ID$APPLE_APP_SPECIFIC_PASSWORD" ]]; then
+            : "${CSC_LINK:?Missing Developer ID certificate}" "${CSC_KEY_PASSWORD:?Missing certificate password}"
+            : "${APPLE_ID:?Missing Apple ID}" "${APPLE_TEAM_ID:?Missing team ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing app password}"
+            args+=(-c.forceCodeSigning=true "-c.mac.identity=$APPLE_TEAM_ID" -c.mac.notarize=true)
+          else
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD
+          fi
+          npm run package:desktop -- "${args[@]}"
+          if [[ -n "$CSC_LINK" ]]; then
+            xcrun stapler validate "release/mac-universal/Vault Deduplicate.app"
+            echo "mac_signed=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -n "$WIN_CSC_LINK" ]]; then
+            echo "windows_signed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify Windows installer signatures
+        if: steps.package.outputs.windows_signed == 'true'
+        shell: pwsh
+        run: |
+          foreach ($pattern in 'release/*-setup.exe', 'release/*.msi') {
+            $files = @(Get-ChildItem -Path $pattern)
+            if ($files.Count -ne 1 -or (Get-AuthenticodeSignature $files[0].FullName).Status -ne 'Valid') {
+              throw "Expected one trusted installer for $pattern"
+            }
+          }
 
       - name: Verify both Mac architectures, the app signature and the disk image
-        if: runner.os == 'macOS' && needs.prepare.outputs.tag != ''
+        if: runner.os == 'macOS' && needs.prepare.outputs.package == 'true'
         run: |
           app="release/mac-universal/Vault Deduplicate.app"
           lipo "$app/Contents/MacOS/Vault Deduplicate" -verify_arch x86_64 arm64
           codesign --verify --deep --strict "$app"
           hdiutil verify release/*-macOS-universal.dmg
 
-      - name: Upload installers for the release job
-        if: needs.prepare.outputs.tag != ''
+      - name: Launch the packaged app and check the UI, preload and SDK
+        if: needs.prepare.outputs.package == 'true'
+        timeout-minutes: 2
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a node .github/ci/smoke-test.mjs
+          else
+            node .github/ci/smoke-test.mjs
+          fi
+
+      - name: Upload verified installers
+        if: needs.prepare.outputs.package == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: installers-${{ runner.os }}
@@ -240,9 +322,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_NOTES: |
-            **Windows x64** — Download the `-setup.exe` installer or the `.msi` package.
+            **Windows x64** — Download the `-setup.exe` installer or the `.msi` package. ${{ needs.build.outputs.windows_signed == 'true' && 'Windows signatures verified.' || 'Unsigned preview. Windows may warn before installation.' }}
 
-            **macOS (Apple silicon and Intel)** — The universal `.dmg` contains an ad hoc signed app for testing. Apple has not notarized it, so macOS may block it.
+            **macOS (Apple silicon and Intel)** — Download the universal `.dmg`. ${{ needs.build.outputs.mac_signed == 'true' && 'Developer ID signed and notarized.' || 'Ad hoc signed preview without Apple notarization. macOS may block it.' }}
 
             **Linux x64** — We recommend **Flatpak** (`.flatpak`). Its sandbox blocks direct network access by default and limits access to your files. You can also use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` for a standalone build.
 
@@ -261,14 +343,17 @@ jobs:
             exit 1
           fi
 
-          draft=$(gh api --paginate "repos/$repo/releases?per_page=100" | jq -cs --arg tag "$TAG" '
+          prerelease=false
+          if [[ "${TAG%%+*}" == *-* ]]; then prerelease=true; fi
+          draft=$(gh api --paginate "repos/$repo/releases?per_page=100" | jq -cs --arg tag "$TAG" --argjson pre "$prerelease" '
             [.[][] | select(.tag_name == $tag)] |
             if length == 0 then null
+            elif length == 1 and .[0].draft and .[0].prerelease != $pre then error("Check the prerelease setting on the draft for " + $tag)
             elif length == 1 and .[0].draft then .[0]
             else error("Expected a single unpublished draft for " + $tag) end')
           if [[ "$draft" == null ]]; then
             gh release create "$TAG" --repo "$repo" --verify-tag --draft \
-              --title "Vault Deduplicate $TAG" --notes "$RELEASE_NOTES"
+              --prerelease="$prerelease" --title "Vault Deduplicate $TAG" --notes "$RELEASE_NOTES"
           fi
 
           draft_checksums() {

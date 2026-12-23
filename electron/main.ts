@@ -22,7 +22,9 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "vault", privileges: { standard: true, secure: true } },
 ]);
 
-function startApp() {
+const smokeTest = app.isPackaged && app.commandLine.hasSwitch("smoke-test");
+
+async function startApp() {
   Menu.setApplicationMenu(null);
   const profile = session.fromPartition("vault", { cache: false });
   const dist = join(app.getAppPath(), "dist");
@@ -49,15 +51,23 @@ function startApp() {
   win.webContents.on("will-frame-navigate", (event) => event.preventDefault());
   registerDesktopCommands(win);
   win.once("ready-to-show", () => win.show());
-  return win.loadURL(entryURL);
+  await win.loadURL(entryURL);
+  if (smokeTest) {
+    // Exercise the packaged renderer and worker without enabling a debugging port.
+    const result = await runCryptoInWorker({ mode: "encrypt", json: '{"items":[]}', password: "Synthetic smoke test" });
+    const ready = await win.webContents.executeJavaScript(
+      `typeof window.desktop?.decrypt === "function" && !!document.querySelector('input[type="file"]')`
+    );
+    app.exit(ready && result.ok ? 0 : 1);
+  }
 }
 
 app.whenReady().then(startApp).catch(() => {
-  dialog.showErrorBox("Vault Deduplicate", "Unable to load the application.");
+  if (!smokeTest) dialog.showErrorBox("Vault Deduplicate", "Unable to load the application.");
   app.exit(1);
 });
 
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", () => smokeTest ? app.exit(1) : app.quit());
 
 function registerDesktopCommands(win: BrowserWindow) {
   let busy = false;
