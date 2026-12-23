@@ -1,5 +1,6 @@
 import {
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -15,6 +16,7 @@ import {
 
 import { useJsonImported } from "@/context/jsonImportedContext";
 import { exportBitwarden, MIN_EXPORT_PASSWORD_LENGTH, MAX_PASSWORD_BYTES } from "@/lib/openInBitwarden";
+import { importLimitWarnings } from "@/lib/vault/importLimits";
 
 import { Button } from "@/components/ui/button";
 import { StatisticCards } from "@/components/ui/card";
@@ -44,6 +46,10 @@ export default function ExportVaultDialog() {
   } = useJsonImported();
 
   const [open, setOpen] = useState(false);
+  const limitWarnings = useMemo(
+    () => open && decryptedVault ? importLimitWarnings(decryptedVault) : [],
+    [open, decryptedVault]
+  );
 
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -167,6 +173,16 @@ export default function ExportVaultDialog() {
           </DialogDescription>
         </DialogHeader>
 
+        {limitWarnings.length > 0 && (
+          <div role="alert" className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+            <p className="font-medium">This vault exceeds Bitwarden’s import limits.</p>
+            <ul className="list-disc pl-5">
+              {limitWarnings.map(warning => <li key={warning}>{warning}</li>)}
+            </ul>
+            <p>You can still save a complete encrypted backup. Bitwarden will reject it as a single import.</p>
+          </div>
+        )}
+
         {exportedCount !== null ? (
           <>
             {/* Successful export */}
@@ -178,7 +194,7 @@ export default function ExportVaultDialog() {
                 <CheckCircle2 className="size-5 shrink-0" />
 
                 <p className="font-medium">
-                  Vault exported successfully
+                  {limitWarnings.length ? "Encrypted backup saved" : "Vault exported successfully"}
                 </p>
               </div>
 

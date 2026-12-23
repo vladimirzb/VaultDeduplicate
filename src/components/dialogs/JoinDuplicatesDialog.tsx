@@ -209,6 +209,15 @@ function VerifyTotp({ result, onChange }: {
   );
 }
 
+function SkippedUrls({ skipped }: { skipped: JoinPlan["skipped"] }) {
+  return skipped.map(({ url, reason }) => (
+    <div key={getUrlKey(url)} className="space-y-1 py-2">
+      <UrlDetails url={url} />
+      <Warnings reasons={["Skipped", reason]} />
+    </div>
+  ));
+}
+
 function VerifyJoin({ plan, mode, setMode, verified, onVerify, automatic, onTotp }: {
   plan: JoinPlan;
   mode: Mode;
@@ -237,7 +246,8 @@ function VerifyJoin({ plan, mode, setMode, verified, onVerify, automatic, onTotp
 
       {automatic && <VerifyTotp result={automatic} onChange={onTotp} />}
       <div className="divide-y border-t">
-        {plan.urlsToAdd.length === 0 && (
+        <SkippedUrls skipped={plan.skipped} />
+        {!plan.urlsToAdd.length && !plan.skipped.length && (
           <p className="py-4">No new URLs to transfer. Check which entries would be kept or removed in the next step.</p>
         )}
         {plan.urlsToAdd.map(url => {
@@ -307,19 +317,16 @@ function ReviewChanges({ plan, review, automatic, latest }: {
           </Button>
         )}
         {message && <p role="status">{message}</p>}
-        {skipped.map(({ url, reason }) => (
-          <div key={getUrlKey(url)} className="space-y-1">
-            <UrlDetails url={url} />
-            <Warnings reasons={["Skipped", reason]} />
-          </div>
-        ))}
+        <SkippedUrls skipped={skipped} />
       </section>
 
       <section>
         <h3 className={candidates.length ? "text-destructive" : ""}>
           {automatic ? "Remove from local copy" : "Removal candidates"} · {candidates.length}
         </h3>
-        {!automatic && candidates.length > 0 && <p>Save and test the main login before deleting any source entries.</p>}
+        {!automatic && candidates.length > 0 && (
+          <Warnings reasons={["Save and test the main login in Bitwarden. Before deleting any source, check it for attachments and changes made since the export. Encrypted JSON excludes attachment files."]} />
+        )}
         {candidates.map(({ entry, information }) => (
           <div key={entry.index} className="space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-1">
@@ -362,7 +369,7 @@ function ReviewChanges({ plan, review, automatic, latest }: {
 function JoinFlow({ group, vault, close }: {
   group: DuplicateGroup; vault: DecryptedVault; close: () => void;
 }) {
-  const { decryptedVault, applyVaultChanges } = useJsonImported();
+  const { decryptedVault, originalVault, applyVaultChanges } = useJsonImported();
   const [step, setStep] = useState<Step>("Select");
   const [mode, setMode] = useState<Mode>("manual");
   const [main, setMain] = useState<DuplicateEntry>();
@@ -393,7 +400,7 @@ function JoinFlow({ group, vault, close }: {
           },
         };
       }
-      const plan = generateJoinPlan(group, main.index, input);
+      const plan = generateJoinPlan(group, main.index, input, selecting ? "automatic" : "manual");
       if (selecting) {
         return { plan, selectedSources: new Map(plan.sources.map(source => [source.entry, source])) };
       }
@@ -464,7 +471,7 @@ function JoinFlow({ group, vault, close }: {
                   <div className="mb-1 flex flex-wrap items-center gap-2">
                     <span className="text-xs font-medium text-primary">Keep</span>
                     <strong className="font-semibold">{main.item.name}</strong>
-                    <LoginIndicators entry={main} latest={isLatest(main)} />
+                    <LoginIndicators entry={plan?.main ?? main} latest={isLatest(main)} />
                     <span className="text-xs text-muted-foreground">Modified {formatRevision(main)}</span>
                   </div>
                 )}
@@ -473,6 +480,9 @@ function JoinFlow({ group, vault, close }: {
               {step !== "Select" && main && <OpenInBitwardenButton itemId={main.item.id} />}
             </div>
             {main && getRevision(main) === null && <Warnings reasons={["The main login’s modification date is unknown."]} />}
+            {main && plan && plan.main.item !== main.item && (
+              <Warnings reasons={["Manual review uses the main login from the original export. Local changes have not been applied to Bitwarden."]} />
+            )}
             {main && latest.size > 0 && !latest.has(main.index) && getRevision(main) !== null && (
               <Warnings reasons={["Another login is newer. Check which credentials to keep."]} />
             )}
@@ -494,7 +504,10 @@ function JoinFlow({ group, vault, close }: {
         )}
         {step === "Verify" && plan && (
           <VerifyJoin plan={plan} mode={mode} setMode={value => {
-            if (value !== mode) setTotpChoice(undefined);
+            if (value !== mode) {
+              setTotpChoice(undefined);
+              if (vault !== originalVault) setVerified(new Set());
+            }
             setMode(value);
           }} verified={verified} automatic={automatic ?? null} onTotp={setTotpChoice}
             onVerify={(key, checked) => setVerified(updateSet(verified, key, checked))} />

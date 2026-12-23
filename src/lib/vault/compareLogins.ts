@@ -73,6 +73,8 @@ export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boo
     row("Folder", items.map(item => item.folderId), () => "Assigned", { variants: true }),
     row("Password reprompt", items.map(item => item.reprompt),
       value => value === 1 ? "Required" : value === 0 ? "Off" : "Other", { variants: true }),
+    row("HTTP authentication", items.map(item => item.login?.httpAuthenticationEnabled),
+      value => value ? "Enabled" : "Disabled"),
     row("Organization", items.map(item => item.organizationId), () => "Assigned", { variants: true }),
     row("Collections", items.map(item => item.collectionIds), count, { variants: true }),
     row("Attachments", items.map(item => item.attachments), count, { variants: true }),

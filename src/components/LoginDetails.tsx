@@ -1,12 +1,12 @@
 import { Clock3, ExternalLink, ShieldCheck } from "lucide-react";
 import { useJsonImported } from "@/context/jsonImportedContext";
-import { isValidId, openInBitwarden } from "@/lib/openInBitwarden";
+import { openInBitwarden } from "@/lib/openInBitwarden";
 import { isProtectedLogin, type DuplicateEntry } from "@/lib/vault/findDuplicates";
 import { Button } from "@/components/ui/button";
 
 export function OpenInBitwardenButton({ itemId }: { itemId: string | null | undefined }) {
-  const { isDemo } = useJsonImported();
-  if (isDemo || !isValidId(itemId)) return null;
+  const { canOpenItem } = useJsonImported();
+  if (!canOpenItem(itemId)) return null;
 
   return (
     <Button variant="ghost" size="sm" className="text-primary" onClick={() => openInBitwarden(itemId)}>

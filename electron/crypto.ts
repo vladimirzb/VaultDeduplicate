@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { PureCrypto, type Kdf } from "@bitwarden/sdk-internal";
 import {
-  isDecryptedVault, isEncryptedBitwardenVault, MAX_IMPORT_BYTES,
+  isDecryptedVault, isEncryptedBitwardenVault, MAX_IMPORT_BYTES, vaultStructureError,
   type BitwardenVault, type Result,
 } from "./vault.ts";
 
@@ -76,9 +76,8 @@ function decrypt(vault: unknown, password: string): Result<string> {
   return withKey<Result<string>>(password, vault.salt, kdf, (key) => {
     PureCrypto.symmetric_decrypt_string(vault.encKeyValidation_DO_NOT_EDIT, key);
     const plaintext = PureCrypto.symmetric_decrypt_string(vault.data, key);
-    if (!isDecryptedVault(parseVaultJson(plaintext))) {
-      return { ok: false, error: "The decrypted vault has an invalid structure." };
-    }
+    const error = vaultStructureError(parseVaultJson(plaintext));
+    if (error) return { ok: false, error };
     return { ok: true, value: plaintext };
   });
 }

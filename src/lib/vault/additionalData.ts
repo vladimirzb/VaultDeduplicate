@@ -4,9 +4,9 @@ import type { VaultItem, VaultUri } from "@/lib/openInBitwarden";
 const itemFields = new Set([
   "id", "name", "type", "login", "folderId", "favorite", "notes", "fields",
   "passwordHistory", "reprompt", "organizationId", "collectionIds", "attachments",
-  "creationDate", "revisionDate", "deletedDate",
+  "creationDate", "revisionDate", "deletedDate", "archivedDate",
 ]);
-const loginFields = new Set(["username", "password", "uris", "totp", "fido2Credentials"]);
+const loginFields = new Set(["username", "password", "uris", "totp", "fido2Credentials", "httpAuthenticationEnabled"]);
 const urlFields = new Set(["uri", "match"]);
 
 function extraFields(record: Record<string, unknown>, known: Set<string>) {

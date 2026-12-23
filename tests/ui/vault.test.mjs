@@ -32,11 +32,16 @@ async function launch(t) {
   const expand = () => page.locator('[data-slot="accordion-trigger"]').first().click();
   await button("Try the demo vault").waitFor();
   assert.equal(page.url(), "vault://app/index.html");
-  return { page, button, box, dialog, choose, expand };
+  const unlock = async (file, password) => {
+    await page.locator("input[type=file]").setInputFiles(file);
+    await page.locator("#export-password").fill(password);
+    await button("Unlock vault").click();
+  };
+  return { app, profile, page, button, box, dialog, choose, expand, unlock };
 }
 
-test("demo review, masking, URL verification, protected join and Undo", async t => {
-  const { page, button, box, dialog, choose, expand } = await launch(t);
+test("demo review, masking, protected join, encrypted save, Undo and reopen", async t => {
+  const { app, profile, page, button, box, dialog, choose, expand, unlock } = await launch(t);
   let scans = 0;
   page.on("worker", worker => {
     if (worker.url().includes("duplicateWorker")) scans++;
@@ -132,16 +137,78 @@ test("demo review, masking, URL verification, protected join and Undo", async t 
   await button("Close vault").click();
   await button("Discard and close vault").waitFor();
   await button("Cancel").click();
+
+  // Only replace the OS file picker. Exercise the real bridge, worker and filesystem.
+  const target = join(profile, "export.json");
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ filePath, canceled: false });
+  }, target);
+  const password = "Synthetic demo export";
+  await button("Export vault").click();
+  const inputs = dialog.locator('input[type="password"]');
+  await inputs.nth(0).fill(password);
+  await inputs.nth(1).fill(password);
+  await button("Export encrypted JSON").click();
+  await dialog.getByText("Vault exported successfully").waitFor();
+  await button("Done").click();
+  await page.getByText(/1 removed · Exported/).waitFor();
   await button("Undo").click();
   await button("All items 5").waitFor();
   await page.getByText("Demo same-domain login", { exact: true }).waitFor();
   assert.equal(await button("Compare JSON").count(), 0);
   await button("Duplicates 1").click();
   await page.getByText("4 related logins").waitFor();
+  await button("Close vault").click();
+  await button("Discard and close vault").click();
+  await unlock(target, password);
+  await button("All items 4").waitFor();
+  await page.getByText("Demo protected login", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Demo same-domain login", { exact: true }).count(), 0);
+});
+
+test("manual review after a local join still lists both original URLs and warns about attachments", async t => {
+  const { page, button, box, dialog, choose, expand, unlock } = await launch(t);
+  const items = ["Main", "Source"].map((name, i) => ({
+    name, type: 1, id: "aaaaaaaa-1111-4111-8111-11111111111" + i, revisionDate: "2026-01-02T01:02:03Z",
+    login: { username: "sample", password: "synthetic", uris: (i ? ["mail.", "account."] : [""])
+      .map(prefix => ({ uri: "https://" + prefix + "example.com", match: 0 })) },
+  }));
+  const password = "Synthetic UI test password";
+  const folders = Array.from({ length: 2001 }, (_, i) => ({ id: String(i), name: "Folder " + i }));
+  const file = await runCryptoInWorker({ mode: "encrypt", json: JSON.stringify({ items, folders }), password });
+  assert.ok(file.ok);
+  await unlock({ name: "test.json", mimeType: "application/json", buffer: Buffer.from(file.value) }, password);
+  await button("Export vault").click();
+  await dialog.getByText("2,001 folders (limit 2,000)").waitFor();
+  await button("Cancel").click();
+  await button("Duplicates").click();
+  const selectPair = async () => {
+    await button("Duplicates 1").waitFor();
+    await expand();
+    await button("Join").click();
+    await choose("Main", "Keep");
+    await choose("Source", "Join");
+  };
+  await selectPair();
+  await box(/Include https:\/\/account/).click();
+  await button("Review join").click();
+  await button("Automatic join").click();
+  await button("Review changes").click();
+  await box(/verified the websites/).click();
+  await button("Apply join locally").click();
+  await dialog.waitFor({ state: "hidden" });
+  await selectPair();
+  await button("Review join").click();
+  await dialog.getByText(/Manual review uses the main login from the original export/).waitFor();
+  await button("Review changes").click();
+  await dialog.getByText("URLs to copy · 2").waitFor();
+  await dialog.getByText(/attachments and changes made since the export/).waitFor();
+  await button("Done").click();
+  await button("Undo").click();
 });
 
 test("large vault shows protected metadata, pages both JSON views and resets cleanly", async t => {
-  const { page, button, box, dialog, choose, expand } = await launch(t);
+  const { page, button, box, dialog, choose, expand, unlock } = await launch(t);
   const items = Array.from({ length: 2500 }, (_, index) => ({
     id: String(index), type: 1, name: "Login " + index,
     login: {
@@ -150,6 +217,7 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
     },
   }));
   items[1].login.uris = items[0].login.uris;
+  items[0].revisionDate = items[1].revisionDate = "2026-01-02T01:02:03Z";
   items[0].fields = items[1].fields = Array.from({ length: 60 }, (_, i) => ({ name: "Field " + i, value: "synthetic" }));
   items[3].login.uris = items[4].login.uris = items[2].login.uris;
   items[3].extra = { reference: "synthetic" };
@@ -157,11 +225,7 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   const password = "Synthetic UI test password";
   const file = await runCryptoInWorker({ mode: "encrypt", json: JSON.stringify({ items }), password });
   assert.ok(file.ok);
-  await page.locator("input[type=file]").setInputFiles({
-    name: "test.json", mimeType: "application/json", buffer: Buffer.from(file.value),
-  });
-  await page.locator("#export-password").fill(password);
-  await button("Unlock vault").click();
+  await unlock({ name: "test.json", mimeType: "application/json", buffer: Buffer.from(file.value) }, password);
   await button("Duplicates").click();
   await button("Duplicates 2").waitFor();
   assert.equal(await page.locator("main table tbody tr").count(), 0);

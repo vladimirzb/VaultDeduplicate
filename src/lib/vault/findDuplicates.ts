@@ -1,4 +1,5 @@
 import { parse } from "tldts";
+import { indexOriginalItems } from "./vaultState.ts";
 
 import type {
   DecryptedVault,
@@ -17,6 +18,7 @@ type DomainMatch =
 export type DuplicateEntry = {
   index: number;
   item: VaultItem;
+  original: VaultItem | null | undefined;
   totpStatus: "absent" | "invalid" | "configured";
   hasPasskey: boolean;
 };
@@ -175,13 +177,16 @@ type ScanEntry = { index: number; uris: string[] };
 type ScanMatch = { a: number; b: number; domain: DomainMatch };
 export type ScanGroup = { indexes: number[]; matches: ScanMatch[] };
 
-// Keep password fields, TOTP and the original item objects in the renderer. A bucket represents
-// an exact, case-sensitive username, so the scan does not need the username itself.
+export function isActiveLogin(item: VaultItem) {
+  return item.type === 1 && !item.deletedDate && item.archivedDate == null;
+}
+
+// Only send indexes and URLs to the worker. Each bucket has one exact, case-sensitive username.
 export function scanInput(vault: DecryptedVault): ScanEntry[][] {
   const buckets = new Map<string, ScanEntry[]>();
   vault.items.forEach((item, index) => {
     const username = item.login?.username;
-    if (item.type !== 1 || item.deletedDate || !username?.trim()) return;
+    if (!isActiveLogin(item) || !username?.trim()) return;
     const uris = item.login?.uris?.flatMap(record => record?.uri ? [record.uri] : []);
     if (!uris?.length) return;
     const bucket = buckets.get(username) ?? [];
@@ -272,12 +277,13 @@ export function scanDuplicates(buckets: ScanEntry[][]): ScanGroup[] {
 }
 
 // Bind results to the exact snapshot checked by the join dialog.
-export function duplicateGroups(vault: DecryptedVault, groups: ScanGroup[]): DuplicateGroup[] {
+export function duplicateGroups(vault: DecryptedVault, groups: ScanGroup[], originals = indexOriginalItems(vault)): DuplicateGroup[] {
   return groups.map(({ indexes, matches }) => {
     const entries = indexes.map(index => {
       const item = vault.items[index];
       return {
         index, item,
+        original: item.id ? originals.get(item.id.toLowerCase()) : undefined,
         totpStatus: getTotpStatus(item.login?.totp),
         hasPasskey: !!item.login?.fido2Credentials?.length,
       };

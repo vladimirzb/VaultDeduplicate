@@ -22,7 +22,8 @@ export type VaultUri = {
 export type VaultLogin = {
   username?: string | null;
   password?: string | null;
-  uris?: (VaultUri | null)[] | null;
+  uris?: VaultUri[] | null;
+  httpAuthenticationEnabled?: boolean | null;
   totp?: string | null;
   fido2Credentials?: unknown[] | null;
   [key: string]: unknown;
@@ -39,6 +40,8 @@ export type VaultItem = {
   revisionDate?: string | null;
   creationDate?: string | null;
   deletedDate?: string | null;
+  archivedDate?: string | null;
+  collectionIds?: string[] | null;
   login?: VaultLogin | null;
   fields?: unknown[] | null;
   passwordHistory?: unknown[] | null;
@@ -49,6 +52,7 @@ export type VaultItem = {
 export type DecryptedVault = {
   encrypted?: boolean;
   folders?: unknown[];
+  collections?: unknown[];
   items: VaultItem[];
   [key: string]: unknown;
 };
@@ -85,18 +89,21 @@ export function isEncryptedBitwardenVault(value: unknown): value is BitwardenVau
   );
 }
 
-function isVaultUri(value: unknown): boolean {
-  return value === null || (
-    isRecord(value) && isNullableString(value.uri) && isNullableInteger(value.match)
-  );
+function records(value: unknown, valid: (record: Record<string, unknown>) => boolean): boolean {
+  return Array.isArray(value) && value.every(record => isRecord(record) && valid(record));
+}
+
+function isFolder(record: Record<string, unknown>): boolean {
+  return isNullableString(record.id) && isNullableString(record.name);
 }
 
 function isVaultLogin(value: unknown): boolean {
   return (
     isRecord(value) &&
     ["username", "password", "totp"].every((key) => isNullableString(value[key])) &&
-    (value.uris == null || (Array.isArray(value.uris) && value.uris.every(isVaultUri))) &&
-    (value.fido2Credentials == null || Array.isArray(value.fido2Credentials))
+    (value.httpAuthenticationEnabled == null || typeof value.httpAuthenticationEnabled === "boolean") &&
+    (value.uris == null || records(value.uris, url => isNullableString(url.uri) && isNullableInteger(url.match))) &&
+    (value.fido2Credentials == null || records(value.fido2Credentials, key => isNullableString(key.credentialId)))
   );
 }
 
@@ -106,24 +113,34 @@ function isVaultItem(value: unknown): boolean {
     typeof value.name === "string" &&
     typeof value.type === "number" &&
     Number.isSafeInteger(value.type) &&
-    ["id", "folderId", "notes", "revisionDate", "creationDate", "deletedDate"]
+    ["id", "folderId", "organizationId", "notes", "revisionDate", "creationDate", "deletedDate", "archivedDate"]
       .every((key) => isNullableString(value[key])) &&
+    isNullableInteger(value.reprompt) &&
+    (value.collectionIds == null || (Array.isArray(value.collectionIds) &&
+      value.collectionIds.every(id => typeof id === "string"))) &&
     (value.favorite == null || typeof value.favorite === "boolean") &&
     (value.login == null || isVaultLogin(value.login)) &&
-    (value.fields == null || Array.isArray(value.fields)) &&
-    (value.passwordHistory == null || Array.isArray(value.passwordHistory))
+    (value.fields == null || records(value.fields, field =>
+      isNullableString(field.name) && isNullableString(field.value) &&
+      isNullableInteger(field.type) && isNullableInteger(field.linkedId))) &&
+    (value.passwordHistory == null || records(value.passwordHistory, entry =>
+      isNullableString(entry.password) && isNullableString(entry.lastUsedDate)))
   );
 }
 
-// Guard fields used by the application without rebuilding or dropping unknown properties.
+// Report positions only. Names, URLs and other values may be sensitive.
+export function vaultStructureError(value: unknown): string | undefined {
+  if (!isRecord(value) || (value.encrypted !== undefined && value.encrypted !== false) || !Array.isArray(value.items)) {
+    return "Invalid vault structure. Expected a list of items.";
+  }
+  if (value.folders !== undefined && !records(value.folders, isFolder)) return "Invalid folder record.";
+  if (value.collections !== undefined && !records(value.collections, isFolder)) return "Invalid shared folder record.";
+  const index = value.items.findIndex(item => !isVaultItem(item));
+  if (index !== -1) return `Invalid record in item ${index + 1}. Check the original Bitwarden export.`;
+}
+
 export function isDecryptedVault(value: unknown): value is DecryptedVault {
-  return (
-    isRecord(value) &&
-    (value.encrypted === undefined || value.encrypted === false) &&
-    (value.folders === undefined || Array.isArray(value.folders)) &&
-    Array.isArray(value.items) &&
-    value.items.every(isVaultItem)
-  );
+  return vaultStructureError(value) === undefined;
 }
 
 export function isValidId(id: unknown): id is string {

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { argon2Sync, createDecipheriv, createHash, createHmac } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { runCryptoInWorker } from "../electron/cryptoWorker.ts";
 import { bitwardenURL, csp, entryURL, localAsset } from "../electron/windowSecurity.ts";
 import { saveEncrypted } from "../electron/save.ts";
-import { MAX_IMPORT_BYTES } from "../electron/vault.ts";
+import { isDecryptedVault, MAX_IMPORT_BYTES } from "../electron/vault.ts";
+import { findDuplicates } from "../src/lib/vault/findDuplicates.ts";
+import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 
 const fixture = JSON.parse(await readFile(new URL("./fixtures/pbkdf2.json", import.meta.url), "utf8"));
 const decrypt = (vault, password = "Synthetic import password") =>
@@ -22,6 +25,46 @@ test("opens the original PBKDF2 fixture with all item fields intact", async () =
   assert.equal(item.name, "Synthetic login");
   assert.equal(item.notes, "Café Ω");
   assert.equal(item.syntheticMetadata.preserve, true);
+});
+
+test("joins both Bitwarden SDK fixtures and independently reads the encrypted results", async () => {
+  for (const [type, name] of ["pbkdf2", "argon2id"].entries()) {
+    const file = await readFile(new URL(`./fixtures/sdk-${name}.json`, import.meta.url), "utf8");
+    const envelope = JSON.parse(file);
+    assert.equal(envelope.kdfType, type);
+    const opened = await decrypt(envelope, "Synthetic SDK export password");
+    assert.ok(opened.ok);
+    const vault = JSON.parse(opened.value);
+    const [main, source] = vault.items;
+    assert.equal(main.folderId, vault.folders[0].id);
+    assert.equal(main.fields.length, 1);
+    const joined = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, [{ entryIndex: 1, uriIndexes: [0] }]);
+    const output = await encrypt(joined.newVault, "New synthetic SDK password");
+    assert.ok(output.ok);
+    const saved = readExport(JSON.parse(output.value), "New synthetic SDK password");
+    const expected = { ...vault, items: [main] };
+    main.login.uris.push(...source.login.uris);
+    assert.ok(isDeepStrictEqual(saved, expected), "Only the selected login and URLs should change");
+  }
+});
+
+test("rejects malformed Bitwarden records at both worker boundaries without exposing their values", async t => {
+  const item = { type: 1, name: "Synthetic" };
+  for (const invalid of [
+    { login: { uris: [null] } }, { login: { fido2Credentials: [null] } },
+    { login: { httpAuthenticationEnabled: "false" } }, { fields: [null] }, { fields: [{ value: {} }] },
+    { passwordHistory: [null] }, { passwordHistory: [{ password: [] }] }, { collectionIds: [null] },
+    { archivedDate: true },
+  ]) assert.equal(isDecryptedVault({ items: [{ ...item, ...invalid }] }), false);
+  assert.equal(isDecryptedVault({ items: [], collections: [null] }), false);
+  assert.equal((await encrypt({ items: [], folders: [null] })).ok, false);
+  const { PureCrypto } = await import("@bitwarden/sdk-internal");
+  const { processVault } = await import("../electron/crypto.ts");
+  t.mock.method(PureCrypto, "symmetric_decrypt_string", () => JSON.stringify({ items: [{ ...item, fields: [null] }] }));
+  const result = processVault({ mode: "decrypt", json: JSON.stringify(fixture), password: "Synthetic test" });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /item 1/);
+  assert.doesNotMatch(result.error, /Synthetic/);
 });
 
 test("rejects a wrong password, tampered ciphertext and unauthenticated formats", async () => {

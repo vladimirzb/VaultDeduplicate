@@ -18,7 +18,7 @@ npm run dev
 
 `npm run dev` checks types, builds the React interface with Vite, compiles the desktop bridge with TypeScript and launches Electron. Restart after editing. `npm run build` performs the same checks and writes both outputs to `dist/` without opening a window.
 
-After `npm run build`, run `npm run test:ui` in a desktop session. The [Playwright tests](../tests/ui/vault.test.mjs) launch the built interface in sandboxed Electron with temporary profiles. They check the demo join, URL verification, confirmation, masking, Undo and an encrypted 2,500-item synthetic vault. Linux CI uses `xvfb-run -a npm run test:ui` for a virtual display.
+After `npm run build`, run `npm run test:ui` in a desktop session. The [Playwright tests](../tests/ui/vault.test.mjs) launch the built interface in sandboxed Electron with temporary profiles. They check the demo join, URL verification, masking, Undo, a manual review after a local join and an encrypted 2,500-item vault. The save test supplies a temporary destination in place of the OS picker, writes the encrypted file through Electron and opens it in a new session. Linux CI uses `xvfb-run -a npm run test:ui` for a virtual display.
 
 The main process, encryption worker and unit tests use [Node’s built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping). Use relative paths with explicit `.ts` extensions for runtime imports in desktop code and the vault modules that tests load directly. Run `npm run check:desktop` to check the desktop code, including the bridge, without writing any files.
 
@@ -54,7 +54,7 @@ The macOS build uses ad hoc signing for testing. Before distributing a trusted b
 3. Import the result into a separate empty Bitwarden test vault. Verify the expected surviving names, folder assignments, URI strings and match rules, notes, custom fields, and any authentication metadata covered by the fixture. Compare fields and counts with the expected fixture and retain the original test backup.
 4. On each target platform, also exercise cancellation, existing destinations, closing with unsaved work, and keyboard navigation through the packaged dialogs.
 
-The automated tests cover a fixed PBKDF2 fixture, tampering, input bounds, field preservation, URL scope, joins, snapshot tracking, local asset and link restrictions, and overwrite protection. A separate Node crypto implementation authenticates and decrypts newly exported Argon2id files. The account test above remains a separate release check.
+The [encrypted SDK fixtures](../tests/fixtures) were created offline with `@bitwarden/sdk-internal@0.2.0-main.1334` using `exporters().export_vault` with PBKDF2 and Argon2id. They contain two synthetic logins, a folder, custom fields and different URL match rules. The desktop tests join them and independently authenticate and decrypt the output with Node. Test import into an empty Bitwarden account separately before publishing.
 
 ## Architecture
 
@@ -145,7 +145,7 @@ flowchart TB
 
 ## Duplicate detection
 
-`findDuplicates.ts` considers non-deleted login items (`type === 1`) with non-blank usernames. It groups them by the original, case-sensitive username and normalizes repeated URLs once per scan. The duplicate page defers its first scan until you open it. A [local Web Worker](../src/lib/vault/duplicateWorker.ts) receives lists of item indexes and URL strings grouped by username. It sends back group membership and the links connecting each group. React attaches the original items from the matching vault snapshot and calculates password status. Search and sorting reuse those results. A new snapshot cancels the previous scan. Each group renders its comparison table on expansion.
+`findDuplicates.ts` considers active login items (`type === 1`) with non-blank usernames. Archived and deleted items stay in the export and are excluded from joins. The scan groups logins by the original, case-sensitive username and normalizes repeated URLs once per scan. The duplicate page defers its first scan until you open it. A [local Web Worker](../src/lib/vault/duplicateWorker.ts) receives lists of item indexes and URL strings grouped by username. It sends back group membership and the links connecting each group. React attaches the original items from the matching vault snapshot and calculates password status. Search and sorting reuse those results. A new snapshot cancels the previous scan. Each group renders its comparison table on expansion.
 
 Each group counts a login with TOTP or passkeys once as protected. A TOTP field containing only whitespace is marked **Invalid TOTP**. The app keeps the login and blocks copying or overwriting that field.
 
@@ -173,6 +173,8 @@ flowchart TD
 Exact matches take priority. For example, 500 logins with the same username and domain need 499 links to connect the group. Storing every matching pair would require 124,750 links. Groups are transitive. If A matches B and B matches C, all three appear together even if A and C have no direct match. Password status is calculated after grouping, not used as the grouping criterion.
 
 ## Manual and automatic joining
+
+Local joins never change Bitwarden. Manual review looks up the main login by its unique ID in the original import, even if an earlier removal shifted its position. A locally edited source stays under review until you undo the change or import a fresh export. Missing or repeated IDs prevent manual removal recommendations. Repeated IDs also disable item links across the session. Check the live entries for attachments and later edits.
 
 The dialog has three steps. **Select** builds a read-only `JoinPlan` with `generateJoinPlan()`. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and removal candidates. In automatic mode, `prepareAutomaticJoin()` also accepts one optional TOTP source. **Confirm** shows the resulting preview. Changing the TOTP removal choice invalidates final confirmation. Going back clears removal approval. Returning to selection also clears URL and TOTP choices.
 
@@ -203,15 +205,16 @@ flowchart TD
 | Eligible selected URL | Copy the full record and retain its match rule. Skip identical URL and rule pairs. |
 | New destination or uncertain match scope | Require per-URL verification. This covers fuzzy and transitive matches, unfamiliar auxiliary URLs, unsupported URI forms, and Default, Starts with, Regex and Never match rules. |
 | Different passwords, access settings or passkeys | Require verification for affected new URLs. Keep the source even after verification. |
+| Different HTTP authentication settings | Skip the URL transfer and keep the source. A broader rule can enable HTTP prompts on other hosts. |
 | Source with TOTP | Require separate URL verification. Copy the full setup string only on request, into an empty field with matching organization and collections. |
 | Multiple TOTP sources | Default to no copy. Allow one source per join and preserve every other TOTP source. Never replace a different key on the kept login. |
 | TOTP source removal | Keep by default. Require explicit approval for that source, an exact match in the final login and all other retention checks to pass. |
-| Differences in notes, fields, history or reprompt settings, attachments, or a newer source revision | Preserve the source for review. |
+| Differences in notes, fields, history or reprompt settings, attachments, a newer source, or an unknown modification date on either login | Preserve the source for review. |
 | Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |
 | Different folder or favorite status | Explain the difference and keep the main item's settings. |
 | Ignored items | Leave untouched. |
 
-Both modes check the kept login’s original URL records, including unknown match rules. If the same address has conflicting rules, the plan skips that transfer and keeps the source. Verifying a website cannot override the conflict.
+Both modes check the kept login’s existing URL records, including unknown match rules. If the same address has conflicting rules, both previews count the skipped transfer and show its reason. Verifying a website cannot override the conflict.
 
 Both modes check for extra item, login and URL properties before suggesting a removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record when all selected copies agree. Revision checks preserve fractional seconds beyond milliseconds and compare instants across timezone offsets.
 
@@ -269,7 +272,7 @@ Ambiguous item identities are not guessed. The diff is computed before masking v
 1. The renderer checks the selected file size and the encrypted JSON envelope. Only the JSON and password cross the bridge. The renderer never supplies a filesystem path.
 2. The main process checks the calling window and frame, input size and password limits. Only one operation can run at a time. A fresh worker validates the envelope and key derivation parameters, authenticates both encrypted strings and checks the decrypted vault structure.
 3. The renderer receives the complete decrypted vault so it can preserve unknown properties across edits. The SDK stays in the worker.
-4. On export the worker validates and encrypts a captured snapshot. The user chooses a new `.json` destination in Electron's native save dialog. The renderer records the snapshot as exported only after a successful save.
+4. The export dialog checks [Bitwarden’s import limits](https://bitwarden.com/help/import-data/#file-limits) for item, folder and relationship counts. Exceeding a limit produces a warning and still allows a full backup. The worker checks nested record types on both import and export and encrypts a captured snapshot. The user chooses a new `.json` destination in Electron's native save dialog. The renderer records the snapshot as exported only after a successful save.
 
 On import and export the worker checks each original numeric token before accepting a vault. It rejects non-finite results, integers outside the JavaScript safe range and decimals that would change when serialized. For example, an unquoted ID of `9007199254740993` would become `9007199254740992`. The same ID stored as a string is preserved. Errors omit the original value.
 
@@ -316,7 +319,7 @@ git push --follow-tags origin main
 
 This project distributes installers through GitHub Releases. [npm distribution tags](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/) such as `latest` and `beta` apply to packages published to the npm registry.
 
-Wait for the **tag run** to finish. Open the draft from its summary or [GitHub Releases](https://github.com/vladimirzb/VaultDeduplicate/releases). Check the release notes, test the installers with sample data and review the [third-party notices](../THIRD_PARTY_NOTICES.md), source coverage and signing status. Select **Publish release** when ready.
+Wait for the **tag run** to finish. Open the draft from its summary or [GitHub Releases](https://github.com/vladimirzb/VaultDeduplicate/releases). Check the release notes, [test the exported file in an empty Bitwarden test vault](#test-an-export-in-bitwarden) using the packaged app and review the [third-party notices](../THIRD_PARTY_NOTICES.md), source coverage and signing status. Select **Publish release** when ready.
 
 ### If you pushed main without the tag
 

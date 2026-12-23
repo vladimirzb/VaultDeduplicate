@@ -13,6 +13,7 @@
   <a href="https://github.com/vladimirzb/VaultDeduplicate/releases"><strong>Download for Linux, Windows or macOS</strong></a><br />
   <a href="#installation">Install</a> &nbsp;·&nbsp;
   <a href="#review-your-vault">Guide</a> &nbsp;·&nbsp;
+  <a href="#why-a-login-stays">Join safeguards</a> &nbsp;·&nbsp;
   <a href="#privacy">Privacy</a> &nbsp;·&nbsp;
   <a href="#development">Development</a>
 </p>
@@ -148,27 +149,46 @@ In Bitwarden, choose [`.json (Encrypted)` → **Password protected**](https://bi
 
 Drag the file into the app or select **Choose file**. Enter the password you chose for the export and select **Unlock vault**.
 
+The app checks the structure of the vault when you open it and again before saving. If it finds an invalid item while opening the file, the error identifies the item by number without displaying its contents.
+
 ### Compare and join logins
 
-1. **Compare** · Open **Duplicates** to search and sort groups. Usernames must match exactly, including case. Domains can match or look similar. Check the full addresses even when passwords match.
+1. **Compare** · Open **Duplicates** to search and sort groups. Archived and deleted logins stay in the file and are excluded from joins. Usernames must match exactly, including case. Domains can match or look similar. Check the full addresses even when passwords match.
 2. **Select** · Choose **Join**, mark one login **Keep** and select the sources and URLs to transfer. Passkeys stay with their original entries.
 3. **Verify** · Choose **Review join** and select a method below. Check each flagged destination and autofill rule. The app skips unverified URLs. Select **Review changes** to see the result before you commit.
 
 | Method | What happens |
 | --- | --- |
-| **Manual join** | Copy the reviewed URLs and edit the entries yourself in Bitwarden. Test each login before deleting anything. |
+| **Manual join** | Copy each approved URL into Bitwarden and set its match rule. The checklist compares against the main login in the original export. |
 | **Automatic join** | Review URLs, optional TOTP transfers and the entries to remove or preserve. **Apply join locally** changes only your working copy. |
 
-> [!IMPORTANT]
-> Choose **Copy TOTP** only after checking that both logins belong to the same account. This copies the setup key used to generate codes. The app never overwrites an existing key.
->
-> The source login stays by default. You can approve its removal separately if the kept login will have the same key and all other checks pass.
+**Switching from automatic to manual?** Suppose a source has two new URLs and you added just one to the main login locally. When you review the same pair manually and verify both URLs, **URLs to copy** still lists both. The online login hasn’t changed.
 
-If the same address has conflicting autofill rules, both join methods skip that transfer and keep the source login. **Invalid TOTP** means the setup field contains only whitespace. The app keeps that login for review and leaves the field unchanged.
+> [!IMPORTANT]
+> Before deleting a source in Bitwarden, save and test the main login. Check the source for attachments and edits made since the export. If either login has changed online, start with a fresh export.
+
+### Why a login stays
+
+Both join previews show which URLs were skipped and why. Check **Keep for review** in a manual join or **Preserved items** in an automatic join to see what protected each source.
+
+| What the app finds | What happens |
+| --- | --- |
+| A URL needs verification | The app skips it until you check the destination and its match rule. |
+| The same URL has conflicting match rules, or the logins have different [HTTP authentication settings](https://bitwarden.com/help/basic-auth-autofill/) | The app blocks the affected transfer and keeps the source. Verifying the website cannot override the conflict. |
+| The source is newer, or either modification date is missing or invalid | The app keeps the source so you can check which login is current. |
+| The main login or source has a missing or repeated ID | **Open in Bitwarden** is unavailable for the affected login. Manual review keeps the source out of **Removal candidates**. |
+| A source has local edits | Manual review skips transfers from that source. Use **Undo** to reverse the edits or open a fresh Bitwarden export. |
+| The source has a passkey, different notes or other data the join can’t preserve | The source stays, even if you transfer its URLs. |
+
+**Two-factor codes (TOTP).** Automatic joins keep the source by default when it has a TOTP key. Choose **Copy TOTP** only after checking that both logins belong to the same account. The app never overwrites an existing key. You can approve removal separately if the kept login will have the same key and all other checks pass.
+
+**Invalid TOTP** means the setup field contains only whitespace. The app keeps that login for review and leaves the field unchanged.
 
 ### Save a new encrypted copy
 
 Use **Compare JSON** to check local changes, **Undo** to reverse the last join or **Reset changes** to start over. When you’re ready, choose **Export vault**. Check the item counts, enter a strong password of at least 15 characters twice and select **Export encrypted JSON**. Your original file stays unchanged.
+
+If the vault exceeds [Bitwarden’s import limits](https://bitwarden.com/help/import-data/#file-limits), **Export vault** shows the affected counts and limits for items, folders or folder assignments. You can still save the complete encrypted backup. The app keeps every record in your working copy, even when the file is too large for a single import.
 
 <details>
 <summary><strong>Preview the export dialog with four demo items</strong></summary>
@@ -203,7 +223,9 @@ npm test
 npm run dev
 ```
 
-`npm run dev` builds the app and opens Electron. `npm run build` checks types and builds the interface and desktop bridge in `dist/` without launching the app. After building, run `npm run test:ui` to exercise the demo and a large synthetic vault in Electron.
+`npm run dev` builds the app and opens Electron. `npm run build` checks types and builds the interface and desktop bridge in `dist/` without launching the app.
+
+`npm test` includes encrypted files generated with the Bitwarden SDK using PBKDF2 and Argon2id. After building, run `npm run test:ui` to check the demo join, encrypted save and reopen, Undo, manual review after a local join and a large synthetic vault in Electron.
 
 <details>
 <summary>Why does the desktop bridge use <code>.cts</code>?</summary>
@@ -251,7 +273,7 @@ The [workflow](.github/workflows/release.yml) runs tests, checks types and build
 
 > In VS Code, use **Git: Push (Follow Tags)** from the Command Palette. If you already pushed `main` with regular **Push**, [push the existing tag](docs/development.md#if-you-pushed-main-without-the-tag) without bumping the version again.
 
-The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds [seven installers](.github/ci/). It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Review the draft and select **Publish release** when ready.
+The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/release.yml) checks the version, reruns the tests and builds [seven installers](.github/ci/). It creates a [draft release](https://github.com/vladimirzb/VaultDeduplicate/releases) with the installers, source, license notices and SHA-256 checksums. Before selecting **Publish release**, review the draft and [test a synthetic export in an empty Bitwarden vault](docs/development.md#test-an-export-in-bitwarden).
 
 </details>
 

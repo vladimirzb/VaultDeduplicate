@@ -31,10 +31,7 @@ export type JoinResult = {
   addedUrls: JoinUrl[];
   totp?: { source: JoinSource; canRemove: boolean };
 
-  omittedUrls: {
-    url: JoinUrl;
-    reason: string;
-  }[];
+  omittedUrls: JoinPlan["skipped"];
 
   removed: JoinSource[];
 
@@ -43,26 +40,6 @@ export type JoinResult = {
     reasons: string[];
   }[];
 };
-
-// Ensure that duplicate entries still belong to the current vault.
-function validateGroup(
-  vault: DecryptedVault,
-  group: DuplicateGroup
-) {
-  const validGroup = group.entries.every((entry) => {
-    return (
-      vault.items[entry.index] === entry.item &&
-      entry.item.type === 1 &&
-      !entry.item.deletedDate
-    );
-  });
-
-  if (!validGroup) {
-    throw new Error(
-      "The vault has changed. Review the duplicate group again."
-    );
-  }
-}
 
 // Prepare an automatic join without modifying the original vault.
 export function prepareAutomaticJoin(
@@ -73,13 +50,11 @@ export function prepareAutomaticJoin(
   verifiedUrls: ReadonlySet<string> = new Set(),
   choice?: TotpChoice
 ): JoinResult {
-  validateGroup(vault, group);
+  if (group.entries.some(entry => vault.items[entry.index] !== entry.item)) {
+    throw new Error("The vault has changed. Review the duplicate group again.");
+  }
 
-  const plan = generateJoinPlan(
-    group,
-    mainIndex,
-    selections
-  );
+  const plan = generateJoinPlan(group, mainIndex, selections, "automatic");
 
   const main = plan.main.item;
 
@@ -97,7 +72,7 @@ export function prepareAutomaticJoin(
   const finalUrls = [...(main.login.uris ?? [])];
 
   const addedUrls: JoinResult["addedUrls"] = [];
-  const omittedUrls: JoinResult["omittedUrls"] = [];
+  const omittedUrls = [...plan.skipped];
 
   const removed: JoinResult["removed"] = [];
   const retained: JoinResult["retained"] = [];

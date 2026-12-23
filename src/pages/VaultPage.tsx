@@ -9,7 +9,7 @@ import {
 import { useJsonImported } from "@/context/jsonImportedContext";
 
 import { duplicateGroups, scanInput, type DuplicateGroup, type ScanGroup } from "@/lib/vault/findDuplicates";
-import { isValidId, type DecryptedVault } from "@/lib/openInBitwarden";
+import type { DecryptedVault } from "@/lib/openInBitwarden";
 import { matchesSearch } from "@/lib/vault/searchVault";
 
 import DuplicatesPage from "@/pages/DuplicatesPage";
@@ -59,6 +59,7 @@ function getItemType(type: number): string {
 }
 
 function useDuplicateScan(vault: DecryptedVault | null) {
+  const { originalsById } = useJsonImported();
   const [result, setResult] = useState<{ vault: DecryptedVault; groups: DuplicateGroup[] | null }>();
   const [attempt, setAttempt] = useState(0);
 
@@ -73,7 +74,7 @@ function useDuplicateScan(vault: DecryptedVault | null) {
       worker = new Worker(new URL("../lib/vault/duplicateWorker.ts", import.meta.url), { type: "module" });
       worker.onmessage = ({ data }: MessageEvent<ScanGroup[]>) => {
         worker?.terminate();
-        setResult({ vault, groups: duplicateGroups(vault, data) });
+        setResult({ vault, groups: duplicateGroups(vault, data, originalsById) });
       };
       worker.onerror = failed;
       worker.onmessageerror = failed;
@@ -87,7 +88,7 @@ function useDuplicateScan(vault: DecryptedVault | null) {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
     };
-  }, [vault, attempt]);
+  }, [vault, attempt, originalsById]);
 
   return {
     groups: result?.vault === vault ? result.groups : undefined,
@@ -101,6 +102,7 @@ function useDuplicateScan(vault: DecryptedVault | null) {
 export default function VaultPage({ goBack }: Props) {
   const {
     originalVault,
+    canOpenItem,
     decryptedVault,
     hasChanges,
     hasUnexportedChanges,
@@ -134,7 +136,7 @@ export default function VaultPage({ goBack }: Props) {
       .filter(({ item }) => matchesSearch(item, search));
   }, [tab, decryptedVault, search]);
 
-  const showActions = !isDemo && filteredItems.some(({ item }) => isValidId(item.id));
+  const showActions = filteredItems.some(({ item }) => canOpenItem(item.id));
 
   // Working vault statistics.
   const originalTotal =

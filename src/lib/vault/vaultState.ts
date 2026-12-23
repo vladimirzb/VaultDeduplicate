@@ -1,4 +1,14 @@
-import type { DecryptedVault } from "@/lib/openInBitwarden";
+import type { DecryptedVault, VaultItem } from "@/lib/openInBitwarden";
+
+// Keep repeated IDs ambiguous even if only one copy remains after a local join.
+export function indexOriginalItems(vault: DecryptedVault | null) {
+  const byId = new Map<string, VaultItem | null>();
+  for (const item of vault?.items ?? []) {
+    const id = item.id?.toLowerCase();
+    if (id) byId.set(id, byId.has(id) ? null : item);
+  }
+  return byId;
+}
 
 // Original vault, working vault and previous snapshots.
 export type VaultState = {

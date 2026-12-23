@@ -12,7 +12,6 @@ import { SearchInput } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useJsonImported } from "@/context/jsonImportedContext";
-import { isValidId } from "@/lib/openInBitwarden";
 import { comparisonRows, countLogins, type CellValue } from "@/lib/vault/compareLogins";
 import type { DuplicateGroup } from "@/lib/vault/findDuplicates";
 import { getRecentItems } from "@/lib/vault/joinDuplicates";
@@ -108,10 +107,10 @@ function Comparison({ group, differences, active }: {
 function ComparisonTable({ group, rows, reveal }: {
   group: DuplicateGroup; rows: ReturnType<typeof comparisonRows>; reveal: Reveal;
 }) {
-  const { isDemo } = useJsonImported();
+  const { canOpenItem } = useJsonImported();
   const latest = useMemo(() => getRecentItems(group), [group]);
   const entries = group.entries;
-  const showLinks = !isDemo && entries.some(({ item }) => isValidId(item.id));
+  const showLinks = entries.some(({ item }) => canOpenItem(item.id));
   return (
     <div className="comparison-scroll" role="region" aria-label="Login comparison" tabIndex={0}>
       <table className="comparison" style={{ minWidth: `${8 + 12.5 * entries.length}rem` }}>

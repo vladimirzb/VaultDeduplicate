@@ -296,3 +296,4 @@ jobs:
           sort "$expected" | diff -u - "$remote"
           url=$(gh release view "$TAG" --repo "$repo" --json url --jq .url)
           printf 'All assets verified. [Review the %s draft](%s) before publishing.\n' "$TAG" "$url" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nBefore publishing, [test a synthetic export in an empty Bitwarden vault](%s/%s/blob/%s/docs/development.md#test-an-export-in-bitwarden).\n' "$GITHUB_SERVER_URL" "$repo" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

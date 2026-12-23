@@ -1,15 +1,18 @@
 import {
   createContext,
   useContext,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
-import type { DecryptedVault } from "@/lib/openInBitwarden";
-import { hasUnexportedVaultChanges, recordVaultExport, type VaultState } from "@/lib/vault/vaultState";
+import { isValidId, type DecryptedVault } from "@/lib/openInBitwarden";
+import { hasUnexportedVaultChanges, indexOriginalItems, recordVaultExport, type VaultState } from "@/lib/vault/vaultState";
 
 // Context shared by the application.
 type JsonImportedContext = {
   originalVault: DecryptedVault | null;
+  originalsById: ReturnType<typeof indexOriginalItems>;
+  canOpenItem: (id: unknown) => boolean;
   decryptedVault: DecryptedVault | null;
   setDecryptedVault: (vault: DecryptedVault | null, isDemo?: boolean) => void;
   applyVaultChanges: (expectedVault: DecryptedVault, newVault: DecryptedVault) => void;
@@ -31,6 +34,7 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
   const [vaultState, setVaultState] = useState<VaultState | null>(null);
   const [exportInProgress, setExportInProgress] = useState(false);
   const originalVault = vaultState?.original ?? null;
+  const originalsById = useMemo(() => indexOriginalItems(originalVault), [originalVault]);
   const decryptedVault = vaultState?.current ?? null;
   const changeCount = vaultState?.history.length ?? 0;
   const hasChanges = changeCount > 0;
@@ -107,6 +111,8 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
       value={{
 
         originalVault,
+        originalsById,
+        canOpenItem: id => !vaultState?.isDemo && isValidId(id) && !!originalsById.get(id.toLowerCase()),
         decryptedVault,
         setDecryptedVault,
 

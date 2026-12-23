@@ -4,6 +4,7 @@ import { compatibleRecords, hasMissingData } from "./additionalData.ts";
 import {
   getNormalizedDomain,
   getTotpStatus,
+  isActiveLogin,
   parseHttpUrl,
   type DuplicateEntry,
   type DuplicateGroup,
@@ -27,6 +28,7 @@ export type JoinSource = {
   information: string[];
   warnings: string[];
   urlWarnings: string[];
+  transferBlock?: string;
 };
 
 export type JoinUrl = {
@@ -44,6 +46,7 @@ export function requiresReview(url: JoinUrl) {
 export type JoinPlan = {
   main: DuplicateEntry;
   urlsToAdd: JoinUrl[];
+  skipped: { url: JoinUrl; reason: string }[];
   sources: JoinSource[];
   ignored: DuplicateEntry[];
 };
@@ -64,6 +67,9 @@ export function getRevision(entry: DuplicateEntry): string | null {
   const value = entry.item.revisionDate;
   const time = parseItemDate(value);
   if (time === null || !value) return null;
+  // Date.parse accepts partial dates and silently rolls February 30 into March.
+  const day = value.trim().slice(0, 10);
+  if (new Date(day + "T00:00:00Z").toJSON()?.slice(0, 10) !== day) return null;
   const digits = value.trim().match(/\.(\d+)(?:Z|[+-]\d{2}:?\d{2})?$/i)?.[1] ?? "";
   return new Date(time).toISOString().slice(0, -1) + digits.slice(3).replace(/0+$/, "");
 }
@@ -347,18 +353,14 @@ function getWarnings(
     information.push("Different favorite status");
   }
 
-  // Protect newer items from accidental removal.
+  // A missing date cannot establish that the source is older.
   const mainRevision = getRevision(mainEntry);
   const sourceRevision = getRevision(sourceEntry);
 
-  if (
-    mainRevision !== null &&
-    sourceRevision !== null &&
-    sourceRevision > mainRevision
-  ) {
-    warnings.push(
-      "Source item was modified more recently"
-    );
+  if (mainRevision === null || sourceRevision === null) {
+    warnings.push("Cannot compare modification dates");
+  } else if (sourceRevision > mainRevision) {
+    warnings.push("Source item was modified more recently");
   }
 
   return {
@@ -374,15 +376,24 @@ function getWarnings(
 export function generateJoinPlan(
   group: DuplicateGroup,
   mainIndex: number,
-  selections: JoinSelection[]
+  selections: JoinSelection[],
+  mode: "manual" | "automatic" = "manual"
 ): JoinPlan {
+  if (group.entries.some(entry => !isActiveLogin(entry.item))) {
+    throw new Error("Only active logins can be joined.");
+  }
   const remaining = new Map(group.entries.map(entry => [entry.index, entry]));
-  const mainEntry = remaining.get(mainIndex);
+  const kept = remaining.get(mainIndex);
 
-  if (!mainEntry) {
+  if (!kept) {
     throw new Error("Select a main item");
   }
   remaining.delete(mainIndex);
+
+  // A local join never updates the main login in Bitwarden.
+  const mainEntry = mode === "manual" && kept.original && kept.original !== kept.item
+    ? { ...kept, item: kept.original, totpStatus: getTotpStatus(kept.original.login?.totp) }
+    : kept;
 
   if (selections.length === 0) {
     throw new Error("Select at least one item to join");
@@ -424,6 +435,12 @@ export function generateJoinPlan(
     }
 
     const source = getWarnings(mainEntry, sourceEntry);
+    if (areDifferent(mainEntry.item.login?.httpAuthenticationEnabled, sourceEntry.item.login?.httpAuthenticationEnabled)) {
+      source.transferBlock = "Different HTTP authentication settings. Keep the URL rules separate.";
+    } else if (mode === "manual" && sourceEntry.original && sourceEntry.original !== sourceEntry.item) {
+      source.transferBlock = "This source has local changes. Undo them or open a fresh Bitwarden export.";
+    }
+    if (source.transferBlock) source.warnings.push(source.transferBlock);
 
     // Warn if removing an item would discard unselected URLs.
     if (sourceUrls.some(url => !urlIndexes.has(url.index) && !existingKeys.has(getUrlKey(url)))) {
@@ -453,37 +470,17 @@ export function generateJoinPlan(
     rulesByUrl.set(record.uri, rules);
   }
 
-  const newUrls = new Map<string, JoinUrl>();
+  const byUrlAndRule = new Map<string, JoinUrl>();
 
   for (const { url, source } of proposals) {
-    const rules = rulesByUrl.get(url.uri);
-
-    // Conflicting rules must be resolved manually.
-    if (rules && rules.size > 1) {
-      const warning =
-        "Conflicting URL match detection rules";
-
-      if (!source.warnings.includes(warning)) {
-        source.warnings.push(warning);
-      }
-
-      continue;
-    }
-
     const key = getUrlKey(url);
-
-    // Do not add URLs already present in the main item.
-    if (existingKeys.has(key)) {
-      continue;
-    }
-
-    const existing = newUrls.get(key);
+    const existing = byUrlAndRule.get(key);
 
     if (existing) {
       existing.sources.add(source);
       existing.records.push(url.record);
     } else {
-      newUrls.set(key, {
+      byUrlAndRule.set(key, {
         uri: url.uri,
         match: url.match,
         sources: new Set([source]),
@@ -493,20 +490,36 @@ export function generateJoinPlan(
     }
   }
 
-  const urlsToAdd = Array.from(newUrls.values());
-
-  // Scope warnings apply to the destination alone. Source removal has its own checks.
-  for (const url of urlsToAdd) {
-    const warnings = new Set([...url.sources].flatMap(source => source.urlWarnings));
+  const urlsToAdd: JoinUrl[] = [];
+  const skipped: JoinPlan["skipped"] = [];
+  for (const [key, url] of byUrlAndRule) {
+    const contributors = [...url.sources];
+    if ((rulesByUrl.get(url.uri)?.size ?? 0) > 1) {
+      const reason = "Conflicting URL match detection rules";
+      for (const source of contributors) {
+        if (!source.warnings.includes(reason)) source.warnings.push(reason);
+      }
+      skipped.push({ url, reason });
+      continue;
+    }
+    if (existingKeys.has(key)) continue;
+    const reason = contributors.find(source => source.transferBlock)?.transferBlock;
+    if (reason) {
+      skipped.push({ url, reason });
+      continue;
+    }
+    const warnings = new Set(contributors.flatMap(source => source.urlWarnings));
     const scopeWarning = getUrlScopeWarning(url, mainScopes);
     if (scopeWarning) warnings.add(scopeWarning);
 
     url.warnings = [...warnings];
+    urlsToAdd.push(url);
   }
 
   return {
     main: mainEntry,
     urlsToAdd,
+    skipped,
     sources,
     ignored: [...remaining.values()],
   };
@@ -542,13 +555,16 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
     const reasons = blocked.has(source)
       ? [...source.warnings, "A selected URL still requires verification"]
       : removalReasons(source, finalUrls);
+    if (!plan.main.original || !source.entry.original) {
+      reasons.push("Missing or duplicate item ID. Verify the entries in Bitwarden.");
+    }
     if (source.totp) reasons.push("Contains TOTP");
     if (reasons.length) retained.push({ source, reasons });
     else candidates.push(source);
   }
   return {
     urls,
-    skipped: pending.map(url => ({ url, reason: "URL requires verification" })),
+    skipped: [...plan.skipped, ...pending.map(url => ({ url, reason: "URL requires verification" }))],
     retained, candidates,
   };
 }
