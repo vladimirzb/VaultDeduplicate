@@ -433,60 +433,21 @@ function getVisibleRows(
   originalNames: Map<number, ItemState>,
   modifiedNames: Map<number, ItemState>
 ): (DiffRow | null)[] {
-  if (!onlyChanges) {
-    return rows;
-  }
-
-  const visibleIndexes = new Set<number>();
-
-  rows.forEach((row, index) => {
-    const affectedName =
-      isAffectedName(
-        row.original,
-        originalNames
-      ) ||
-      isAffectedName(
-        row.modified,
-        modifiedNames
-      );
-
-    if (!row.different && !affectedName) {
-      return;
-    }
-
-    const start = Math.max(
-      0,
-      index - contextLineCount
-    );
-
-    const end = Math.min(
-      rows.length - 1,
-      index + contextLineCount
-    );
-
-    for (let i = start; i <= end; i++) {
-      visibleIndexes.add(i);
-    }
-  });
+  if (!onlyChanges) return rows;
 
   const result: (DiffRow | null)[] = [];
-
-  let hiding = false;
-
+  let next = 0;
   rows.forEach((row, index) => {
-    if (visibleIndexes.has(index)) {
-      result.push(row);
-      hiding = false;
+    if (!row.different && !isAffectedName(row.original, originalNames) &&
+        !isAffectedName(row.modified, modifiedNames)) return;
 
-      return;
-    }
-
-    if (!hiding) {
-      result.push(null);
-      hiding = true;
-    }
+    // Append only new context, with one gap marker between disjoint ranges.
+    const start = Math.max(next, index - contextLineCount);
+    if (start > next) result.push(null);
+    next = Math.min(rows.length, index + contextLineCount + 1);
+    for (let i = start; i < next; i++) result.push(rows[i]);
   });
-
+  if (next < rows.length) result.push(null);
   return result;
 }
 
@@ -659,6 +620,20 @@ function JsonCell({
   );
 }
 
+function buildComparison(original: DecryptedVault, modified: DecryptedVault) {
+  const changes = getItemChanges(original, modified);
+  const before = serializeComparisonVault(original);
+  const after = serializeComparisonVault(modified);
+  return {
+    changes,
+    result: generateDiff(before.json, after.json),
+    originalNames: getNameLines(before.json, changes.originalStates),
+    modifiedNames: getNameLines(after.json, changes.modifiedStates),
+    hiddenOriginalLines: before.hiddenLines,
+    hiddenModifiedLines: after.hiddenLines,
+  };
+}
+
 // Mounted only while the comparison dialog is open.
 function JsonComparison({
   original,
@@ -679,58 +654,14 @@ function JsonComparison({
     region.current?.scrollTo(0, 0);
   }
 
-  // Calculate item-level changes.
-  const changes = useMemo(() => {
-    return getItemChanges(
-      original,
-      modified
-    );
-  }, [original, modified]);
+  const {
+    changes, result, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines,
+  } = useMemo(() => buildComparison(original, modified), [original, modified]);
 
-  const { json: originalJson, hiddenLines: hiddenOriginalLines } = useMemo(() => {
-    return serializeComparisonVault(original);
-  }, [original]);
-
-  const { json: modifiedJson, hiddenLines: hiddenModifiedLines } = useMemo(() => {
-    return serializeComparisonVault(modified);
-  }, [modified]);
-
-  // Calculate the real JSON differences.
-  const result = useMemo(() => {
-    return generateDiff(
-      originalJson,
-      modifiedJson
-    );
-  }, [originalJson, modifiedJson]);
-
-  // Identify item name lines in both documents.
-  const originalNames = useMemo(() => {
-    return getNameLines(
-      originalJson,
-      changes.originalStates
-    );
-  }, [originalJson, changes]);
-
-  const modifiedNames = useMemo(() => {
-    return getNameLines(
-      modifiedJson,
-      changes.modifiedStates
-    );
-  }, [modifiedJson, changes]);
-
-  const visibleRows = useMemo(() => {
-    return getVisibleRows(
-      result?.rows ?? [],
-      onlyChanges,
-      originalNames,
-      modifiedNames
-    );
-  }, [
-    result,
-    onlyChanges,
-    originalNames,
-    modifiedNames,
-  ]);
+  const visibleRows = useMemo(
+    () => getVisibleRows(result?.rows ?? [], onlyChanges, originalNames, modifiedNames),
+    [result, onlyChanges, originalNames, modifiedNames]
+  );
 
   const start = page * rowsPerPage;
   const pageCount = Math.ceil(visibleRows.length / rowsPerPage);

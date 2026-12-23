@@ -164,6 +164,8 @@ Drag the file into the app or select **Choose file**. Enter the password you cho
 >
 > The source login stays by default. You can approve its removal separately if the kept login will have the same key and all other checks pass.
 
+If the same address has conflicting autofill rules, both join methods skip that transfer and keep the source login. **Invalid TOTP** means the setup field contains only whitespace. The app keeps that login for review and leaves the field unchanged.
+
 ### Save a new encrypted copy
 
 Use **Compare JSON** to check local changes, **Undo** to reverse the last join or **Reset changes** to start over. When you’re ready, choose **Export vault**. Check the item counts, enter a strong password of at least 15 characters twice and select **Export encrypted JSON**. Your original file stays unchanged.

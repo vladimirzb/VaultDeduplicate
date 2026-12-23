@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Undo2,
@@ -13,7 +13,6 @@ import { isValidId, type DecryptedVault } from "@/lib/openInBitwarden";
 import { matchesSearch } from "@/lib/vault/searchVault";
 
 import DuplicatesPage from "@/pages/DuplicatesPage";
-
 
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
@@ -108,33 +107,32 @@ export default function VaultPage({ goBack }: Props) {
     isDemo,
     changeCount,
     removedItemCount,
-    canUndo,
     undoChange,
     resetVault,
   } = useJsonImported();
 
-  const [tab, setTab] =
-    useState<Tab>("all");
+  const [tab, setTab] = useState<Tab>("all");
   const [hasOpenedDuplicates, setHasOpenedDuplicates] = useState(false);
 
-  const [search, setSearch] =
-    useState("");
+  const [search, setSearch] = useState("");
+  const tableScrollLeft = useRef(0);
+  // The shadcn table scrolls inside its wrapper. Save its position across tab switches.
+  const rememberTableScroll = useCallback((table: HTMLTableElement | null) => {
+    const container = table?.parentElement;
+    if (!container) return;
+    container.scrollLeft = tableScrollLeft.current;
+    return () => { tableScrollLeft.current = container.scrollLeft; };
+  }, []);
 
   const [confirmation, setConfirmation] =
     useState<Confirmation>(null);
 
-  // Filter the current working vault.
   const filteredItems = useMemo(() => {
-    const items = decryptedVault?.items ?? [];
-
-    return items
-      .map((item, index) => {
-        return { item, index };
-      })
-      .filter(({ item }) => {
-        return matchesSearch(item, search);
-      });
-  }, [decryptedVault, search]);
+    if (tab !== "all" || !decryptedVault) return [];
+    return decryptedVault.items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => matchesSearch(item, search));
+  }, [tab, decryptedVault, search]);
 
   const showActions = !isDemo && filteredItems.some(({ item }) => isValidId(item.id));
 
@@ -146,10 +144,6 @@ export default function VaultPage({ goBack }: Props) {
     decryptedVault?.items.length ?? 0;
 
   const { groups, retry } = useDuplicateScan(hasOpenedDuplicates ? decryptedVault : null);
-
-  function clearSearch() {
-    setSearch("");
-  }
 
   function showAll() {
     setTab("all");
@@ -228,18 +222,22 @@ export default function VaultPage({ goBack }: Props) {
           </button>
         </nav>
         <div className="flex flex-wrap items-center gap-2 pb-2">
-          {hasChanges && <CompareJsonDialog />}
-          {canUndo && <Button variant="outline" size="sm" onClick={undoChange}>
-            <Undo2 /> Undo
-          </Button>}
-          {hasChanges && <Button variant="ghost" size="sm" onClick={requestReset}>
-            <RotateCcw /> Reset changes
-          </Button>}
+          {hasChanges && (
+            <>
+              <CompareJsonDialog />
+              <Button variant="outline" size="sm" onClick={undoChange}>
+                <Undo2 /> Undo
+              </Button>
+              <Button variant="ghost" size="sm" onClick={requestReset}>
+                <RotateCcw /> Reset changes
+              </Button>
+            </>
+          )}
           <ExportVaultDialog />
         </div>
       </div>
 
-      <div hidden={tab !== "all"}>
+      {tab === "all" && (
         <section className="min-w-0 space-y-4">
           <SearchInput
             className="w-full bg-card"
@@ -255,69 +253,38 @@ export default function VaultPage({ goBack }: Props) {
             </p>
           )}
 
-          {/* Working vault items */}
           <div className="overflow-hidden rounded-lg border bg-card">
-            <Table>
+            <Table ref={rememberTableScroll}>
               <TableHeader>
                 <TableRow>
-                  <TableHead>
-                    Name
-                  </TableHead>
-
-                  <TableHead>
-                    Type
-                  </TableHead>
-
-                  <TableHead>
-                    Username
-                  </TableHead>
-
-                  {showActions && <TableHead className="text-right">Actions</TableHead>}
+                  <TableHead scope="col">Name</TableHead>
+                  <TableHead scope="col">Type</TableHead>
+                  <TableHead scope="col">Username</TableHead>
+                  {showActions && <TableHead scope="col" className="text-right">Actions</TableHead>}
                 </TableRow>
               </TableHeader>
-
               <TableBody>
-                {filteredItems.map(({ item, index }) => {
-                  return (
-                    <TableRow key={index}>
-                      <TableCell className="font-medium">
-                        {item.name}
+                {filteredItems.map(({ item, index }) => (
+                  <TableRow key={index}>
+                    <TableCell className="font-medium">{item.name}</TableCell>
+                    <TableCell className="text-muted-foreground">{getItemType(item.type)}</TableCell>
+                    <TableCell className="text-muted-foreground">{item.login?.username || "—"}</TableCell>
+                    {showActions && (
+                      <TableCell className="text-right">
+                        <OpenInBitwardenButton itemId={item.id} />
                       </TableCell>
-
-                      <TableCell className="text-muted-foreground">
-                        {getItemType(item.type)}
-                      </TableCell>
-
-                      <TableCell className="text-muted-foreground">
-                        {item.login?.username || "—"}
-                      </TableCell>
-
-                      {showActions && (
-                        <TableCell className="text-right">
-                          <OpenInBitwardenButton itemId={item.id} />
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  );
-                })}
-
-                {/* Empty search results */}
+                    )}
+                  </TableRow>
+                ))}
                 {filteredItems.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={showActions ? 4 : 3}>
                       <div className="flex flex-col items-center gap-3 py-8">
                         <p className="text-muted-foreground">
-                          {search.trim()
-                            ? "No matching items."
-                            : "No items found."}
+                          {search.trim() ? "No matching items." : "No items found."}
                         </p>
-
                         {search.trim() && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={clearSearch}
-                          >
+                          <Button variant="outline" size="sm" onClick={() => setSearch("")}>
                             Clear search
                           </Button>
                         )}
@@ -329,7 +296,7 @@ export default function VaultPage({ goBack }: Props) {
             </Table>
           </div>
         </section>
-      </div>
+      )}
 
       {/* Defer scanning until the first visit, then preserve the page across tab switches. */}
       {hasOpenedDuplicates && (

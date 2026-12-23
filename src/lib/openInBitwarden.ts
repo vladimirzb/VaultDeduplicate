@@ -1,9 +1,9 @@
 import {
   isEncryptedBitwardenVault, isValidId, MAX_IMPORT_BYTES,
   type BitwardenVault, type DecryptedVault, type Result,
-} from "../../electron/vault";
+} from "../../electron/vault.ts";
 
-export * from "../../electron/vault";
+export * from "../../electron/vault.ts";
 
 // Public password for the bundled synthetic export only.
 export const DEMO_PASSWORD = "Vault demo password";

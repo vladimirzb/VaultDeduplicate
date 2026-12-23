@@ -10,35 +10,33 @@ type NormalizedDomain = {
   name: string;
 };
 
-type DomainMatch = {
-  type: "same-domain" | "similar-domain";
-  domainA: string;
-  domainB: string;
-  commonText: string;
-  similarity: number;
-};
+type DomainMatch =
+  | { type: "same-domain" }
+  | { type: "similar-domain"; commonText: string };
 
 export type DuplicateEntry = {
   index: number;
   item: VaultItem;
-  hasTotp: boolean;
+  totpStatus: "absent" | "invalid" | "configured";
   hasPasskey: boolean;
 };
 
-export type DuplicateMatch = {
-  entryA: DuplicateEntry;
-  entryB: DuplicateEntry;
-  domain: DomainMatch;
-};
+export function getTotpStatus(value?: string | null): DuplicateEntry["totpStatus"] {
+  if (!value) return "absent";
+  return value.trim() ? "configured" : "invalid";
+}
+
+export function isProtectedLogin(entry: DuplicateEntry) {
+  return entry.totpStatus !== "absent" || entry.hasPasskey;
+}
 
 export type DuplicateGroup = {
   id: number;
   username: string;
   entries: DuplicateEntry[];
-  matches: DuplicateMatch[];
+  matches: ScanMatch[];
   passwordStatus: "match" | "different" | "unknown";
-  hasTotp: boolean;
-  hasPasskey: boolean;
+  protectedCount: number;
 };
 
 const MINIMUM_COMMON_CHARACTERS = 5;
@@ -128,13 +126,7 @@ function compareNormalized(
   b: NormalizedDomain
 ): DomainMatch | null {
   if (a.domain === b.domain) {
-    return {
-      type: "same-domain",
-      domainA: a.domain,
-      domainB: b.domain,
-      commonText: a.name,
-      similarity: 1,
-    };
+    return { type: "same-domain" };
   }
 
   // Avoid fuzzy comparisons involving Punycode.
@@ -156,10 +148,7 @@ function compareNormalized(
 
   return {
     type: "similar-domain",
-    domainA: a.domain,
-    domainB: b.domain,
     commonText,
-    similarity,
   };
 }
 
@@ -289,21 +278,17 @@ export function duplicateGroups(vault: DecryptedVault, groups: ScanGroup[]): Dup
       const item = vault.items[index];
       return {
         index, item,
-        hasTotp: !!item.login?.totp?.trim(),
+        totpStatus: getTotpStatus(item.login?.totp),
         hasPasskey: !!item.login?.fido2Credentials?.length,
       };
     });
-    const byIndex = new Map(entries.map(entry => [entry.index, entry]));
     return {
       id: indexes[0],
       username: entries[0].item.login!.username!,
       entries,
-      matches: matches.map(({ a, b, domain }) => ({
-        entryA: byIndex.get(a)!, entryB: byIndex.get(b)!, domain,
-      })),
+      matches,
       passwordStatus: comparePasswords(entries),
-      hasTotp: entries.some(entry => entry.hasTotp),
-      hasPasskey: entries.some(entry => entry.hasPasskey),
+      protectedCount: entries.filter(isProtectedLogin).length,
     };
   });
 }

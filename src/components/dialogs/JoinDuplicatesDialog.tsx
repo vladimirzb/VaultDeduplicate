@@ -13,7 +13,7 @@ import { prepareAutomaticJoin, type JoinResult, type TotpChoice } from "@/lib/va
 import type { DuplicateEntry, DuplicateGroup } from "@/lib/vault/findDuplicates";
 import {
   formatRevision, generateJoinPlan, getMatchType, getRecentItems, getRevision,
-  getUrlKey, getUrls, prepareManualReview, type JoinPlan, type JoinSource, type JoinUrl,
+  getUrlKey, getUrls, prepareManualReview, requiresReview, type JoinPlan, type JoinSource, type JoinUrl,
 } from "@/lib/vault/joinDuplicates";
 
 const steps = ["Select", "Verify", "Confirm"] as const;
@@ -127,13 +127,12 @@ function SelectLogin({ entry, latest, main, selected, source, choose, changeUrl 
   );
 }
 
-function UrlDetails({ url, plan }: { url: JoinUrl; plan: JoinPlan }) {
-  const sources = plan.sources.filter(({ entry }) => url.sourceIndexes.includes(entry.index));
+function UrlDetails({ url }: { url: JoinUrl }) {
   return (
     <div className="min-w-0 space-y-1">
       <p className="select-text break-all font-medium">{url.uri}</p>
       <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-        {getMatchType(url.match)} · From {sources.map(({ entry }) => entry.item.name).join(", ")}
+        {getMatchType(url.match)} · From {Array.from(url.sources, ({ entry }) => entry.item.name).join(", ")}
       </p>
     </div>
   );
@@ -243,12 +242,13 @@ function VerifyJoin({ plan, mode, setMode, verified, onVerify, automatic, onTotp
         )}
         {plan.urlsToAdd.map(url => {
           const key = getUrlKey(url);
-          const pending = url.requiresReview && !verified.has(key);
+          const needsVerification = requiresReview(url);
+          const pending = needsVerification && !verified.has(key);
           const omitted = skipped.get(key);
           return (
             <section key={key} className="space-y-2.5 py-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <UrlDetails url={url} plan={plan} />
+                <UrlDetails url={url} />
                 <span className={`text-xs font-medium ${pending || omitted
                   ? "text-amber-800 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`}>
                   {pending ? "Skipped unless verified" : omitted ? "Skipped" : mode === "manual" ? "Ready to copy" : "To add"}
@@ -256,7 +256,7 @@ function VerifyJoin({ plan, mode, setMode, verified, onVerify, automatic, onTotp
               </div>
               <Warnings reasons={url.warnings} />
               {!pending && omitted && <Warnings reasons={[omitted]} />}
-              {url.requiresReview && (
+              {needsVerification && (
                 <label className="flex cursor-pointer items-start gap-2 rounded-md bg-muted px-3 py-2.5 text-xs leading-5">
                   <Checkbox className="mt-0.5" checked={verified.has(key)}
                     onCheckedChange={checked => onVerify(key, checked === true)} />
@@ -297,7 +297,7 @@ function ReviewChanges({ plan, review, automatic, latest }: {
         )}
         {urls.map(url => (
           <div key={getUrlKey(url)} className="flex items-center justify-between gap-3">
-            <UrlDetails url={url} plan={plan} />
+            <UrlDetails url={url} />
             {!automatic && <Button size="sm" variant="outline" onClick={() => copy(url.uri)}><Copy /> Copy</Button>}
           </div>
         ))}
@@ -309,7 +309,7 @@ function ReviewChanges({ plan, review, automatic, latest }: {
         {message && <p role="status">{message}</p>}
         {skipped.map(({ url, reason }) => (
           <div key={getUrlKey(url)} className="space-y-1">
-            <UrlDetails url={url} plan={plan} />
+            <UrlDetails url={url} />
             <Warnings reasons={["Skipped", reason]} />
           </div>
         ))}
@@ -373,10 +373,11 @@ function JoinFlow({ group, vault, close }: {
   const latest = useMemo(() => getRecentItems(group), [group]);
   const isLatest = (entry: DuplicateEntry) => latest.size < group.entries.length && latest.has(entry.index);
   const current = vault === decryptedVault && group.entries.every(entry => vault.items[entry.index] === entry.item);
-  const isAutomatic = mode === "automatic" && step !== "Select";
+  const selecting = step === "Select";
+  const isAutomatic = mode === "automatic" && !selecting;
 
   // The preview, final totals and applied snapshot must all come from the same plan.
-  const { plan, review, automatic, error } = useMemo(() => {
+  const { plan, selectedSources, review, automatic, error } = useMemo(() => {
     if (!current) return { error: "The vault changed. Close this dialog and start again." };
     if (!main || !selections.size) return {};
     const input = Array.from(selections, ([entryIndex, urls]) => ({ entryIndex, uriIndexes: [...urls] }));
@@ -393,11 +394,14 @@ function JoinFlow({ group, vault, close }: {
         };
       }
       const plan = generateJoinPlan(group, main.index, input);
+      if (selecting) {
+        return { plan, selectedSources: new Map(plan.sources.map(source => [source.entry, source])) };
+      }
       return { plan, review: prepareManualReview(plan, verified) };
     } catch {
       return { error: "Unable to prepare this join. Review your selection." };
     }
-  }, [current, vault, group, main, selections, verified, isAutomatic, totpChoice]);
+  }, [current, vault, group, main, selections, verified, selecting, isAutomatic, totpChoice]);
 
   function choose(entry: DuplicateEntry, action: "Keep" | "Join" | "Ignore") {
     if (action === "Keep") {
@@ -479,7 +483,7 @@ function JoinFlow({ group, vault, close }: {
           <div className="divide-y">
             {group.entries.map(entry => (
               <SelectLogin key={entry.index} entry={entry} main={main} latest={isLatest(entry)}
-                selected={selections.get(entry.index)} source={plan?.sources.find(source => source.entry === entry)}
+                selected={selections.get(entry.index)} source={selectedSources?.get(entry)}
                 choose={action => choose(entry, action)}
                 changeUrl={(index, checked) => {
                   const urls = selections.get(entry.index);

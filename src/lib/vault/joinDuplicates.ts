@@ -1,12 +1,13 @@
 import type { VaultItem, VaultUri } from "@/lib/openInBitwarden";
 
-import { compatibleRecords, hasMissingData } from "./additionalData";
+import { compatibleRecords, hasMissingData } from "./additionalData.ts";
 import {
   getNormalizedDomain,
+  getTotpStatus,
   parseHttpUrl,
   type DuplicateEntry,
   type DuplicateGroup,
-} from "./findDuplicates";
+} from "./findDuplicates.ts";
 
 export type JoinUri = {
   record: VaultUri;
@@ -31,10 +32,14 @@ export type JoinSource = {
 export type JoinUrl = {
   uri: string;
   match: number | null;
-  sourceIndexes: number[];
+  sources: Set<JoinSource>;
+  records: [VaultUri, ...VaultUri[]];
   warnings: string[];
-  requiresReview: boolean;
 };
+
+export function requiresReview(url: JoinUrl) {
+  return url.warnings.length > 0;
+}
 
 export type JoinPlan = {
   main: DuplicateEntry;
@@ -275,10 +280,11 @@ function getWarnings(
 
   // Approval to use a website never authorizes copying a TOTP secret.
   let totp: JoinSource["totp"] = null;
-  if (normalizeValue(source.login?.totp) !== null) {
-    if (differentAccess || !source.login?.totp?.trim()) totp = "restricted";
-    else if (normalizeValue(main.login?.totp) === null) totp = "copy";
-    else totp = main.login?.totp === source.login.totp ? "identical" : "conflict";
+  const sourceTotp = getTotpStatus(source.login?.totp);
+  if (sourceTotp !== "absent") {
+    if (differentAccess || sourceTotp === "invalid") totp = "restricted";
+    else if (getTotpStatus(main.login?.totp) === "absent") totp = "copy";
+    else totp = main.login?.totp === source.login?.totp ? "identical" : "conflict";
 
     urlWarnings.push(totp === "conflict" ? "Different TOTP configuration" : "Contains TOTP");
   }
@@ -370,29 +376,29 @@ export function generateJoinPlan(
   mainIndex: number,
   selections: JoinSelection[]
 ): JoinPlan {
-  const mainEntry = group.entries.find((entry) => {
-    return entry.index === mainIndex;
-  });
+  const remaining = new Map(group.entries.map(entry => [entry.index, entry]));
+  const mainEntry = remaining.get(mainIndex);
 
   if (!mainEntry) {
     throw new Error("Select a main item");
   }
+  remaining.delete(mainIndex);
 
   if (selections.length === 0) {
     throw new Error("Select at least one item to join");
   }
 
+  const mainRecords = mainEntry.item.login?.uris ?? [];
+  if (!Array.isArray(mainRecords)) {
+    throw new Error("The main item contains invalid URL records");
+  }
   const mainUrls = getUrls(mainEntry.item);
   const mainScopes = mainUrls.flatMap((uri) => {
     const scope = getWebScope(uri);
     return scope ? [scope] : [];
   });
 
-  const existingKeys = new Set(
-    mainUrls.map(getUrlKey)
-  );
-
-  const selectedIndexes = new Set<number>();
+  const existingKeys = new Set(mainUrls.map(getUrlKey));
   const sources: JoinSource[] = [];
 
   const proposals: {
@@ -400,64 +406,35 @@ export function generateJoinPlan(
     source: JoinSource;
   }[] = [];
 
-  // Process explicitly selected items only.
+  // Removing each selection rejects the kept login and repeated sources.
   for (const selection of selections) {
-    const sourceEntry = group.entries.find((entry) => {
-      return entry.index === selection.entryIndex;
-    });
-
-    if (
-      !sourceEntry ||
-      sourceEntry.index === mainEntry.index ||
-      selectedIndexes.has(sourceEntry.index)
-    ) {
+    const sourceEntry = remaining.get(selection.entryIndex);
+    if (!sourceEntry) {
       throw new Error("Invalid join selection");
     }
-
-    selectedIndexes.add(sourceEntry.index);
+    remaining.delete(selection.entryIndex);
 
     const sourceUrls = getUrls(sourceEntry.item);
     const urlIndexes = new Set(selection.uriIndexes);
 
-    const selectedUrls = sourceUrls.filter((url) => {
-      return urlIndexes.has(url.index);
-    });
+    const selectedUrls = sourceUrls.filter(url => urlIndexes.has(url.index));
 
     if (selectedUrls.length !== urlIndexes.size) {
       throw new Error("Invalid URL selection");
     }
 
-    const source = getWarnings(
-      mainEntry,
-      sourceEntry
-    );
+    const source = getWarnings(mainEntry, sourceEntry);
 
     // Warn if removing an item would discard unselected URLs.
-    const omittedUrls = sourceUrls.filter((url) => {
-      return (
-        !urlIndexes.has(url.index) &&
-        !existingKeys.has(getUrlKey(url))
-      );
-    });
-
-    if (omittedUrls.length > 0) {
-      source.warnings.push(
-        "Some URLs will not be transferred"
-      );
+    if (sourceUrls.some(url => !urlIndexes.has(url.index) && !existingKeys.has(getUrlKey(url)))) {
+      source.warnings.push("Some URLs will not be transferred");
     }
 
     const originalUris = sourceEntry.item.login?.uris;
 
     // Protect items containing unsupported URL records.
-    if (
-      (originalUris != null &&
-        !Array.isArray(originalUris)) ||
-      (Array.isArray(originalUris) &&
-        originalUris.length !== sourceUrls.length)
-    ) {
-      source.warnings.push(
-        "Contains unsupported URL records"
-      );
+    if (originalUris != null && (!Array.isArray(originalUris) || originalUris.length !== sourceUrls.length)) {
+      source.warnings.push("Contains unsupported URL records");
     }
 
     sources.push(source);
@@ -467,24 +444,13 @@ export function generateJoinPlan(
     }
   }
 
-  // Identify identical URLs with conflicting match rules.
-  const rulesByUrl = new Map<
-    string,
-    Set<number | null>
-  >();
-
-  for (const url of [
-    ...mainUrls,
-    ...proposals.map((proposal) => proposal.url),
-  ]) {
-    let rules = rulesByUrl.get(url.uri);
-
-    if (!rules) {
-      rules = new Set();
-      rulesByUrl.set(url.uri, rules);
-    }
-
-    rules.add(url.match);
+  // Even an unsupported rule on the kept login can conflict with a selected URL.
+  const rulesByUrl = new Map<string, Set<number | null>>();
+  for (const record of [...mainRecords, ...proposals.map(({ url }) => url)]) {
+    if (!record?.uri) continue;
+    const rules = rulesByUrl.get(record.uri) ?? new Set<number | null>();
+    rules.add(record.match ?? null);
+    rulesByUrl.set(record.uri, rules);
   }
 
   const newUrls = new Map<string, JoinUrl>();
@@ -514,22 +480,15 @@ export function generateJoinPlan(
     const existing = newUrls.get(key);
 
     if (existing) {
-      if (
-        !existing.sourceIndexes.includes(
-          source.entry.index
-        )
-      ) {
-        existing.sourceIndexes.push(
-          source.entry.index
-        );
-      }
+      existing.sources.add(source);
+      existing.records.push(url.record);
     } else {
       newUrls.set(key, {
         uri: url.uri,
         match: url.match,
-        sourceIndexes: [source.entry.index],
+        sources: new Set([source]),
+        records: [url.record],
         warnings: [],
-        requiresReview: false,
       });
     }
   }
@@ -538,29 +497,18 @@ export function generateJoinPlan(
 
   // Scope warnings apply to the destination alone. Source removal has its own checks.
   for (const url of urlsToAdd) {
-    const warnings = new Set(
-      sources
-        .filter((source) => url.sourceIndexes.includes(source.entry.index))
-        .flatMap((source) => source.urlWarnings)
-    );
+    const warnings = new Set([...url.sources].flatMap(source => source.urlWarnings));
     const scopeWarning = getUrlScopeWarning(url, mainScopes);
     if (scopeWarning) warnings.add(scopeWarning);
 
     url.warnings = [...warnings];
-    url.requiresReview = url.warnings.length > 0;
   }
 
   return {
     main: mainEntry,
     urlsToAdd,
     sources,
-
-    ignored: group.entries.filter((entry) => {
-      return (
-        entry.index !== mainEntry.index &&
-        !selectedIndexes.has(entry.index)
-      );
-    }),
+    ignored: [...remaining.values()],
   };
 }
 
@@ -579,7 +527,7 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
   const urls: JoinUrl[] = [];
   const pending: JoinUrl[] = [];
   for (const url of plan.urlsToAdd) {
-    if (url.requiresReview && !verified.has(getUrlKey(url))) pending.push(url);
+    if (requiresReview(url) && !verified.has(getUrlKey(url))) pending.push(url);
     else urls.push(url);
   }
   // A manual transfer only copies the address and its match rule.
@@ -587,11 +535,11 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
     ...getUrls(plan.main.item).map(url => url.record),
     ...urls.map(({ uri, match }) => ({ uri, match })),
   ];
-  const blocked = new Set(pending.flatMap(url => url.sourceIndexes));
+  const blocked = new Set(pending.flatMap(url => [...url.sources]));
   const retained: { source: JoinSource; reasons: string[] }[] = [];
   const candidates: JoinSource[] = [];
   for (const source of plan.sources) {
-    const reasons = blocked.has(source.entry.index)
+    const reasons = blocked.has(source)
       ? [...source.warnings, "A selected URL still requires verification"]
       : removalReasons(source, finalUrls);
     if (source.totp) reasons.push("Contains TOTP");

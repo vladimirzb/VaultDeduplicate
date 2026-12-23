@@ -5,28 +5,7 @@ import {
   type ReactNode,
 } from "react";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
-
-// Original vault, working vault and previous snapshots.
-type VaultState = {
-  original: DecryptedVault;
-  current: DecryptedVault;
-  history: DecryptedVault[];
-  lastExportedVault: DecryptedVault | null;
-  isDemo: boolean;
-};
-
-export function hasUnexportedVaultChanges(state: VaultState | null): boolean {
-  return state !== null && state.current !== (state.lastExportedVault ?? state.original);
-}
-
-export function recordVaultExport(
-  state: VaultState | null,
-  original: DecryptedVault,
-  exportedVault: DecryptedVault
-): VaultState | null {
-  if (state?.original !== original || state.lastExportedVault === exportedVault) return state;
-  return { ...state, lastExportedVault: exportedVault };
-}
+import { hasUnexportedVaultChanges, recordVaultExport, type VaultState } from "@/lib/vault/vaultState";
 
 // Context shared by the application.
 type JsonImportedContext = {
@@ -44,7 +23,6 @@ type JsonImportedContext = {
   hasChanges: boolean;
   changeCount: number;
   removedItemCount: number;
-  canUndo: boolean;
 };
 
 const jsonImportedContext = createContext<JsonImportedContext | null>(null);
@@ -144,7 +122,6 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
         setExportInProgress,
         changeCount,
         removedItemCount,
-        canUndo: hasChanges,
       }}
     >
       {children}

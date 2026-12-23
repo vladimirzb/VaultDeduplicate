@@ -18,7 +18,8 @@ Vault Deduplicate is an Electron, React and TypeScript desktop app for reviewing
 
 ## UI and verification
 
-- Reuse existing UI components and preserve keyboard access, accessible labels and light and dark themes.
+- Use shadcn/ui as the project's standard UI library. Reuse the components in `src/components/ui/` and preserve keyboard access, accessible labels and light and dark themes.
+- During audits, do not flag shadcn/ui as overengineering because of a component's size, built-in variants or single caller. Explain the trade-offs before removing or replacing a shared component.
 - Run `npm test` after changing application logic and `npm run build` before finishing code changes. Run both from the repository root.
 - Verify UI changes in the native app with `npm run dev`. Choose **Try the demo vault** → **Unlock vault**. For join changes, check the preview, protected logins and Undo.
 - Capture README screenshots from the built-in demo with sensitive values masked. Save PNGs in `docs/screenshots/` and use relative links with descriptive alt text.

@@ -1,22 +1,22 @@
 import type {
   DecryptedVault,
   VaultItem,
-  VaultUri,
 } from "@/lib/openInBitwarden";
 
-import { compatibleRecords } from "./additionalData";
-import type { DuplicateGroup } from "./findDuplicates";
+import { compatibleRecords } from "./additionalData.ts";
+import type { DuplicateGroup } from "./findDuplicates.ts";
 
 import {
   generateJoinPlan,
   removalReasons,
+  requiresReview,
   getUrls,
   getUrlKey,
   type JoinPlan,
   type JoinSelection,
   type JoinSource,
   type JoinUrl,
-} from "./joinDuplicates";
+} from "./joinDuplicates.ts";
 
 export type TotpChoice = {
   sourceIndex: number;
@@ -93,17 +93,8 @@ export function prepareAutomaticJoin(
   }
   const copyTotp = totpSource?.totp === "copy";
 
-  const mainUris = main.login.uris;
-
-  if (
-    mainUris != null &&
-    !Array.isArray(mainUris)
-  ) {
-    throw new Error("The main item contains invalid URL records");
-  }
-
   // Start with every original URL in the main item.
-  const finalUrls = [...(mainUris ?? [])];
+  const finalUrls = [...(main.login.uris ?? [])];
 
   const addedUrls: JoinResult["addedUrls"] = [];
   const omittedUrls: JoinResult["omittedUrls"] = [];
@@ -111,43 +102,9 @@ export function prepareAutomaticJoin(
   const removed: JoinResult["removed"] = [];
   const retained: JoinResult["retained"] = [];
 
-  // Collect the complete records of explicitly selected URLs.
-  const selectedRecords = new Map<
-    string,
-    VaultUri[]
-  >();
-
-  for (const selection of selections) {
-    const source = plan.sources.find((source) => {
-      return source.entry.index === selection.entryIndex;
-    });
-
-    if (!source) {
-      continue;
-    }
-
-    const indexes = new Set(selection.uriIndexes);
-
-    for (const url of getUrls(source.entry.item)) {
-      if (!indexes.has(url.index)) {
-        continue;
-      }
-
-      const key = getUrlKey(url);
-      const records = selectedRecords.get(key) ?? [];
-      records.push(url.record);
-      selectedRecords.set(key, records);
-    }
-  }
-
   // Transfer approved URLs without losing their original properties.
   for (const url of plan.urlsToAdd) {
-    const key = getUrlKey(url);
-
-    if (
-      url.requiresReview &&
-      !verifiedUrls.has(key)
-    ) {
+    if (requiresReview(url) && !verifiedUrls.has(getUrlKey(url))) {
       omittedUrls.push({
         url,
         reason: "URL requires verification",
@@ -156,28 +113,8 @@ export function prepareAutomaticJoin(
       continue;
     }
 
-    const records =
-      selectedRecords.get(key) ?? [];
-
-    const mainRecord = records[0];
-
-    if (!mainRecord) {
-      omittedUrls.push({
-        url,
-        reason: "Original URL record could not be found",
-      });
-
-      continue;
-    }
-
-    const validRecords = records.every((record) => {
-      return compatibleRecords(
-        mainRecord,
-        record
-      );
-    });
-
-    if (!validRecords) {
+    const [mainRecord] = url.records;
+    if (!url.records.every(record => compatibleRecords(mainRecord, record))) {
       omittedUrls.push({
         url,
         reason: "Conflicting additional URL properties",
@@ -186,25 +123,7 @@ export function prepareAutomaticJoin(
       continue;
     }
 
-    // Protect against existing unsupported or conflicting records.
-    const urlAlreadyPresent = finalUrls.some((record) => {
-      return record?.uri === url.uri;
-    });
-
-    if (urlAlreadyPresent) {
-      omittedUrls.push({
-        url,
-        reason: "An existing URL record requires review",
-      });
-
-      continue;
-    }
-
-    // Preserve the complete original URL object.
-    finalUrls.push({
-      ...mainRecord,
-    });
-
+    finalUrls.push({ ...mainRecord });
     addedUrls.push(url);
   }
 

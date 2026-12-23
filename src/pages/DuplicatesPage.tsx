@@ -31,9 +31,11 @@ const passwordLabels = {
 };
 
 function reason(group: DuplicateGroup) {
-  const similar = group.matches.filter(match => match.domain.type === "similar-domain");
-  if (!similar.length) return "Same domain";
-  return `Similar domains · ${[...new Set(similar.map(match => match.domain.commonText))].join(", ")}`;
+  const similar = new Set<string>();
+  for (const { domain } of group.matches) {
+    if (domain.type === "similar-domain") similar.add(domain.commonText);
+  }
+  return similar.size ? `Similar domains · ${[...similar].join(", ")}` : "Same domain";
 }
 
 type Reveal = ReturnType<typeof useReveal>;
@@ -174,7 +176,7 @@ function Groups({ groups, differences, active }: {
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="font-semibold">{group.entries[0].item.name}</span>
                 <span className="font-normal text-muted-foreground">{group.entries.length} logins</span>
-                {(group.hasTotp || group.hasPasskey) && (
+                {group.protectedCount > 0 && (
                   <ShieldCheck className="size-4 text-amber-700 dark:text-amber-300" aria-label="Protected login" />
                 )}
               </span>

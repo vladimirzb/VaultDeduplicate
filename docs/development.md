@@ -20,7 +20,7 @@ npm run dev
 
 After `npm run build`, run `npm run test:ui` in a desktop session. The [Playwright tests](../tests/ui/vault.test.mjs) launch the built interface in sandboxed Electron with temporary profiles. They check the demo join, URL verification, confirmation, masking, Undo and an encrypted 2,500-item synthetic vault. Linux CI uses `xvfb-run -a npm run test:ui` for a virtual display.
 
-The main process and encryption worker run TypeScript directly. Use explicit `.ts` extensions in desktop imports. [Node’s built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping) removes types at runtime. Run `npm run check:desktop` to check the desktop code, including the bridge, without writing any files.
+The main process, encryption worker and unit tests use [Node’s built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping). Use relative paths with explicit `.ts` extensions for runtime imports in desktop code and the vault modules that tests load directly. Run `npm run check:desktop` to check the desktop code, including the bridge, without writing any files.
 
 The [sandboxed preload](https://www.electronjs.org/docs/latest/tutorial/esm#sandboxed-preload-scripts-cant-use-esm-imports) runs inside the window before React starts. It expects plain JavaScript and loads Electron with `require("electron")`. Edit [electron/desktopBridge.cts](../electron/desktopBridge.cts). The `.cts` extension tells TypeScript to produce CommonJS JavaScript.
 
@@ -91,7 +91,8 @@ To follow a request, select **Try the demo vault** and then **Unlock vault**.
 | [electron/vault.ts](../electron/vault.ts) | Defines vault data types, checks imported JSON and describes the methods React can call. |
 | [electron/save.ts](../electron/save.ts) | Writes the encrypted export to a new file and refuses to overwrite existing files. |
 | [src/main.tsx](../src/main.tsx) and [App.tsx](../src/App.tsx) | Theme, zoom, close guard, import, unlock and demo |
-| [src/context](../src/context) | Vault snapshots, undo and export status |
+| [src/context](../src/context) | Editing session, undo and reset |
+| [src/lib/vault/vaultState.ts](../src/lib/vault/vaultState.ts) | Tracks the last successful export and checks for unsaved changes |
 | [src/lib/vault](../src/lib/vault) | Duplicate detection, URL matching, join plans, search and synthetic demo data |
 | [src/pages](../src/pages) and [src/components/dialogs](../src/components/dialogs) | Item review, comparison, joins and export |
 | [.github/workflows/release.yml](../.github/workflows/release.yml) | GitHub Actions triggers, build jobs and draft release checks |
@@ -117,6 +118,7 @@ flowchart TB
 
         Main --> App
         Main -->|Mounts provider| Ctx
+        Ctx --> State["vaultState.ts<br/>Export status"]
         App --> Vault & Demo
         Vault -->|First visit| Dup
         Vault --> Compare & Export
@@ -145,7 +147,9 @@ flowchart TB
 
 `findDuplicates.ts` considers non-deleted login items (`type === 1`) with non-blank usernames. It groups them by the original, case-sensitive username and normalizes repeated URLs once per scan. The duplicate page defers its first scan until you open it. A [local Web Worker](../src/lib/vault/duplicateWorker.ts) receives lists of item indexes and URL strings grouped by username. It sends back group membership and the links connecting each group. React attaches the original items from the matching vault snapshot and calculates password status. Search and sorting reuse those results. A new snapshot cancels the previous scan. Each group renders its comparison table on expansion.
 
-[`compareLogins.ts`](../src/lib/vault/compareLogins.ts) counts the groups’ related logins and counts each login with TOTP or passkeys once as protected. **Only differences** compares the original field values before formatting and masking them. Two URLs on the same host can differ in their match rules or paths. The comparison also covers folders, reprompt settings, organizations, collections, attachments and extra item or login properties. The **Additional data** row uses presence and numbered variants to keep their contents hidden.
+Each group counts a login with TOTP or passkeys once as protected. A TOTP field containing only whitespace is marked **Invalid TOTP**. The app keeps the login and blocks copying or overwriting that field.
+
+[`compareLogins.ts`](../src/lib/vault/compareLogins.ts) compares the original field values before formatting and masking them for **Only differences**. Two URLs on the same host can differ in their match rules or paths. The comparison also covers folders, reprompt settings, organizations, collections, attachments and extra item or login properties. The **Additional data** row hides values behind numbered variants. It compares extra fields by name and preserves array order.
 
 ```mermaid
 flowchart TD
@@ -207,7 +211,9 @@ flowchart TD
 | Different folder or favorite status | Explain the difference and keep the main item's settings. |
 | Ignored items | Leave untouched. |
 
-Both modes check for extra item, login and URL properties before suggesting a removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record. Revision checks preserve fractional seconds beyond milliseconds and compare instants across timezone offsets.
+Both modes check the kept login’s original URL records, including unknown match rules. If the same address has conflicting rules, the plan skips that transfer and keeps the source. Verifying a website cannot override the conflict.
+
+Both modes check for extra item, login and URL properties before suggesting a removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record when all selected copies agree. Revision checks preserve fractional seconds beyond milliseconds and compare instants across timezone offsets.
 
 Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a website verification checkbox approves only that URL and match-rule pair. Source removal still requires separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
 

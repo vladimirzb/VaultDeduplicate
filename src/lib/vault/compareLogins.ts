@@ -1,15 +1,13 @@
-import { additionalData } from "./additionalData";
-import { parseHttpUrl, type DuplicateGroup } from "./findDuplicates";
-import { formatRevision, getRevision, normalizeValue, parseItemDate } from "./joinDuplicates";
+import { additionalData } from "./additionalData.ts";
+import { parseHttpUrl, type DuplicateGroup } from "./findDuplicates.ts";
+import { formatRevision, getRevision, normalizeValue, parseItemDate } from "./joinDuplicates.ts";
 
 export function countLogins(groups: DuplicateGroup[]) {
   let related = 0;
   let protectedCount = 0;
   for (const group of groups) {
     related += group.entries.length;
-    for (const entry of group.entries) {
-      if (entry.hasTotp || entry.hasPasskey) protectedCount++;
-    }
+    protectedCount += group.protectedCount;
   }
   return { related, protectedCount };
 }
@@ -66,8 +64,8 @@ export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boo
     row("Websites", items.map(item => item.login?.uris),
       url => parseHttpUrl((url as { uri?: unknown })?.uri)?.hostname ?? "Other URL", { reveal: true }),
     row("Password", items.map(item => item.login?.password), () => "••••••••", { reveal: true, variants: true }),
-    row("TOTP", entries.map(entry => entry.hasTotp ? entry.item.login?.totp : null),
-      () => "Configured", { variants: true }),
+    row("TOTP", items.map(item => item.login?.totp),
+      (_, i) => entries[i].totpStatus === "invalid" ? "Invalid" : "Configured", { variants: true }),
     row("Passkeys", items.map(item => item.login?.fido2Credentials), count, { variants: true }),
     row("Notes", items.map(item => item.notes), () => "Present", { reveal: true, variants: true }),
     row("Custom fields", items.map(item => item.fields), (_, i) => `Field ${i + 1}`, { reveal: true, variants: true }),

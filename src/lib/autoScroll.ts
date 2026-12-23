@@ -205,19 +205,4 @@ export function enableAutoScroll() {
   document.addEventListener("keydown", handleKeyboard, true);
 
   window.addEventListener("blur", stopScroll);
-
-  // Remove listeners if the functionality is disposed.
-  return function cleanup() {
-    stopScroll();
-
-    indicator.remove();
-
-    document.removeEventListener("mousedown", handleMouseDown, true);
-    document.removeEventListener("mousemove", handleMouseMove);
-    document.removeEventListener("click", handleClick, true);
-    document.removeEventListener("auxclick", handleAuxClick, true);
-    document.removeEventListener("keydown", handleKeyboard, true);
-
-    window.removeEventListener("blur", stopScroll);
-  };
 }
