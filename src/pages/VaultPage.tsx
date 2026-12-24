@@ -17,7 +17,9 @@ import { describeItemChange } from "@/lib/vault/vaultState";
 import DuplicatesPage from "@/pages/DuplicatesPage";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SearchInput } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 import {
   Dialog,
@@ -119,6 +121,7 @@ export default function VaultPage({ goBack }: Props) {
 
   const [tab, setTab] = useState<Tab>("all");
   const [hasOpenedDuplicates, setHasOpenedDuplicates] = useState(false);
+  const [differences, setDifferences] = useState(false);
 
   const [search, setSearch] = useState("");
   const tableScrollLeft = useRef(0);
@@ -202,28 +205,13 @@ export default function VaultPage({ goBack }: Props) {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{isDemo ? "Demo vault" : "Bitwarden vault"}</h1>
-          <p className="mt-1 whitespace-pre-line text-sm text-muted-foreground" role="status">
+          <p className="whitespace-pre-line text-sm text-muted-foreground not-empty:mt-1" role="status">
             {hasChanges
-              ? `${describeItemChange(originalCounts, currentCounts)} · ${hasUnexportedChanges ? "Unexported changes" : "Exported"}`
-              : hasUnexportedChanges ? "Original vault restored · Different from your last export"
-              : isDemo ? "Sample data only. You can try changes and undo them." : "Your original file stays unchanged."}
+              ? `${hasUnexportedChanges ? "Unexported changes" : "Exported"} · ${describeItemChange(originalCounts, currentCounts)}`
+              : hasUnexportedChanges && "Original vault restored · Different from your last export"}
           </p>
         </div>
-        <Button variant="ghost" size="sm" onClick={goBackToHome}>
-          <X /> Close vault
-        </Button>
-      </header>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b">
-        <nav className="flex items-center gap-5" aria-label="Vault views">
-          <button className="vault-tab" aria-pressed={tab === "all"} onClick={showAll}>
-            All items <span>{totalItems}</span>
-          </button>
-          <button className="vault-tab" aria-pressed={tab === "duplicates"} onClick={showDuplicates}>
-            Duplicates {groups && <span>{groups.length}</span>}
-          </button>
-        </nav>
-        <div className="flex flex-wrap items-center gap-2 pb-2">
+        <div className="flex flex-wrap items-center gap-2">
           {hasChanges && (
             <>
               <CompareJsonDialog />
@@ -236,7 +224,27 @@ export default function VaultPage({ goBack }: Props) {
             </>
           )}
           <ExportVaultDialog />
+          <Button variant="outline" size="sm" onClick={goBackToHome}>
+            <X /> Close vault
+          </Button>
         </div>
+      </header>
+
+      <div className="flex flex-wrap items-center justify-between gap-x-3 border-b">
+        <nav className="flex items-center gap-5" aria-label="Vault views">
+          <button className="vault-tab" aria-pressed={tab === "all"} onClick={showAll}>
+            All items <span>{totalItems}</span>
+          </button>
+          <button className="vault-tab" aria-pressed={tab === "duplicates"} onClick={showDuplicates}>
+            Duplicates {groups && <span>{groups.length}</span>}
+          </button>
+        </nav>
+        {tab === "duplicates" && groups && (
+          <Label className="cursor-pointer py-2 font-normal">
+            <Checkbox checked={differences} onCheckedChange={value => setDifferences(value === true)} />
+            Only differences
+          </Label>
+        )}
       </div>
 
       {tab === "all" && (
@@ -311,7 +319,7 @@ export default function VaultPage({ goBack }: Props) {
       {/* Defer scanning until the first visit, then preserve the page across tab switches. */}
       {hasOpenedDuplicates && (
         <div hidden={tab !== "duplicates"}>
-          <DuplicatesPage groups={groups} active={tab === "duplicates"} retry={retry} />
+          <DuplicatesPage groups={groups} active={tab === "duplicates"} retry={retry} differences={differences} />
         </div>
       )}
 

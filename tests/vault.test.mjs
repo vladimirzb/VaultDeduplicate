@@ -117,6 +117,17 @@ test("counts each protected login once and reports the actual reviewed vault siz
   assert.deepEqual(countLogins([]), { related: 0, protectedCount: 0 });
 });
 
+test("same-name logins keep their item numbers even when one is ignored", () => {
+  const vault = createDemoVault();
+  vault.items[1].name = vault.items[3].name = "Work";
+  const [group] = findDuplicates(vault);
+  const plan = generateJoinPlan(group, 0, [{ entryIndex: 1, uriIndexes: [0] }]);
+  assert.equal(plan.main.displayName, plan.main.item.name);
+  assert.equal(plan.sources[0].entry.displayName, "Work · Item 2");
+  assert.equal(plan.ignored.find(entry => entry.index === 3).displayName, "Work · Item 4");
+  assert.equal(vault.items[1].name, "Work");
+});
+
 test("Bitwarden count limits warn only above the limits and leave every record intact", () => {
   const vault = {
     items: Array.from({ length: 40_000 }, (_, i) => ({
@@ -168,7 +179,7 @@ test("joining both demo TOTP logins copies at most one key and protects the othe
   assert.ok(first.login.totp && second.login.totp && first.login.totp !== second.login.totp);
   const row = comparisonRows(group, true).find(row => row.name === "TOTP");
   assert.deepEqual(row.cells.flat().filter(cell => cell.label !== "—"), [
-    { label: "Configured · 1" }, { label: "Configured · 2" },
+    { label: "Key 1" }, { label: "Key 2" },
   ]);
   const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
   const plan = generateJoinPlan(group, 0, selection);

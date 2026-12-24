@@ -178,51 +178,63 @@
   .drop-zone ~ div { margin-top: 0.75rem; padding-top: 0.5rem; }
 }
 
-/* Shared rows keep each login aligned, including when URLs wrap. */
+/* Keep the login and field names in view while reviewing large groups. */
 .comparison-scroll {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: 65dvh;
+  scroll-padding: 4rem 0 0 15rem;
   border-top: 1px solid var(--border);
 }
 .comparison {
   width: 100%;
-  table-layout: fixed;
   text-align: left;
   font-size: 0.8125rem;
   line-height: 1.25rem;
 }
 .comparison :is(th, td) {
-  padding: 0.5rem 0.875rem;
+  vertical-align: top;
+  min-width: 6rem;
+  max-width: 22rem;
+  padding: 0.625rem 0.875rem;
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
-.comparison tr > * + * { border-left: 1px solid var(--border); }
+.comparison td { border-left: 1px solid var(--border); }
+.comparison th {
+  background: var(--card);
+  font-weight: 600;
+}
 .comparison thead th {
-  background: var(--muted);
-  vertical-align: top;
+  position: sticky;
+  top: 0;
+  z-index: 2;
   padding-block: 0.75rem;
 }
 .comparison tr > th:first-child {
   position: sticky;
   left: 0;
   z-index: 1;
-  width: 8rem;
-  color: var(--muted-foreground);
-  background: var(--muted);
-  font-weight: 500;
+  min-width: 11.5rem;
+  max-width: 15rem;
 }
-.comparison [data-different="true"] > th:first-child {
-  color: var(--foreground);
-  box-shadow: inset 3px 0 #d89930;
+.comparison thead tr > th:first-child { z-index: 3; }
+.comparison thead tr:has([data-different="false"]) [data-different="true"] {
+  box-shadow: inset 0 -2px #d89930;
 }
-.comparison [data-different="true"] td {
-  background: color-mix(in srgb, #d89930 6%, var(--card));
+@media (max-width: 480px) {
+  .comparison-scroll { scroll-padding-left: 0; }
+  .comparison tr > th:first-child { left: auto; }
 }
 .comparison > :last-child tr:last-child > * { border-bottom: none; }
 
 .join-dialog {
-  width: min(46rem, 100vw - 1.5rem);
+  width: min(50.5rem, 100vw - 1.5rem);
   max-width: none;
   max-height: min(52rem, 100dvh - 2rem);
+}
+.join-dialog > [data-slot="dialog-close"] {
+  top: 1rem;
+  right: 1rem;
 }
 .join-review > section {
   display: grid;
@@ -247,8 +259,8 @@
 .join-footer > :last-child { margin-left: auto; }
 @media (max-height: 550px), (max-width: 520px) {
   .join-dialog { max-height: calc(100dvh - 1rem); }
+  .join-dialog > [data-slot="dialog-close"] { top: 0.5rem; right: 0.5rem; }
   .join-dialog [data-slot="dialog-header"] { padding-block: 0.625rem; gap: 0.25rem; }
-  .join-dialog [data-slot="dialog-description"] { font-size: 0.75rem; }
   .join-footer { padding: 0.625rem 1rem; gap: 0.5rem; }
 }
 
@@ -260,7 +272,6 @@
   .json-comparison th p + p { margin-left: 0.5rem; }
 }
 @media (max-height: 350px) {
-  .join-dialog [data-slot="dialog-description"] { display: none; }
   .join-dialog [data-slot="dialog-title"] { font-size: 0.9375rem; }
   .join-footer { padding-block: 0.375rem; }
   .json-dialog [data-slot="dialog-description"] { display: none; }

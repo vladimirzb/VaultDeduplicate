@@ -34,7 +34,9 @@ async function launch(t) {
   const button = (name, scope = page) => scope.getByRole("button", { name, exact: typeof name === "string" });
   const box = name => page.getByRole("checkbox", { name });
   const dialog = page.getByRole("dialog");
-  const choose = (login, action) => button(action, dialog.getByRole("group", { name: "Action for " + login })).click();
+  const choose = (login, action) => action === "Keep"
+    ? button(`Keep ${login}`, dialog).click()
+    : box(`Join ${login}`).click();
   const expand = () => page.locator('[data-slot="accordion-trigger"]').first().click();
   await button("Try the demo vault").waitFor();
   assert.equal(page.url(), "vault://app/index.html");
@@ -85,11 +87,16 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await search.fill("no-match-here");
   await page.getByText("No matching duplicate groups.").waitFor();
   assert.ok(await button("Duplicates 1").isVisible());
+  await search.fill("protected");
+  await page.getByText("1 of 1 group · 4 logins · 2 protected").waitFor();
   await search.fill("");
   await expand();
   assert.equal(scans, 1);
 
   const comparison = page.getByRole("region", { name: "Login comparison" });
+  await page.getByText("Different TOTP keys").waitFor();
+  await comparison.getByRole("columnheader", { name: /TOTP/ }).waitFor();
+  await comparison.getByRole("row", { name: /Demo protected login.*Key 2/ }).waitFor();
   const hidden = button(/^Reveal password for /, comparison);
   assert.equal(await hidden.count(), 4);
   await hidden.first().click();
@@ -106,13 +113,22 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   assert.equal(await hidden.count(), 0);
 
   await button("Join").click();
+  await page.getByRole("dialog", { name: "Choose the login to keep" }).waitFor();
+  await choose("Demo similar-domain login", "Keep");
+  await choose("Demo main login", "Join");
+  await button("Change login to keep").click();
   await choose("Demo main login", "Keep");
+  await page.getByRole("dialog", { name: "Choose logins to join" }).waitFor();
+  assert.ok(await button("Review join").isDisabled());
+  assert.equal(await box(/^Join /).count(), 3);
   await choose("Demo same-domain login", "Join");
   await choose("Demo protected login", "Join");
   const fieldInfo = button(/Which fields won’t transfer from Demo protected login/);
   await fieldInfo.hover();
   await page.getByRole("tooltip").getByText("item.syntheticMetadata").waitFor();
   await button("Review join").click();
+  await page.getByRole("dialog", { name: "Verify access" }).waitFor();
+  await dialog.getByText(/Anyone with access to this login can generate codes/).waitFor();
   assert.equal(await button("Automatic join").getAttribute("aria-pressed"), "true");
   await button("Manual join").click();
   const destinations = box(/checked this destination/);
@@ -125,7 +141,8 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await destinations.last().click();
   await button("Review changes").click();
   await button("Copy all URLs").waitFor();
-  await dialog.getByText("Archive candidates · 0").waitFor();
+  await dialog.getByText("Keep both logins active").waitFor();
+  assert.equal(await dialog.getByText(/Archive candidates/).count(), 0);
   await button("Back").click();
   await button("Automatic join").click();
   const active = dialog.getByRole("combobox", { name: "TOTP for Demo same-domain login" });
@@ -155,18 +172,22 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   const action = dialog.getByRole("combobox", { name: "After joining duplicates" });
   const archive = box(/Archive Demo same-domain login/);
   const removal = box(/Remove Demo same-domain login/);
-  assert.equal(await action.innerText(), "Archive duplicates (recommended)");
+  assert.equal(await action.innerText(), "Archive duplicates");
+  await dialog.getByText(/Until checked, this login stays active/).waitFor();
+  const websites = button("2 websites", dialog);
+  await websites.click();
+  await dialog.getByText("https://secure.example.com").waitFor();
+  await websites.click();
   assert.ok(!await archive.isChecked());
   assert.equal(await box(/Archive Demo protected login/).count(), 0);
   await dialog.getByText("5 → 5 items · 0 removed").waitFor();
   await dialog.getByText("Hidden backup only").waitFor();
-  const details = button("View detailed changes");
+  const details = button("Details and 1 ignored login");
   assert.equal(await details.getAttribute("aria-expanded"), "false");
   await details.click();
   await dialog.getByText(/Demo protected login → TOTP backup/).waitFor();
+  await dialog.getByText("Ignored · Demo similar-domain login").waitFor();
   await details.click();
-  await button("Ignored items · 1").click();
-  await dialog.getByText("Demo similar-domain login").waitFor();
   await confirm.click();
   assert.ok(await apply.isEnabled());
   await archive.click();
@@ -182,14 +203,14 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await button("Back").click();
   assert.equal(await backup.innerText(), "Save as hidden field");
   await button("Review changes").click();
-  assert.equal(await action.innerText(), "Archive duplicates (recommended)");
+  assert.equal(await action.innerText(), "Archive duplicates");
   assert.ok(!await archive.isChecked());
   assert.ok(!await confirm.isChecked());
   await confirm.click();
   await archive.click();
   assert.ok(!await confirm.isChecked());
   assert.ok(await apply.isDisabled());
-  await dialog.getByText("Kept active · 1").waitFor();
+  await dialog.getByText("Demo protected login stays active").waitFor();
   const summary = "5 → 4 active · 1 archived · 5 total · 0 removed";
   await dialog.getByText(summary).waitFor();
   await archive.focus();
@@ -200,9 +221,9 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await confirm.click();
   await apply.click();
   await dialog.waitFor({ state: "hidden" });
-  await page.getByText("3 related logins").waitFor();
+  await button(/3 logins/).waitFor();
   await button("All items 5").click();
-  await page.getByText(summary + " · Unexported changes").waitFor();
+  await page.getByText("Unexported changes · " + summary).waitFor();
   const archivedRow = page.getByRole("row", { name: /Demo same-domain login Archived/ });
   await archivedRow.waitFor();
   assert.equal(await page.getByText("Archived", { exact: true }).count(), 1);
@@ -211,6 +232,8 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await button("Compare JSON").click();
   const region = dialog.getByRole("region", { name: "JSON comparison" });
   await region.getByText(/Demo same-domain login · Archived/).waitFor();
+  assert.equal(await region.getByRole("heading", { name: /Removed items/ }).count(), 0);
+  await dialog.getByText(/0 items removed/).waitFor();
   await region.getByText(/"archivedDate": "••••••••"/).waitFor();
   const masked = button(/^Reveal /, region);
   await masked.first().waitFor();
@@ -225,6 +248,8 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await button("Export vault").click();
   await dialog.getByText(/including 1 archived item/).waitFor();
   await dialog.getByText(/Importing won’t archive existing logins/).waitFor();
+  await button("Encryption details").press("Enter");
+  await dialog.getByText(/Argon2id/).waitFor();
   await button("Export encrypted JSON").waitFor();
   await button("Cancel").click();
   await button("Close vault").click();
@@ -244,14 +269,14 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   assert.ok(!main.archivedDate && !source.archivedDate);
   const field = main.fields.find(field => field.name.startsWith("TOTP backup"));
   assert.ok(field.type === 1 && field.value === source.login.totp && field.value !== main.login.totp);
-  await page.getByText(summary + " · Exported").waitFor();
+  await page.getByText("Exported · " + summary).waitFor();
   await button("Undo").click();
   await button("All items 5").waitFor();
   await page.getByText("Demo same-domain login", { exact: true }).waitFor();
   assert.equal(await archivedRow.count(), 0);
   assert.equal(await button("Compare JSON").count(), 0);
   await button("Duplicates 1").click();
-  await page.getByText("4 related logins").waitFor();
+  await button(/4 logins/).waitFor();
   await button("Close vault").click();
   await button("Discard and close vault").waitFor();
   assert.equal(await dialog.getByText("Local changes").count(), 0);
@@ -261,7 +286,7 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await page.getByText("Demo protected login", { exact: true }).waitFor();
   await archivedRow.waitFor();
   await button("Duplicates").click();
-  await page.getByText("3 related logins").waitFor();
+  await button(/3 logins/).waitFor();
 });
 
 test("archive, export, then remove shows restoration counts only on Reset", async t => {
@@ -382,7 +407,7 @@ test("manual review after a local join still lists both original URLs and warns 
   await button("Manual join").click();
   await dialog.getByText(/Manual review uses the main login from the original export/).waitFor();
   await button("Review changes").click();
-  await dialog.getByText("URLs to copy · 2").waitFor();
+  assert.equal(await dialog.getByRole("button", { name: /^Copy https:/ }).count(), 2);
   await dialog.getByText(/attachments and changes made since the export/).waitFor();
   await button("Done").click();
   await button("Undo").click();
@@ -455,12 +480,13 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await button("Review join").click();
   await button("Manual join").click();
   await button("Review changes").click();
-  await dialog.getByText("Archive candidates · 0").waitFor();
+  await dialog.getByText("Keep Login 3 active").waitFor();
+  assert.equal(await dialog.getByText(/Archive candidates/).count(), 0);
   await button(/Which fields won’t transfer from Login 3/).hover();
   await page.getByRole("tooltip").getByText("item.extra").waitFor();
   await button("Done").click();
   await expand();
-  await button("Join", page.getByRole("region", { name: /^Login 0 / })).click();
+  await button("Join", page.locator('[data-slot="accordion-item"]').filter({ hasText: /Login 0/ })).click();
   await choose("Login 0", "Keep");
   await choose("Login 1", "Join");
   await button("Review join").click();
@@ -474,6 +500,7 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await button("Compare JSON").click();
   const region = dialog.getByRole("region", { name: "JSON comparison" });
   const rows = region.locator("tbody tr");
+  await region.getByRole("heading", { name: "Removed items (1)" }).waitFor();
   await dialog.getByText("Page 1 of 2").waitFor();
   assert.equal(await rows.count(), 200);
   assert.ok(await button("Previous page").isDisabled());

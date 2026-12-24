@@ -165,7 +165,7 @@ flowchart TB
 
 Each group counts a login with TOTP or passkeys once as protected. A TOTP field containing only whitespace is marked **Invalid TOTP**. The app keeps the login and blocks copying or overwriting that field.
 
-[`compareLogins.ts`](../src/lib/vault/compareLogins.ts) compares the original field values before formatting and masking them for **Only differences**. Two URLs on the same host can differ in their match rules or paths. The comparison also covers folders, reprompt settings, organizations, collections, attachments and extra item or login properties. The **Additional data** row hides values behind numbered variants. It compares extra fields by name and preserves array order.
+[`compareLogins.ts`](../src/lib/vault/compareLogins.ts) compares the original field values before formatting and masking them for **Only differences**. Two URLs on the same host can differ in their match rules or paths. The comparison also covers folders, reprompt settings, organizations, collections, attachments and extra item or login properties. The **Additional data** column hides values behind numbered variants. It compares extra fields by name and preserves array order.
 
 ```mermaid
 flowchart TD
@@ -188,13 +188,21 @@ flowchart TD
 
 Exact matches take priority. For example, 500 logins with the same username and domain need 499 links to connect the group. Storing every matching pair would require 124,750 links. Groups are transitive. If A matches B and B matches C, all three appear together even if A and C have no direct match. Password status is calculated after grouping, not used as the grouping criterion.
 
+## Compact review layout
+
+Give each step one accessible title and a short progress indicator. Keep the chosen login visible and identify same-name entries by their item number. Use a single outcome per source and omit empty categories. Put timestamps, field names and other supporting details in keyboard-accessible disclosures when they do not affect a decision.
+
+In **Verify access**, put websites and autofill rules on the left and two-factor choices or the manual checklist on the right. Stack them in the same order in narrow windows. Put shared warnings above the affected controls and exceptions beside the specific login or URL. Keep full addresses, match rules, skipped destinations and protection reasons visible. Use text alongside icons and check both themes.
+
+Keep sensitive values masked. Keep approval for a key's source separate from the final join confirmation. Show the consequences of archiving, removing, or importing before the user commits. When testing a layout change, check keyboard navigation, zoom, long labels, skipped transfers and changes to an approved plan.
+
 ## Manual and automatic joining
 
 Local joins never change Bitwarden. Manual review looks up the main login by its unique ID in the original import, even if an earlier removal shifted its position. A locally edited source stays under review until you undo the change or import a fresh export. Missing or repeated IDs prevent manual archive recommendations. Repeated IDs also disable item links across the session. Check the live entries for attachments and later edits.
 
 The dialog has three steps.
 
-1. **Select** builds a read-only `JoinPlan` with `generateJoinPlan()`.
+1. **Select** starts with the login to keep. Source checkboxes and their indented website choices build a read-only `JoinPlan` with `generateJoinPlan()`. Changing the kept login clears the selections.
 2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, each source’s dropdown controls its TOTP transfer. `prepareAutomaticJoin()` accepts one optional active source and a map of backup source indexes to random field suffixes. Clearing a newly selected active key clears dependent backups. Switching methods clears TOTP choices.
 3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears the TOTP source approval and final confirmation. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL and TOTP choices.
 

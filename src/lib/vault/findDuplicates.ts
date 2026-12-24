@@ -18,6 +18,7 @@ type DomainMatch =
 export type DuplicateEntry = {
   index: number;
   item: VaultItem;
+  displayName: string;
   original: VaultItem | null | undefined;
   totpStatus: "absent" | "invalid" | "configured";
   hasPasskey: boolean;
@@ -279,10 +280,17 @@ export function scanDuplicates(buckets: ScanEntry[][]): ScanGroup[] {
 // Bind results to the exact snapshot checked by the join dialog.
 export function duplicateGroups(vault: DecryptedVault, groups: ScanGroup[], originals = indexOriginalItems(vault)): DuplicateGroup[] {
   return groups.map(({ indexes, matches }) => {
+    // Include ignored entries so a login keeps the same label throughout review.
+    const names = new Map<string, number>();
+    for (const index of indexes) {
+      const { name } = vault.items[index];
+      names.set(name, (names.get(name) ?? 0) + 1);
+    }
     const entries = indexes.map(index => {
       const item = vault.items[index];
       return {
         index, item,
+        displayName: names.get(item.name) === 1 ? item.name : `${item.name} · Item ${index + 1}`,
         original: item.id ? originals.get(item.id.toLowerCase()) : undefined,
         totpStatus: getTotpStatus(item.login?.totp),
         hasPasskey: !!item.login?.fido2Credentials?.length,

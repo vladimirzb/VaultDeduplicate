@@ -33,7 +33,7 @@ type ComparisonRow = {
 function row(
   name: string,
   values: unknown[],
-  format: (value: unknown, i: number) => string,
+  format: (value: unknown, i: number, variant?: number) => string,
   options: { reveal?: boolean; variants?: boolean } = {},
 ): ComparisonRow | null {
   const normalized = values.map(normalizeValue);
@@ -45,12 +45,13 @@ function row(
   });
   const cells = normalized.map((value, i) => {
     if (value === null) return [{ label: "—" }];
-    const variant = options.variants && variants.size > 1 ? ` · ${variants.get(keys[i])}` : "";
-    if (!options.reveal) return [{ label: format(value, i) + variant }];
+    const variant = variants.size > 1 ? variants.get(keys[i]) : undefined;
+    const suffix = options.variants && variant ? ` · ${variant}` : "";
+    if (!options.reveal) return [{ label: format(value, i, variant) + suffix }];
     // Reveal separate URL, custom field and password history records independently.
     const records = Array.isArray(value) ? value : [value];
     return records.map((detail, index) => ({
-      label: format(detail, index) + variant,
+      label: format(detail, index) + suffix,
       id: detail == null ? undefined : `${name}-${i}-${index}`,
       detail,
     }));
@@ -65,7 +66,7 @@ export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boo
       url => parseHttpUrl((url as { uri?: unknown })?.uri)?.hostname ?? "Other URL", { reveal: true }),
     row("Password", items.map(item => item.login?.password), () => "••••••••", { reveal: true, variants: true }),
     row("TOTP", items.map(item => item.login?.totp),
-      (_, i) => entries[i].totpStatus === "invalid" ? "Invalid" : "Configured", { variants: true }),
+      (_, i, key) => entries[i].totpStatus === "invalid" ? "Invalid" : key ? `Key ${key}` : "Configured"),
     row("Passkeys", items.map(item => item.login?.fido2Credentials), count, { variants: true }),
     row("Notes", items.map(item => item.notes), () => "Present", { reveal: true, variants: true }),
     row("Custom fields", items.map(item => item.fields), (_, i) => `Field ${i + 1}`, { reveal: true, variants: true }),

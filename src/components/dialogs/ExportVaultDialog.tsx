@@ -18,9 +18,11 @@ import { useJsonImported } from "@/context/jsonImportedContext";
 import { exportBitwarden, MIN_EXPORT_PASSWORD_LENGTH, MAX_PASSWORD_BYTES } from "@/lib/openInBitwarden";
 import { importLimitWarnings } from "@/lib/vault/importLimits";
 
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { StatisticCards } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 import {
   Dialog,
@@ -38,8 +40,6 @@ export default function ExportVaultDialog() {
   const {
     originalVault,
     decryptedVault,
-    changeCount,
-    originalCounts,
     currentCounts,
     removedItemCount,
     markVaultExported,
@@ -145,6 +145,7 @@ export default function ExportVaultDialog() {
       <DialogTrigger
         render={
           <Button
+            variant="outline"
             size="sm"
             disabled={!decryptedVault}
           />
@@ -156,18 +157,21 @@ export default function ExportVaultDialog() {
       </DialogTrigger>
 
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
         showCloseButton={!busy}
       >
-        <DialogHeader>
-          <DialogTitle>
-            Export Bitwarden vault
-          </DialogTitle>
-
-          <DialogDescription>
-            Save the current working vault as a
-            password-protected encrypted JSON file.
-          </DialogDescription>
+        <DialogHeader className="-mx-4 gap-0 border-b">
+          <DialogTitle className="px-5 pb-4 pr-12 text-lg font-semibold">Export encrypted vault</DialogTitle>
+          {exportedCount === null && (
+            <DialogDescription className="border-t px-5 py-4 text-xs">
+              <span className="mb-1 block text-sm font-semibold text-foreground">
+                {currentCounts.total} {currentCounts.total === 1 ? "item" : "items"}
+                {currentCounts.archived > 0 && `, including ${currentCounts.archived} archived ${currentCounts.archived === 1 ? "item" : "items"}`}
+                {" · "}<span className={removedItemCount ? "text-destructive" : undefined}>{removedItemCount} removed</span>
+              </span>
+              All folders included. Your original file stays unchanged.
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         {limitWarnings.length > 0 && (
@@ -187,7 +191,7 @@ export default function ExportVaultDialog() {
               role="status"
               className="space-y-3 rounded-lg border border-green-500/30 bg-green-500/5 p-4"
             >
-              <div className="flex items-center gap-2 text-green-600 dark:text-green-400">
+              <div className="flex items-center gap-2 text-green-700 dark:text-green-400">
                 <CheckCircle2 className="size-5 shrink-0" />
 
                 <p className="font-medium">
@@ -196,8 +200,7 @@ export default function ExportVaultDialog() {
               </div>
 
               <p className="text-sm">
-                {exportedCount} items were saved
-                in the encrypted JSON file.
+                {exportedCount} {exportedCount === 1 ? "item was" : "items were"} saved in the encrypted JSON file.
               </p>
 
               <p className="text-xs text-muted-foreground">
@@ -226,54 +229,8 @@ export default function ExportVaultDialog() {
             className="space-y-4"
             onSubmit={exportVault}
           >
-            {/* Export format */}
-            <div className="flex items-start gap-3 rounded-lg border border-green-500/30 bg-green-500/5 p-3">
-              <LockKeyhole className="mt-0.5 size-5 shrink-0 text-green-600 dark:text-green-400" />
-
-              <div className="space-y-1">
-                <p className="text-sm font-medium">
-                  Password-protected encrypted JSON
-                </p>
-
-                <p className="text-xs text-muted-foreground">
-                  Argon2id key derivation and
-                  authenticated encryption using
-                  Bitwarden's cryptographic library.
-                </p>
-              </div>
-            </div>
-
-            {/* Working vault summary */}
-            <StatisticCards
-              stats={[
-                {
-                  label: "Original items",
-                  value: originalCounts.total,
-                },
-                {
-                  label: "Exported items",
-                  value: currentCounts.total,
-                },
-                {
-                  label: "Removed items",
-                  value: removedItemCount,
-                },
-              ]}
-            />
-
-            <p className="text-xs text-muted-foreground">
-              {changeCount} local {changeCount === 1 ? "change" : "changes"}. All remaining items and folders will be saved
-              {currentCounts.archived > 0 && `, including ${currentCounts.archived} archived ${currentCounts.archived === 1 ? "item" : "items"}`}.
-            </p>
-
-            {/* Export password */}
             <div className="space-y-2">
-              <label
-                htmlFor={passwordId}
-                className="text-sm font-medium"
-              >
-                Export password
-              </label>
+              <Label htmlFor={passwordId}>Export password</Label>
 
               <Input
                 id={passwordId}
@@ -282,7 +239,7 @@ export default function ExportVaultDialog() {
                 spellCheck={false}
                 disabled={busy}
                 value={password}
-                placeholder="Enter a strong password"
+                aria-describedby={`${passwordId}-help`}
                 aria-invalid={
                   password.length > 0 &&
                   !validPassword
@@ -293,22 +250,13 @@ export default function ExportVaultDialog() {
                 }}
               />
 
-              <p className="text-xs text-muted-foreground">
-                Use a strong, unique password with at
-                least {MIN_EXPORT_PASSWORD_LENGTH} characters and at most {MAX_PASSWORD_BYTES} UTF-8 bytes.
-                It can differ from your original export
-                password.
+              <p id={`${passwordId}-help`} className="text-xs text-muted-foreground">
+                Use a strong, unique password of at least {MIN_EXPORT_PASSWORD_LENGTH} characters and up to {MAX_PASSWORD_BYTES.toLocaleString("en-US")} UTF-8 bytes.
               </p>
             </div>
 
-            {/* Password confirmation */}
             <div className="space-y-2">
-              <label
-                htmlFor={confirmationId}
-                className="text-sm font-medium"
-              >
-                Confirm password
-              </label>
+              <Label htmlFor={confirmationId}>Confirm password</Label>
 
               <Input
                 id={confirmationId}
@@ -317,7 +265,7 @@ export default function ExportVaultDialog() {
                 spellCheck={false}
                 disabled={busy}
                 value={confirmation}
-                placeholder="Repeat the export password"
+                aria-describedby={confirmation ? `${confirmationId}-status` : undefined}
                 aria-invalid={
                   confirmation.length > 0 &&
                   !passwordsMatch
@@ -330,9 +278,11 @@ export default function ExportVaultDialog() {
 
               {confirmation.length > 0 && (
                 <p
+                  id={`${confirmationId}-status`}
+                  role="status"
                   className={`text-xs ${
                     passwordsMatch
-                      ? "text-green-600 dark:text-green-400"
+                      ? "text-green-700 dark:text-green-400"
                       : "text-destructive"
                   }`}
                 >
@@ -343,27 +293,29 @@ export default function ExportVaultDialog() {
               )}
             </div>
 
-            {/* Bitwarden import warning */}
-            <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <Accordion>
+              <AccordionItem value="encryption">
+                <AccordionTrigger type="button" className="flex-none items-center gap-2 py-1 text-xs text-muted-foreground">
+                  <LockKeyhole className="size-4" /> Encryption details
+                </AccordionTrigger>
+                <AccordionContent className="pt-1 pb-0 text-xs leading-5 text-muted-foreground">
+                  Bitwarden’s library protects this JSON with Argon2id key derivation and authenticated encryption.
+                  Your password can differ from the original export password.
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
 
-              <div className="space-y-2">
-                <p className="text-sm font-medium text-amber-600 dark:text-amber-400">
-                  Important import information
-                </p>
-
-                <p className="text-xs">
-                  Bitwarden imports add new entries. Importing into a populated vault can create duplicates.
+            <Alert role="note" className="gap-y-1 border-0 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300">
+              <AlertTriangle />
+              <AlertTitle>Importing can create duplicates</AlertTitle>
+              <AlertDescription className="space-y-1 text-xs leading-5 text-inherit">
+                <div>
+                  Bitwarden imports add new entries.
                   {currentCounts.archived > 0 && " Importing won’t archive existing logins. Bitwarden Archive requires a paid plan."}
-                </p>
-
-                <p className="text-xs">
-                  Keep your original backup. Verify the
-                  exported file before considering any
-                  changes to your online vault.
-                </p>
-              </div>
-            </div>
+                </div>
+                <div>Keep your original backup and verify the new file before editing your online vault.</div>
+              </AlertDescription>
+            </Alert>
 
             {/* Export errors */}
             {error && (
@@ -375,17 +327,7 @@ export default function ExportVaultDialog() {
               </div>
             )}
 
-            {/* Export progress */}
-            {busy && (
-              <div
-                role="status"
-                className="flex items-center gap-2 text-sm text-muted-foreground"
-              >
-                <Loader2 className="size-4 shrink-0 animate-spin" />
-
-                {exportText}
-              </div>
-            )}
+            <span role="status" className="sr-only">{busy && exportText}</span>
 
             <DialogFooter>
               <DialogClose

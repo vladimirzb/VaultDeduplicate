@@ -1,7 +1,7 @@
 import { Clock3, ExternalLink, ShieldCheck } from "lucide-react";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import { openInBitwarden } from "@/lib/openInBitwarden";
-import { isProtectedLogin, type DuplicateEntry } from "@/lib/vault/findDuplicates";
+import type { DuplicateEntry } from "@/lib/vault/findDuplicates";
 import { Button } from "@/components/ui/button";
 
 export function OpenInBitwardenButton({ itemId }: { itemId: string | null | undefined }) {
@@ -15,10 +15,11 @@ export function OpenInBitwardenButton({ itemId }: { itemId: string | null | unde
   );
 }
 
-export function LoginIndicators({ entry, latest }: { entry: DuplicateEntry; latest: boolean }) {
-  const protectedLogin = isProtectedLogin(entry);
-  if (!latest && !protectedLogin) return null;
-  const totp = entry.totpStatus === "invalid" ? "Invalid TOTP" : entry.totpStatus === "configured" && "TOTP";
+export function LoginIndicators({ entry, latest, showTotp = true }: {
+  entry: DuplicateEntry; latest: boolean; showTotp?: boolean;
+}) {
+  const totp = entry.totpStatus === "invalid" ? "Invalid TOTP" : showTotp && entry.totpStatus === "configured" && "TOTP";
+  if (!latest && !totp && !entry.hasPasskey) return null;
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-medium">
       {latest && (
@@ -26,7 +27,7 @@ export function LoginIndicators({ entry, latest }: { entry: DuplicateEntry; late
           <Clock3 className="size-3.5" /> Latest
         </span>
       )}
-      {protectedLogin && (
+      {(totp || entry.hasPasskey) && (
         <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
           <ShieldCheck className="size-3.5" />
           {[totp, entry.hasPasskey && "Passkey"].filter(Boolean).join(" · ")}

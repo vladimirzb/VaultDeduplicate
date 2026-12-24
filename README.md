@@ -20,14 +20,14 @@
 
 ## Try the demo
 
-Choose **Try the demo vault** → **Unlock vault**. The sample password is already filled in. Open **Duplicates** and expand **Demo main login** to compare four logins side by side.
+Choose **Try the demo vault** → **Unlock vault**. The sample password is already filled in. Open **Duplicates** and expand **Demo main login** to compare the four logins, one per row.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/comparison-light.png" />
   <img src="docs/screenshots/demo-preview.png" alt="Four demo logins share a password but have different websites, two-factor settings and modification dates. Passwords and notes are masked." />
 </picture>
 
-All four passwords match. Two logins use **different keys** to generate time-based one-time passwords (TOTP). The labels **Configured · 1** and **Configured · 2** let you tell the keys apart while keeping both hidden.
+All four passwords match. Two logins use **different keys** to generate time-based one-time passwords (TOTP). The labels **Key 1** and **Key 2** let you tell the keys apart while keeping both hidden.
 
 <details>
 <summary><strong>Open the sample vault and compare only the differences</strong></summary>
@@ -36,7 +36,7 @@ All four passwords match. Two logins use **different keys** to generate time-bas
 | :---: | :---: |
 | [![Opening screen with Try the demo vault below the file picker](docs/screenshots/open-vault.png)](docs/screenshots/open-vault.png) | [![Unlock screen with demo.json selected and the sample password masked](docs/screenshots/unlock-demo.png)](docs/screenshots/unlock-demo.png) |
 
-**All items** starts with four logins and a secure note. In **Duplicates**, turn on **Only differences** to hide matching rows. The **Additional data** row shows that *Demo protected login* has extra information. Its contents stay hidden, and the join keeps that login for review.
+**All items** starts with four logins and a secure note. In **Duplicates**, turn on **Only differences** to hide matching columns. The **Additional data** column shows that *Demo protected login* has extra information. Its contents stay hidden, and the join keeps that login for review.
 
 ![Filtered comparison showing websites, TOTP settings, additional data on the protected login and modification dates](docs/screenshots/duplicate-overview.png)
 
@@ -47,7 +47,7 @@ All four passwords match. Two logins use **different keys** to generate time-bas
 
 **1. Choose the login to keep**
 
-Select **Join**. Keep *Demo main login*, select **Join** for *Demo same-domain login* and *Demo protected login*, and leave *Demo similar-domain login* on **Ignore**.
+Select **Join**, then **Keep** beside *Demo main login*. Check *Demo same-domain login* and *Demo protected login*. Leave *Demo similar-domain login* unchecked. The indented checkboxes let you choose individual websites.
 
 Hover over the ⓘ beside **Extra fields won’t transfer** or focus it with **Tab**. The demo shows that the kept login lacks `item.syntheticMetadata`. The tooltip lists field names and hides their values.
 
@@ -55,12 +55,12 @@ Hover over the ⓘ beside **Extra fields won’t transfer** or focus it with **T
 
 **2. Verify both websites and review the archive**
 
-Select **Review join**. **Automatic join** is selected by default. Check each sample website and its autofill rule. The default keeps all TOTP settings unchanged.
+Select **Review join**. On **Verify access**, **Automatic** is selected by default. Read the warning above each column. Check both sample URLs and their autofill rules. Each key starts on **Leave unchanged**.
 
 | Verify the destinations | Confirm the local changes |
 | --- | --- |
-| Set *Demo same-domain login* to **Use as active TOTP** and leave *Demo protected login* unchanged. Choose **Review changes**. | Leave **Archive duplicates** selected. Verify the key’s source and check **Archive Demo same-domain login**. *Demo protected login* stays under **Kept active**. |
-| [![Both websites verified and the same-domain login selected as the TOTP source](docs/screenshots/join-verification.png)](docs/screenshots/join-verification.png) | [![Confirmation shows two URLs to add, one login to archive, the protected login kept active and zero removals](docs/screenshots/automatic-join-summary.png)](docs/screenshots/automatic-join-summary.png) |
+| Set *Demo same-domain login* to **Use as active TOTP** and leave *Demo protected login* unchanged. Choose **Review changes**. | Leave **Archive duplicates** selected. Verify the key’s source and check **Archive Demo same-domain login**. The warning explains why *Demo protected login* stays active. |
+| [![Verify access with website and two-factor warnings above the verified destinations and selected TOTP source](docs/screenshots/join-verification.png)](docs/screenshots/join-verification.png) | [![Confirmation shows two URLs to add, one login to archive, the protected login kept active and zero removals](docs/screenshots/automatic-join-summary.png)](docs/screenshots/automatic-join-summary.png) |
 
 **3. Check the result**
 
@@ -78,14 +78,14 @@ Open **Compare JSON**. The main login and the archived login appear under **Modi
 
 Close the comparison and choose **Undo** to reverse the join. The same-domain login becomes active again and all four logins reappear in the duplicate group.
 
-To try a TOTP backup, keep *Demo protected login* and join *Demo same-domain login* directly. Choose **Review join** and set *Demo same-domain login* to **Save as hidden field**. Under **Review changes**, check for one hidden backup and zero removals. Expand **View detailed changes** to see the generated field name. Both logins keep their active keys.
+To try a TOTP backup, keep *Demo protected login* and join *Demo same-domain login* directly. Choose **Review join** and set *Demo same-domain login* to **Save as hidden field**. Under **Review changes**, check for one hidden backup and zero removals. Expand **Details** to see the generated field name. Both logins keep their active keys.
 
 </details>
 
 <details>
 <summary><strong>Preview a manual join without changing the vault</strong></summary>
 
-Keep *Demo main login* and select both logins marked **TOTP** as sources. Choose **Review join** → **Manual join**. Verify both sample websites and choose **Review changes**. The app lists the URLs and match rules you would use in Bitwarden. Both source logins stay under **Keep for review**.
+Keep *Demo main login* and check both logins marked **TOTP**. Choose **Review join** → **Manual**. Verify both sample websites and choose **Review changes**. The app lists each URL and match rule. Both sources must stay active because they hold two-factor keys.
 
 ![Manual review with two URLs ready to copy, no archive candidates and two logins to keep for review](docs/screenshots/manual-join.png)
 
@@ -158,16 +158,16 @@ The app checks the vault structure and archive dates when you open a file and ag
 ### Compare and join logins
 
 1. **Compare** · Open **Duplicates** to search and sort groups. Archived and deleted logins stay in the file and are excluded from joins. Usernames must match exactly, including case. Domains can match or look similar. Check the full addresses even when passwords match.
-2. **Select** · Choose **Join**, mark one login **Keep** and select the sources and URLs to transfer. Passkeys stay with their original entries.
+2. **Select** · Choose **Join**, then **Keep** beside one login. Check the sources and URLs to transfer. **Change** lets you choose a different main login and clears the selection. Passkeys stay with their original entries.
 3. **Verify** · Choose **Review join** and select a method below. Check each flagged address and autofill rule. The app skips unverified URLs. For automatic joins, choose what to do with each TOTP key.
-4. **Confirm** · Select **Review changes**. Check the websites, active TOTP source, backups and which logins will stay active. Expand **View detailed changes** for addresses, match rules and metadata.
+4. **Confirm** · Select **Review changes**. Check the websites, active TOTP source, backups and which logins will stay active. In an automatic join, expand the website count to see full addresses and match rules. **Details** shows modification dates, ignored logins and any backup field names.
 
 | Method | What happens |
 | --- | --- |
-| **Manual join** | Copy each approved URL into Bitwarden and set its match rule. Review **Archive candidates** yourself. The checklist uses the main login in the original export. |
-| **Automatic join** | Review URLs and optional TOTP transfers, then choose what happens to eligible sources. **Apply join locally** changes only your working copy. |
+| **Manual** | Copy each approved URL into Bitwarden and set its match rule. Review **Archive candidates** yourself. The checklist uses the main login in the original export. |
+| **Automatic** | Review URLs and optional TOTP transfers, then choose what happens to eligible sources. **Apply join locally** changes only your working copy. |
 
-**After joining duplicates** offers three choices when a source passes the [join safeguards](#why-a-login-stays).
+**After joining** offers three choices when a source passes the [join safeguards](#why-a-login-stays).
 
 - **Archive duplicates** is the default. The complete source stays in **All items** and the encrypted export. Future duplicate scans skip it. [Bitwarden Archive](https://bitwarden.com/help/managing-items/#archive) requires a paid plan and keeps archived items out of normal search and autofill.
 - **Keep duplicates active** copies approved data to the main login and leaves the sources available for future scans. Use this option if you don’t have Bitwarden Archive.
@@ -175,14 +175,14 @@ The app checks the vault structure and archive dates when you open a file and ag
 
 If the vault already contains archived items, the preview shows how many this join will archive and how many will be archived overall. **Back** preserves **Keep duplicates active**. If you selected **Remove duplicates from export**, you’ll need to select it again. Review and confirm the changes again before applying.
 
-**Switching from automatic to manual?** Suppose a source has two new URLs and you added just one to the main login locally. When you review the same pair manually and verify both URLs, **URLs to copy** still lists both. The online login hasn’t changed.
+**Switching from automatic to manual?** Suppose a source has two new URLs and you added just one to the main login locally. When you review the same pair manually and verify both URLs, the manual review still lists both. The online login hasn’t changed.
 
 > [!IMPORTANT]
 > Before archiving or deleting a source in Bitwarden, save and test the main login. Check the source for attachments and edits made since the export. If either login has changed online, start with a fresh export.
 
 ### Why a login stays
 
-Both join previews show which URLs were skipped and why. Check **Keep for review** in a manual join or **Kept active** in an automatic join to see what protected each source.
+Both join previews show skipped URLs and explain why each protected login stays active. If several logins have the same name, use the item number to follow each one from comparison through confirmation.
 
 | What the app finds | What happens |
 | --- | --- |

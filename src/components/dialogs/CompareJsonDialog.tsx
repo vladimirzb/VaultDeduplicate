@@ -454,7 +454,6 @@ function getVisibleRows(
 const changedItemStyles = {
   removed: {
     title: "Removed items",
-    emptyText: "No items identified as removed.",
     marker: "−",
     card: "border-red-500/30 bg-red-500/5",
     heading: "text-red-600 dark:text-red-400",
@@ -463,7 +462,6 @@ const changedItemStyles = {
   },
   modified: {
     title: "Modified items",
-    emptyText: "No items identified as modified.",
     marker: "~",
     card: "border-amber-500/30 bg-amber-500/5",
     heading: "text-amber-600 dark:text-amber-400",
@@ -479,6 +477,7 @@ function ChangedItems({
   change: keyof typeof changedItemStyles;
   items: VaultItem[];
 }) {
+  if (!items.length) return null;
   const style = changedItemStyles[change];
   const { Icon } = style;
 
@@ -492,21 +491,14 @@ function ChangedItems({
         </h3>
       </div>
 
-      {items.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{style.emptyText}</p>
-      ) : (
-        <div className="max-h-32 space-y-1 overflow-y-auto">
-          {items.map((item, index) => (
-            <p
-              key={index}
-              className={`break-all text-sm font-medium ${style.item}`}
-            >
-              {`${style.marker} `}{item.name}
-              {item.archivedDate != null && " · Archived"}
-            </p>
-          ))}
-        </div>
-      )}
+      <div className="max-h-32 space-y-1 overflow-y-auto">
+        {items.map((item, index) => (
+          <p key={index} className={`break-all text-sm font-medium ${style.item}`}>
+            {`${style.marker} `}{item.name}
+            {item.archivedDate != null && " · Archived"}
+          </p>
+        ))}
+      </div>
     </div>
   );
 }
@@ -514,7 +506,7 @@ function ChangedItems({
 function ChangesSummary({ changes }: { changes: ItemChanges }) {
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid gap-2.5 sm:auto-cols-fr sm:grid-flow-col">
         <ChangedItems change="removed" items={changes.removed} />
         <ChangedItems change="modified" items={changes.modified} />
       </div>
