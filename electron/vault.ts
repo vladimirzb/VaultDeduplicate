@@ -43,7 +43,7 @@ export type VaultItem = {
   archivedDate?: string | null;
   collectionIds?: string[] | null;
   login?: VaultLogin | null;
-  fields?: unknown[] | null;
+  fields?: { name?: string | null; value?: string | null; type?: number | null; [key: string]: unknown }[] | null;
   passwordHistory?: unknown[] | null;
   [key: string]: unknown;
 };

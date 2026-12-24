@@ -21,17 +21,24 @@ export function additionalData(item: VaultItem) {
   return fields.length || login.length ? { fields, login } : null;
 }
 
-function hasMissingFields(main: Record<string, unknown>, source: Record<string, unknown>, known: Set<string>) {
-  return extraFields(source, known).some(([name, value]) =>
-    !Object.hasOwn(main, name) || JSON.stringify(value) !== JSON.stringify(main[name])
-  );
+function matchesField(record: Record<string, unknown>, [name, value]: [string, unknown]) {
+  return Object.hasOwn(record, name) && JSON.stringify(value) === JSON.stringify(record[name]);
 }
 
-export function hasMissingData(main: VaultItem, source: VaultItem) {
-  return hasMissingFields(main, source, itemFields) ||
-    hasMissingFields(main.login ?? {}, source.login ?? {}, loginFields);
+export function unmergedFields(main: VaultItem, source: VaultItem) {
+  const login = main.login ?? {};
+  // Only field names and comparison results belong in the warning.
+  return [
+    ...extraFields(source, itemFields)
+      .filter(field => !matchesField(main, field))
+      .map(([name]) => ({ path: `item.${name}`, missing: !Object.hasOwn(main, name) })),
+    ...extraFields(source.login ?? {}, loginFields)
+      .filter(field => !matchesField(login, field))
+      .map(([name]) => ({ path: `login.${name}`, missing: !Object.hasOwn(login, name) })),
+  ];
 }
 
 export function compatibleRecords(a: VaultUri, b: VaultUri) {
-  return !hasMissingFields(a, b, urlFields) && !hasMissingFields(b, a, urlFields);
+  return extraFields(a, urlFields).every(field => matchesField(b, field)) &&
+    extraFields(b, urlFields).every(field => matchesField(a, field));
 }

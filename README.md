@@ -49,6 +49,8 @@ All four passwords match. Two logins use **different keys** to generate time-bas
 
 Select **Join**. Keep *Demo main login*, select **Join** for *Demo same-domain login* and *Demo protected login*, and leave *Demo similar-domain login* on **Ignore**.
 
+Hover over the ⓘ beside **Extra fields won’t transfer** or focus it with **Tab**. The demo shows that the kept login lacks `item.syntheticMetadata`. The tooltip lists field names and hides their values.
+
 ![Join selection with one login to keep, two joining and one ignored](docs/screenshots/join-selection.png)
 
 **2. Verify both websites and review the removal**
@@ -57,7 +59,7 @@ Select **Review join**. **Automatic join** is selected by default. Check each sa
 
 | Verify the destinations | Confirm the local changes |
 | --- | --- |
-| Choose **Copy TOTP from Demo same-domain login**, then **Review changes**. Both source logins stay by default. | Select **Remove Demo same-domain login from the local copy**. Check that *Demo protected login* appears under **Preserved items**. |
+| Set *Demo same-domain login* to **Use as active TOTP** and leave *Demo protected login* unchanged. Choose **Review changes**. | Check the active key’s source, then select **Remove Demo same-domain login from the local copy**. Check that *Demo protected login* stays under **Preserved items** and the count changes to **5 → 4 items**. |
 | [![Both websites verified and the same-domain login selected as the TOTP source](docs/screenshots/join-verification.png)](docs/screenshots/join-verification.png) | [![Confirmation lists two URLs to add, one login to remove and one protected login to preserve](docs/screenshots/automatic-join-summary.png)](docs/screenshots/automatic-join-summary.png) |
 
 **3. Check the result**
@@ -76,7 +78,7 @@ Open **Compare JSON**. The summary identifies the removed login and the modified
 
 Close the comparison and choose **Undo** to restore all five items.
 
-To test a conflict, keep *Demo protected login* and join *Demo same-domain login* directly. Their TOTP keys differ, so the app keeps both logins and prevents the overwrite.
+To try a TOTP backup, keep *Demo protected login* and join *Demo same-domain login* directly. Choose **Review join** and set *Demo same-domain login* to **Save as hidden field**. Under **Review changes**, check for one hidden backup and zero removals. Expand **View detailed changes** to see the generated field name. Both logins keep their active keys.
 
 </details>
 
@@ -157,7 +159,8 @@ The app checks the structure of the vault when you open it and again before savi
 
 1. **Compare** · Open **Duplicates** to search and sort groups. Archived and deleted logins stay in the file and are excluded from joins. Usernames must match exactly, including case. Domains can match or look similar. Check the full addresses even when passwords match.
 2. **Select** · Choose **Join**, mark one login **Keep** and select the sources and URLs to transfer. Passkeys stay with their original entries.
-3. **Verify** · Choose **Review join** and select a method below. Check each flagged destination and autofill rule. The app skips unverified URLs. Select **Review changes** to see the result before you commit.
+3. **Verify** · Choose **Review join** and select a method below. Check each flagged address and autofill rule. The app skips unverified URLs. For automatic joins, choose what to do with each TOTP key.
+4. **Confirm** · Select **Review changes**. Check the websites, active TOTP source, backups and removal count. Skipped URLs and reasons for keeping logins stay visible. Expand **View detailed changes** for addresses, match rules and metadata.
 
 | Method | What happens |
 | --- | --- |
@@ -182,7 +185,11 @@ Both join previews show which URLs were skipped and why. Check **Keep for review
 | A source has local edits | Manual review skips transfers from that source. Use **Undo** to reverse the edits or open a fresh Bitwarden export. |
 | The source has a passkey, different notes or other data the join can’t preserve | The source stays, even if you transfer its URLs. |
 
-**Two-factor codes (TOTP).** Automatic joins keep the source by default when it has a TOTP key. Choose **Copy TOTP** only after checking that both logins belong to the same account. The app never overwrites an existing key. You can approve removal separately if the kept login will have the same key and all other checks pass.
+**Two-factor codes (TOTP).** Each source defaults to **Leave unchanged**. Choose **Use as active TOTP** only after checking that both logins belong to the same account. The app never overwrites an existing key. If a key already matches, choosing it lets you review removal without rewriting the key. A TOTP source stays unless you approve its removal separately under **Remove from local copy** and all other checks pass.
+
+**Extra TOTP keys.** Once the kept login has an active key or you select one, choose **Save as hidden field** for any other eligible key. Each backup keeps its source login. The app skips keys already saved in hidden fields. To switch active keys, first reset the selected source to **Leave unchanged**. Clearing a newly chosen active key clears backups that depend on it.
+
+> A [hidden Bitwarden custom field](https://bitwarden.com/help/custom-fields/) stores the setup key without generating codes. Anyone who can reveal the field can use the key. Bitwarden may autofill a field with a matching name, so each backup name includes a random suffix. Only copy keys for the same account.
 
 **Invalid TOTP** means the setup field contains only whitespace. The app keeps that login for review and leaves the field unchanged.
 
@@ -291,10 +298,6 @@ The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/r
 Before selecting **Publish release**, verify the [signing status](docs/development.md#release-signing) and [test a synthetic export in an empty Bitwarden vault](docs/development.md#test-an-export-in-bitwarden). New published releases are immutable. To correct a published installer, release a new version.
 
 </details>
-
-## TODO
-
-- [ ] Let users save each additional TOTP key in a separate hidden Bitwarden custom field when the kept login’s TOTP field is already in use.
 
 ## Contributing
 

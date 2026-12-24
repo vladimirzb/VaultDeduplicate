@@ -4,7 +4,7 @@ import type {
 } from "@/lib/openInBitwarden";
 
 import { compatibleRecords } from "./additionalData.ts";
-import type { DuplicateGroup } from "./findDuplicates.ts";
+import { getTotpStatus, type DuplicateGroup } from "./findDuplicates.ts";
 
 import {
   generateJoinPlan,
@@ -30,6 +30,7 @@ export type JoinResult = {
 
   addedUrls: JoinUrl[];
   totp?: { source: JoinSource; canRemove: boolean };
+  totpBackups: { source: JoinSource; fieldName?: string; tooLong: boolean }[];
 
   omittedUrls: JoinPlan["skipped"];
 
@@ -41,6 +42,28 @@ export type JoinResult = {
   }[];
 };
 
+const hiddenFieldType = 1;
+
+// Only offer distinct keys from eligible sources once the active TOTP slot is filled.
+function backupOptions(plan: JoinPlan, activeKey: string | null | undefined, selected: ReadonlyMap<number, string>) {
+  if (getTotpStatus(activeKey) !== "configured") return [];
+  const fields = plan.main.item.fields ?? [];
+  const keys = new Set(fields.filter(field => field.type === hiddenFieldType).map(field => field.value));
+  keys.add(activeKey);
+  const options: JoinResult["totpBackups"] = [];
+  for (const source of plan.sources) {
+    if (source.totp !== "conflict" && source.totp !== "copy") continue;
+    const key = source.entry.item.login?.totp;
+    if (!key || keys.has(key)) continue;
+    keys.add(key);
+    const id = selected.get(source.entry.index);
+    // Leave room for encryption and base64 within Bitwarden's 5,000-character limit.
+    const tooLong = new TextEncoder().encode(key).length > 3600;
+    options.push({ source, fieldName: id ? `TOTP backup · ${id}` : undefined, tooLong });
+  }
+  return options;
+}
+
 // Prepare an automatic join without modifying the original vault.
 export function prepareAutomaticJoin(
   vault: DecryptedVault,
@@ -48,7 +71,8 @@ export function prepareAutomaticJoin(
   mainIndex: number,
   selections: JoinSelection[],
   verifiedUrls: ReadonlySet<string> = new Set(),
-  choice?: TotpChoice
+  choice?: TotpChoice,
+  backupSources: ReadonlyMap<number, string> = new Map()
 ): JoinResult {
   if (group.entries.some(entry => vault.items[entry.index] !== entry.item)) {
     throw new Error("The vault has changed. Review the duplicate group again.");
@@ -67,6 +91,16 @@ export function prepareAutomaticJoin(
     throw new Error("This login cannot supply TOTP for the main login.");
   }
   const copyTotp = totpSource?.totp === "copy";
+  const activeKey = copyTotp ? totpSource.entry.item.login?.totp : main.login.totp;
+  const totpBackups = backupOptions(plan, activeKey, backupSources);
+  const backups = totpBackups
+    .filter(({ fieldName, tooLong }) => fieldName && !tooLong)
+    .map(({ source, fieldName }) => ({
+      name: fieldName, type: hiddenFieldType, value: source.entry.item.login?.totp, linkedId: null,
+    }));
+  if (backups.length !== backupSources.size) {
+    throw new Error("This TOTP backup selection is no longer available.");
+  }
 
   // Start with every original URL in the main item.
   const finalUrls = [...(main.login.uris ?? [])];
@@ -104,13 +138,14 @@ export function prepareAutomaticJoin(
 
   // Copy the original configuration verbatim, including any otpauth URI parameters.
   const updatedMain: VaultItem =
-    addedUrls.length > 0 || copyTotp
+    addedUrls.length > 0 || copyTotp || backups.length > 0
       ? {
           ...main,
+          ...(backups.length > 0 && { fields: [...(main.fields ?? []), ...backups] }),
           login: {
             ...main.login,
             ...(addedUrls.length > 0 && { uris: finalUrls }),
-            ...(copyTotp && { totp: totpSource.entry.item.login?.totp }),
+            ...(copyTotp && { totp: activeKey }),
           },
         }
       : main;
@@ -177,6 +212,7 @@ export function prepareAutomaticJoin(
     plan,
     addedUrls,
     totp: totpSource && { source: totpSource, canRemove: canRemoveTotpSource },
+    totpBackups,
     omittedUrls,
     removed,
     retained,

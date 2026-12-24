@@ -177,6 +177,46 @@ test("joining both demo TOTP logins copies at most one key and protects the othe
   assert.deepEqual(vault, original);
 });
 
+test("extra TOTP keys require individual approval and preserve the active key, fields and sources", () => {
+  const vault = createDemoVault();
+  const [main, first, , second] = vault.items;
+  main.fields = [{ name: "Existing", value: "synthetic", type: 0 }];
+  const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
+  const join = (items, ids, choice) => prepareAutomaticJoin(items, findDuplicates(items)[0], 0,
+    selection, new Set(), choice, new Map(ids.map(id => [id, String(id)])));
+
+  assert.throws(() => join(vault, [1]), /TOTP backup/);
+  const copy = join(vault, [3], { sourceIndex: 1, removeSource: false });
+  assert.ok(copy.newVault.items[0].login.totp === first.login.totp);
+  assert.ok(copy.newVault.items[0].fields[1].value === second.login.totp);
+  assert.equal(copy.totpBackups.length, 1);
+
+  main.login.totp = "existing-key";
+  assert.equal(join(vault, []).newVault, vault);
+  const both = join(vault, [1, 3]);
+  const kept = both.newVault.items[0];
+  assert.equal(kept.login.totp, "existing-key");
+  assert.equal(kept.fields[0], main.fields[0]);
+  assert.equal(main.fields.length, 1);
+  assert.equal(kept.fields.length, 3);
+  assert.ok(kept.fields.slice(1).every(field => field.type === 1 && field.linkedId === null));
+  assert.notEqual(kept.fields[1].name, kept.fields[2].name);
+  assert.ok(kept.fields[1].value === first.login.totp && kept.fields[2].value === second.login.totp);
+  assert.equal(both.removed.length, 0);
+  assert.equal(join(both.newVault, []).totpBackups.length, 0);
+  second.login.totp = first.login.totp;
+  assert.equal(join(vault, []).totpBackups.length, 1);
+  first.organizationId = "other";
+  second.collectionIds = ["private"];
+  assert.equal(join(vault, []).totpBackups.length, 0);
+  assert.throws(() => join(vault, [1]), /TOTP backup/);
+  first.organizationId = null;
+  first.login.totp = " ";
+  assert.throws(() => join(vault, [1]), /TOTP backup/);
+  first.login.totp = "x".repeat(5000);
+  assert.throws(() => join(vault, [1]), /TOTP backup/);
+});
+
 test("filters on actual login values while keeping secrets out of visible comparison labels", () => {
   const vault = createDemoVault();
   const [initial] = findDuplicates(vault);
@@ -606,6 +646,20 @@ test("additional data ignores item and login field order but preserves array ord
   assert.deepEqual(comparisonRows(group, true), []);
   source.login.two.reverse();
   assert.deepEqual(comparisonRows(group, true).map(row => row.name), ["Additional data"]);
+});
+
+test("extra field warnings identify missing and different properties without their values", () => {
+  const vault = createUrlTestVault();
+  const [main, source] = vault.items;
+  main.shared = source.shared = { same: true };
+  source.extra = { nested: "private-item" };
+  main.login.metadata = "private-main";
+  source.login.metadata = "private-login";
+  const plan = generateJoinPlan(findDuplicates(vault)[0], 0, [{ entryIndex: 1, uriIndexes: [0] }]);
+  assert.deepEqual(plan.sources[0].unmergedFields, [
+    { path: "item.extra", missing: true },
+    { path: "login.metadata", missing: false },
+  ]);
 });
 
 test("comparison identifies access, attachment and unknown metadata differences without exposing values", () => {

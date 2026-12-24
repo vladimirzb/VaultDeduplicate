@@ -192,7 +192,11 @@ Exact matches take priority. For example, 500 logins with the same username and 
 
 Local joins never change Bitwarden. Manual review looks up the main login by its unique ID in the original import, even if an earlier removal shifted its position. A locally edited source stays under review until you undo the change or import a fresh export. Missing or repeated IDs prevent manual removal recommendations. Repeated IDs also disable item links across the session. Check the live entries for attachments and later edits.
 
-The dialog has three steps. **Select** builds a read-only `JoinPlan` with `generateJoinPlan()`. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and removal candidates. In automatic mode, `prepareAutomaticJoin()` also accepts one optional TOTP source. **Confirm** shows the resulting preview. Changing the TOTP removal choice invalidates final confirmation. Going back clears removal approval. Returning to selection also clears URL and TOTP choices.
+The dialog has three steps.
+
+1. **Select** builds a read-only `JoinPlan` with `generateJoinPlan()`.
+2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and removal candidates. In automatic mode, each source’s dropdown controls its TOTP transfer. `prepareAutomaticJoin()` accepts one optional active source and a map of backup source indexes to random field suffixes. Clearing a newly selected active key clears dependent backups. Switching methods clears TOTP choices.
+3. **Confirm** shows the resulting preview. Skipped URLs, removals and preservation reasons stay visible. The TOTP removal checkbox appears only when the plan permits it. Changing it invalidates final confirmation. Going back to Verify clears removal approval and final confirmation. Returning to Select also clears URL and TOTP choices.
 
 ```mermaid
 flowchart TD
@@ -223,7 +227,8 @@ flowchart TD
 | Different passwords, access settings or passkeys | Require verification for affected new URLs. Keep the source even after verification. |
 | Different HTTP authentication settings | Skip the URL transfer and keep the source. A broader rule can enable HTTP prompts on other hosts. |
 | Source with TOTP | Require separate URL verification. Copy the full setup string only on request, into an empty field with matching organization and collections. |
-| Multiple TOTP sources | Default to no copy. Allow one source per join and preserve every other TOTP source. Never replace a different key on the kept login. |
+| Multiple TOTP sources | Default to no copy. Choose at most one active key. Preserve every other TOTP source. Never replace a different key on the kept login. |
+| Optional TOTP backups | Once the active field is filled, append each approved extra setup string verbatim as a [hidden field (type 1)](https://github.com/bitwarden/clients/blob/main/libs/common/src/vault/enums/field-type.enum.ts). Require matching organization and collections. Skip active and already hidden values, and keep every backup source. Limit each backup to 3,600 UTF-8 bytes to leave room for [encryption overhead](https://bitwarden.com/help/custom-fields/). |
 | TOTP source removal | Keep by default. Require explicit approval for that source, an exact match in the final login and all other retention checks to pass. |
 | Differences in notes, fields, history or reprompt settings, attachments, a newer source, or an unknown modification date on either login | Preserve the source for review. |
 | Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |

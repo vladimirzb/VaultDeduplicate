@@ -1,6 +1,6 @@
 import type { VaultItem, VaultUri } from "@/lib/openInBitwarden";
 
-import { compatibleRecords, hasMissingData } from "./additionalData.ts";
+import { compatibleRecords, unmergedFields } from "./additionalData.ts";
 import {
   getNormalizedDomain,
   getTotpStatus,
@@ -22,8 +22,11 @@ export type JoinSelection = {
   uriIndexes: number[];
 };
 
+export const extraFieldsWarning = "Extra fields won’t transfer";
+
 export type JoinSource = {
   entry: DuplicateEntry;
+  unmergedFields: ReturnType<typeof unmergedFields>;
   totp: "copy" | "identical" | "conflict" | "restricted" | null;
   information: string[];
   warnings: string[];
@@ -335,9 +338,8 @@ function getWarnings(
     warnings.push("Contains attachments");
   }
 
-  if (hasMissingData(main, source)) {
-    warnings.push("Contains additional data not covered by the join");
-  }
+  const fields = unmergedFields(main, source);
+  if (fields.length) warnings.push(extraFieldsWarning);
 
   // Folder and favorite differences are informational.
   if (areDifferent(main.folderId, source.folderId)) {
@@ -365,6 +367,7 @@ function getWarnings(
 
   return {
     entry: sourceEntry,
+    unmergedFields: fields,
     totp,
     information,
     warnings,
