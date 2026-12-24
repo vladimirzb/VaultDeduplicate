@@ -25,6 +25,10 @@ function matchesField(record: Record<string, unknown>, [name, value]: [string, u
   return Object.hasOwn(record, name) && JSON.stringify(value) === JSON.stringify(record[name]);
 }
 
+export function sameCustomField(a: Record<string, unknown>, b: Record<string, unknown>) {
+  return Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(field => matchesField(b, field));
+}
+
 export function unmergedFields(main: VaultItem, source: VaultItem) {
   const login = main.login ?? {};
   // Only field names and comparison results belong in the warning.

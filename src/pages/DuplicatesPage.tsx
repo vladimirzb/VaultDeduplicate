@@ -43,14 +43,14 @@ function FieldValues({ values, name, login, reveal }: {
 }) {
   return values.map(({ label, detail, id }, i) => {
     if (!id) {
-      const protectedField = label !== "—" && ["TOTP", "Passkeys", "Additional data"].includes(name);
-      return <span key={i} className={protectedField ? "text-amber-800 dark:text-amber-300" : undefined}>{label}</span>;
+      const protectedField = label !== "—" && ["TOTP", "Passkeys", "Custom fields", "Additional data"].includes(name);
+      return <div key={i} className={protectedField ? "text-amber-800 dark:text-amber-300" : undefined}>{label}</div>;
     }
     const visible = reveal.visible.has(id);
     const description = `${name.toLowerCase()} for ${login}${values.length > 1 ? `, entry ${i + 1}` : ""}`;
     return (
       <div className="flex items-start gap-1" key={id}>
-        <span className="min-w-0 whitespace-pre-wrap py-1 [overflow-wrap:anywhere]">
+        <span className="min-w-0 whitespace-pre-wrap py-1">
           {visible ? (typeof detail === "string" ? detail : JSON.stringify(detail, null, 2)) : label}
         </span>
         <Tooltip>
@@ -123,6 +123,7 @@ function ComparisonTable({ group, columns, reveal }: {
   const latest = useMemo(() => getRecentItems(group), [group]);
   const entries = group.entries;
   const showTotp = !columns.some(field => field.name === "TOTP");
+  const showPasskey = !columns.some(field => field.name === "Passkeys");
   return (
     <div className="comparison-scroll" role="region" aria-label="Login comparison" tabIndex={0}>
       <table className="comparison">
@@ -143,7 +144,8 @@ function ComparisonTable({ group, columns, reveal }: {
               <th scope="row">
                 <div className="flex flex-col items-start gap-1">
                   {entry.displayName}
-                  <LoginIndicators entry={entry} latest={latest.size < entries.length && latest.has(entry.index)} showTotp={showTotp} />
+                  <LoginIndicators entry={entry} latest={latest.size < entries.length && latest.has(entry.index)}
+                    showTotp={showTotp} showPasskey={showPasskey} />
                   <OpenInBitwardenButton itemId={entry.item.id} />
                 </div>
               </th>

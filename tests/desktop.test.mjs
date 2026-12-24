@@ -55,6 +55,7 @@ test("rejects malformed Bitwarden records at both worker boundaries without expo
   const item = { type: 1, name: "Synthetic" };
   for (const invalid of [
     { login: { uris: [null] } }, { login: { fido2Credentials: [null] } },
+    { login: { fido2Credentials: {} } }, { login: { fido2Credentials: [{ credentialId: 123 }] } },
     { login: { httpAuthenticationEnabled: "false" } }, { fields: [null] }, { fields: [{ value: {} }] },
     { passwordHistory: [null] }, { passwordHistory: [{ password: [] }] }, { collectionIds: [null] },
     { archivedDate: true },

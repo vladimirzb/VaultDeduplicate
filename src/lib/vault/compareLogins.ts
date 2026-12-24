@@ -1,6 +1,6 @@
 import { additionalData } from "./additionalData.ts";
 import { parseHttpUrl, type DuplicateGroup } from "./findDuplicates.ts";
-import { formatRevision, getRevision, normalizeValue, parseItemDate } from "./joinDuplicates.ts";
+import { backupPrefix, formatRevision, getRevision, normalizeValue, parseItemDate } from "./joinDuplicates.ts";
 
 export function countLogins(groups: DuplicateGroup[]) {
   let related = 0;
@@ -50,11 +50,18 @@ function row(
     if (!options.reveal) return [{ label: format(value, i, variant) + suffix }];
     // Reveal separate URL, custom field and password history records independently.
     const records = Array.isArray(value) ? value : [value];
-    return records.map((detail, index) => ({
-      label: format(detail, index) + suffix,
-      id: detail == null ? undefined : `${name}-${i}-${index}`,
-      detail,
-    }));
+    return records.map((detail, index) => {
+      // Keep generated backups out of Reveal all, like their native credentials.
+      if (name === "Custom fields" && detail?.type === 1) {
+        if (detail.name?.startsWith(backupPrefix.passkey)) return { label: "Passkey backup" + suffix };
+        if (detail.name?.startsWith(backupPrefix.totp)) return { label: "TOTP backup" + suffix };
+      }
+      return {
+        label: format(detail, index) + suffix,
+        id: detail == null ? undefined : `${name}-${i}-${index}`,
+        detail,
+      };
+    });
   });
   return { name, different: keys.some(key => key !== keys[0]), cells };
 }
@@ -67,7 +74,8 @@ export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boo
     row("Password", items.map(item => item.login?.password), () => "••••••••", { reveal: true, variants: true }),
     row("TOTP", items.map(item => item.login?.totp),
       (_, i, key) => entries[i].totpStatus === "invalid" ? "Invalid" : key ? `Key ${key}` : "Configured"),
-    row("Passkeys", items.map(item => item.login?.fido2Credentials), count, { variants: true }),
+    row("Passkeys", items.map(item => item.login?.fido2Credentials),
+      (keys, _, variant) => variant ? `${count(keys)} · Set ${variant}` : count(keys)),
     row("Notes", items.map(item => item.notes), () => "Present", { reveal: true, variants: true }),
     row("Custom fields", items.map(item => item.fields), (_, i) => `Field ${i + 1}`, { reveal: true, variants: true }),
     row("Password history", items.map(item => item.passwordHistory), (_, i) => `Entry ${i + 1}`, { reveal: true, variants: true }),

@@ -4,7 +4,9 @@
 
 Vault Deduplicate uses Electron, React and TypeScript. Run the built-in demo to explore the review and export flows without using real credentials.
 
-The bundled [demo.json](../src/lib/vault/demo.json) goes through the same validation and decryption as a personal export. **Try the demo vault** fills in the public sample password (`Vault demo password`). Choosing your own file always starts with an empty password field, even if you name it `demo.json`.
+**Try the demo vault** offers [Everyday duplicates](../src/lib/vault/demo.json) and [Multiple passkeys](../src/lib/vault/demo-passkeys.json). Both encrypted samples use the public password (`Vault demo password`) and go through the same validation and decryption as a personal export. Choosing your own file always starts with an empty password field, even if its name matches a sample.
+
+The second sample uses five synthetic passkeys. Keep **Main account** and back up all four source passkeys and the phone’s extra TOTP. Verify the three websites. Approving the laptop and phone archives should leave two active logins and add five hidden custom fields. Check **Archive Travel tablet** to copy its note and leave only the main login active. Undo should restore the four original logins.
 
 ## Development and testing
 
@@ -192,9 +194,9 @@ Exact matches take priority. For example, 500 logins with the same username and 
 
 Give each step one accessible title and a short progress indicator. Keep the chosen login visible and identify same-name entries by their item number. Use a single outcome per source and omit empty categories. Put timestamps, field names and other supporting details in keyboard-accessible disclosures when they do not affect a decision.
 
-In **Verify access**, put websites and autofill rules on the left and two-factor choices or the manual checklist on the right. Stack them in the same order in narrow windows. Put shared warnings above the affected controls and exceptions beside the specific login or URL. Keep full addresses, match rules, skipped destinations and protection reasons visible. Use text alongside icons and check both themes.
+In **Verify access**, put websites and autofill rules on the left and TOTP and passkey choices or the manual checklist on the right. Stack them in the same order in narrow windows. Put shared warnings beside the affected controls and exceptions beside the specific login or URL. Keep full addresses, match rules, skipped destinations and protection reasons visible. Use text alongside icons and check both themes.
 
-Keep sensitive values masked. Keep approval for a key's source separate from the final join confirmation. Show the consequences of archiving, removing, or importing before the user commits. When testing a layout change, check keyboard navigation, zoom, long labels, skipped transfers and changes to an approved plan.
+Keep sensitive values masked. Show which keys become active and which are stored as hidden fields. Keep general guidance about revealing and autofilling backup fields in the README. Keep approval for a key's source separate from the final join confirmation. Show the consequences of archiving, removing, or importing before the user commits. When testing a layout change, check keyboard navigation, zoom, long labels, skipped transfers and changes to an approved plan.
 
 ## Manual and automatic joining
 
@@ -203,8 +205,8 @@ Local joins never change Bitwarden. Manual review looks up the main login by its
 The dialog has three steps.
 
 1. **Select** starts with the login to keep. Source checkboxes and their indented website choices build a read-only `JoinPlan` with `generateJoinPlan()`. Changing the kept login clears the selections.
-2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, each source’s dropdown controls its TOTP transfer. `prepareAutomaticJoin()` accepts one optional active source and a map of backup source indexes to random field suffixes. Clearing a newly selected active key clears dependent backups. Switching methods clears TOTP choices.
-3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears the TOTP source approval and final confirmation. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL and TOTP choices.
+2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, `prepareAutomaticJoin()` accepts an optional active TOTP source, TOTP backup choices and individual passkey actions keyed by source index and credential index. Clearing a newly selected active TOTP clears dependent TOTP backups. Switching methods clears all key choices.
+3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears all source approvals and final confirmation. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL and key choices.
 
 Archiving sets only [`archivedDate`](https://github.com/bitwarden/clients/blob/main/libs/common/src/models/export/cipher.export.ts) on each eligible source, using one UTC timestamp for the preview. Applying the join saves that exact snapshot. **Keep duplicates active** leaves every source untouched. **Remove duplicates from export** omits eligible sources by their original indexes. Archived items count toward the export and import limits. [Bitwarden Archive](https://bitwarden.com/help/managing-items/#archive) requires a paid plan. The app makes no account or subscription checks. [Bitwarden imports](https://bitwarden.com/help/import-data/) create new entries and leave existing online items unchanged.
 
@@ -217,7 +219,7 @@ flowchart TD
     Manual["Manual review<br/>Copy eligible and verified URLs"]
     Online["Bitwarden web vault<br/>User edits and tests the entry, then reviews archive candidates"]
     Prepare["applyJoin.ts<br/>prepareAutomaticJoin() builds an immutable candidate"]
-    Preview["JoinDuplicatesDialog.tsx<br/>Shows URLs, TOTP and active, archived or removed sources"]
+    Preview["JoinDuplicatesDialog.tsx<br/>Shows websites, keys, notes, custom fields and source actions"]
     Confirm{"Confirmed exact preview,<br/>with changes and current snapshot?"}
     Commit["jsonImportedContext.tsx<br/>applyVaultChanges() checks snapshot identity and records undo"]
     Unchanged["Application state<br/>Working vault stays as-is"]
@@ -234,16 +236,23 @@ flowchart TD
 | --- | --- |
 | Eligible selected URL | Copy the full record and retain its match rule. Skip identical URL and rule pairs. |
 | New destination or uncertain match scope | Require per-URL verification. This covers fuzzy and transitive matches, unfamiliar auxiliary URLs, unsupported URI forms, and Default, Starts with, Regex and Never match rules. |
-| Different passwords, access settings or passkeys | Require verification for affected new URLs. Keep the source even after verification. |
+| Different passwords or access settings | Require verification for affected new URLs. Keep the source even after verification. |
 | Different HTTP authentication settings | Skip the URL transfer and keep the source. A broader rule can enable HTTP prompts on other hosts. |
-| Source with TOTP | Require separate URL verification. Copy the full setup string only on request, into an empty field with matching organization and collections. |
-| Multiple TOTP sources | Default to no copy. Choose at most one active key. Preserve every other TOTP source. Never replace a different key on the kept login. |
-| Optional TOTP backups | Once the active field is filled, append each approved extra setup string verbatim as a [hidden field (type 1)](https://github.com/bitwarden/clients/blob/main/libs/common/src/vault/enums/field-type.enum.ts). Require matching organization and collections. Skip active and already hidden values, and keep every backup source. Limit each backup to 3,600 UTF-8 bytes to leave room for [encryption overhead](https://bitwarden.com/help/custom-fields/). |
-| TOTP source archive or removal | Keep active by default. Require approval for that specific login and action, an exact key match in the final login and all other retention checks to pass. |
-| Differences in notes, fields, history or reprompt settings, attachments, a newer source, or an unknown modification date on either login | Preserve the source for review. |
+| Source with TOTP or passkeys | Require separate URL verification. Only copy keys on request and with matching username, organization, collections and password reprompt settings. |
+| Active TOTP | Copy at most one setup string into an empty TOTP slot. An exact match on the kept login can also qualify for source archive or removal with separate approval and all other checks passed. |
+| Optional TOTP backups | Once the active field is filled, append each approved extra setup string verbatim. Skip active and already hidden values. |
+| Active passkey | Copy a single complete record into an empty `login.fido2Credentials` list. Check the passkey username if present. Require a matching [relying party ID](https://www.w3.org/TR/webauthn-3/#relying-party-identifier) on existing HTTPS sites on both logins, excluding Regex and Never rules. Newly added URLs cannot qualify a credential. |
+| Optional passkey backups | Serialize each selected record in full, including unknown properties. Skip exact copies already in hidden fields. Block an individual backup if it lacks a nonblank `credentialId`, `rpId` or `keyValue`, or exceeds the field limit. |
+| Passkey or backup source archive | Require separate approval per login, all passkeys and any TOTP copied as active or backed up, and all other retention checks passed. Reject stale approvals. A passkey source can never be removed. |
+| Different notes or custom fields | Offer an unchecked archive choice per eligible source. Copy its distinct notes and fields only when archived. Keep and Remove never copy these details. Manual review leaves the source active. |
+| Differences in password history or reprompt settings, attachments, a newer source, or an unknown modification date on either login | Preserve the source for review. |
 | Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |
 | Different folder or favorite status | Explain the difference and keep the main item's settings. |
 | Ignored items | Leave untouched. |
+
+Each backup uses a [hidden field (type 1)](https://github.com/bitwarden/clients/blob/main/libs/common/src/vault/enums/field-type.enum.ts) with a random suffix and a 3,600-byte UTF-8 limit to leave room for [encryption overhead](https://bitwarden.com/help/custom-fields/). The login comparison omits reveal controls and values for generated backups. The JSON comparison masks values by default. Backups use the same encryption as the rest of the export.
+
+An approved archive appends notes after a blank line and copies complete custom field records. Compare field names trimmed and case-insensitively, preserving the original spelling. Check for conflicts against the kept login, key backups and other approved sources. A conflicting or unnamed new field, a field value over 3,600 UTF-8 bytes or combined notes over 7,200 bytes keeps the entire source active. These conservative thresholds leave space for encryption within [Bitwarden’s import limits](https://bitwarden.com/help/import-data/#field-length-limits).
 
 Both modes check the kept login’s existing URL records, including unknown match rules. If the same address has conflicting rules, both previews count the skipped transfer and show its reason. Verifying a website cannot override the conflict.
 

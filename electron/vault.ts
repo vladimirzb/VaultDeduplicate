@@ -25,7 +25,7 @@ export type VaultLogin = {
   uris?: VaultUri[] | null;
   httpAuthenticationEnabled?: boolean | null;
   totp?: string | null;
-  fido2Credentials?: unknown[] | null;
+  fido2Credentials?: Record<string, unknown>[] | null;
   [key: string]: unknown;
 };
 

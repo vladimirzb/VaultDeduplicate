@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import test from "node:test";
 import { _electron as electron } from "playwright-core";
 import { runCryptoInWorker } from "../../electron/cryptoWorker.ts";
@@ -32,6 +33,7 @@ async function launch(t) {
   page.on("pageerror", error => errors.push(error.name));
   t.after(() => assert.deepEqual(errors, []));
   const button = (name, scope = page) => scope.getByRole("button", { name, exact: typeof name === "string" });
+  const option = name => page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name });
   const box = name => page.getByRole("checkbox", { name });
   const dialog = page.getByRole("dialog");
   const choose = (login, action) => action === "Keep"
@@ -60,11 +62,11 @@ async function launch(t) {
     await button("Done").click();
     return target;
   };
-  return { page, button, box, dialog, choose, expand, unlock, save };
+  return { page, button, box, option, dialog, choose, expand, unlock, save };
 }
 
 test("demo review, protected archive, masked comparison, encrypted save, Undo and reopen", async t => {
-  const { page, button, box, dialog, choose, expand, unlock, save } = await launch(t);
+  const { page, button, box, option, dialog, choose, expand, unlock, save } = await launch(t);
   let scans = 0;
   page.on("worker", worker => {
     if (worker.url().includes("duplicateWorker")) scans++;
@@ -96,7 +98,10 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   const comparison = page.getByRole("region", { name: "Login comparison" });
   await page.getByText("Different TOTP keys").waitFor();
   await comparison.getByRole("columnheader", { name: /TOTP/ }).waitFor();
-  await comparison.getByRole("row", { name: /Demo protected login.*Key 2/ }).waitFor();
+  await comparison.getByRole("columnheader", { name: /Passkeys/ }).waitFor();
+  const protectedRow = comparison.getByRole("row", { name: /Demo protected login.*Key 2/ });
+  await protectedRow.getByRole("cell", { name: "1", exact: true }).waitFor();
+  assert.equal(await protectedRow.getByText("Passkey", { exact: true }).count(), 0);
   const hidden = button(/^Reveal password for /, comparison);
   assert.equal(await hidden.count(), 4);
   await hidden.first().click();
@@ -131,6 +136,7 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await choose("Demo similar-domain login", "Ignore");
   await choose("Demo same-domain login", "Join");
   await choose("Demo protected login", "Join");
+  await dialog.getByText("TOTP · Passkey").waitFor();
   const fieldInfo = button(/Which fields won’t transfer from Demo protected login/);
   await fieldInfo.hover();
   await page.getByRole("tooltip").getByText("item.syntheticMetadata").waitFor();
@@ -140,8 +146,6 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await dialog.getByText(/Demo same-domain login \(TOTP\)/).waitFor();
   assert.equal(await dialog.getByText(/Contains TOTP|These sources use TOTP/).count(), 0);
   assert.equal(await dialog.getByText(/Local copy only/).count(), 0);
-  const backupWarning = dialog.getByText(/autofilled into matching website fields/);
-  assert.equal(await backupWarning.count(), 0);
   assert.equal(await button("Automatic join").getAttribute("aria-pressed"), "true");
   await button("Manual join").click();
   const destinations = box(/checked this destination/);
@@ -160,7 +164,6 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await button("Automatic join").click();
   const active = dialog.getByRole("combobox", { name: "TOTP for Demo same-domain login" });
   const backup = dialog.getByRole("combobox", { name: "TOTP for Demo protected login" });
-  const option = name => page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name });
   assert.equal(await active.innerText(), "Leave unchanged");
   await active.press("Enter");
   await page.locator('[role="option"]:focus').waitFor();
@@ -172,25 +175,38 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await backup.click();
   assert.ok(await option(/Use as active TOTP/).isDisabled());
   await option("Save as hidden field").click();
-  await backupWarning.waitFor();
+  await dialog.getByText(/1 hidden field to add/).waitFor();
   await active.click();
   await option("Leave unchanged").click();
   assert.equal(await backup.innerText(), "Leave unchanged");
-  assert.equal(await backupWarning.count(), 0);
+  assert.equal(await dialog.getByText(/hidden field to add/).count(), 0);
   await active.click();
   await option("Use as active TOTP").click();
   await backup.click();
   await option("Save as hidden field").click();
+  const passkeyAction = dialog.getByRole("combobox", { name: "Passkey for Demo protected login" });
+  await passkeyAction.click();
+  await option("Use as active passkey").click();
+  await button("Review changes").click();
+  await dialog.getByText("Copy from Demo protected login").waitFor();
+  await dialog.getByText("Demo protected login stays active").waitFor();
+  assert.equal(await box(/Archive Demo protected login/).count(), 0);
+  await button("Back").click();
+  await passkeyAction.click();
+  await option("Save as hidden field").click();
+  await dialog.getByText(/2 hidden fields to add/).waitFor();
+  const backupNotice = dialog.getByText(/autofilled into matching website fields/);
+  assert.equal(await backupNotice.count(), 0);
   await button("Review changes").click();
   await dialog.getByText("Local copy only · Undo available").waitFor();
-  await backupWarning.waitFor();
+  assert.equal(await backupNotice.count(), 0);
   const confirm = box(/verified the websites/);
   const apply = button("Apply join locally");
-  const action = dialog.getByRole("combobox", { name: "After joining duplicates" });
+  const action = dialog.getByRole("combobox", { name: "Original logins" });
   const archive = box(/Archive Demo same-domain login/);
   const removal = box(/Remove Demo same-domain login/);
   assert.equal(await action.innerText(), "Archive duplicates");
-  await dialog.getByText(/Until checked, this login stays active/).waitFor();
+  await dialog.getByText("Stays active", { exact: true }).waitFor();
   const websites = button("2 websites", dialog);
   await websites.click();
   await dialog.getByText("https://secure.example.com").waitFor();
@@ -198,17 +214,19 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   assert.ok(!await archive.isChecked());
   assert.equal(await box(/Archive Demo protected login/).count(), 0);
   await dialog.getByText("5 → 5 items · 0 removed").waitFor();
-  await dialog.getByText("Hidden backup only").waitFor();
+  await dialog.getByText("Demo protected login · 1 passkey + 1 TOTP key → 2 new hidden fields").waitFor();
   const details = button("Details and 1 ignored login");
   assert.equal(await details.getAttribute("aria-expanded"), "false");
   await details.click();
   await dialog.getByText(/Demo protected login → TOTP backup/).waitFor();
+  await dialog.getByText(/Demo protected login → Passkey backup/).waitFor();
   await dialog.getByText("Ignored · Demo similar-domain login").waitFor();
   await details.click();
   await confirm.click();
   assert.ok(await apply.isEnabled());
   await archive.click();
   assert.ok(await apply.isDisabled());
+  await dialog.getByText("Will be archived").waitFor();
   await confirm.click();
   await action.click();
   await option("Remove duplicates from export").click();
@@ -216,6 +234,7 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   assert.equal(await box(/Remove Demo protected login/).count(), 0);
   assert.ok(await apply.isDisabled());
   await removal.click();
+  await dialog.getByText("Will be removed").waitFor();
   await dialog.getByText("5 → 4 items · 1 removed").waitFor();
   await button("Back").click();
   assert.equal(await backup.innerText(), "Save as hidden field");
@@ -239,12 +258,18 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await apply.click();
   await dialog.waitFor({ state: "hidden" });
   await button(/3 logins/).waitFor();
+  if (!await comparison.isVisible()) await expand();
+  await button("Reveal all").click();
+  await comparison.getByText("Passkey backup", { exact: true }).waitFor();
+  await comparison.getByText("TOTP backup", { exact: true }).waitFor();
+  assert.equal(await button(/^Hide custom fields/, comparison).count(), 0);
+  await button("Hide all").click();
   await button("All items 5").click();
   await page.getByText("Unexported changes · " + summary).waitFor();
   const archivedRow = page.getByRole("row", { name: /Demo same-domain login Archived/ });
   await archivedRow.waitFor();
   assert.equal(await page.getByText("Archived", { exact: true }).count(), 1);
-  await page.getByText("Demo protected login", { exact: true }).waitFor();
+  await page.getByRole("cell", { name: "Demo protected login", exact: true }).waitFor();
 
   await button("Compare JSON").click();
   const region = dialog.getByRole("region", { name: "JSON comparison" });
@@ -284,6 +309,10 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   assert.equal(items.length, 5);
   assert.ok(Date.parse(archived.archivedDate) && archived.login.totp === main.login.totp);
   assert.ok(!main.archivedDate && !source.archivedDate);
+  assert.equal(source.login.fido2Credentials.length, 1);
+  assert.ok(!main.login.fido2Credentials?.length);
+  const passkey = main.fields.find(field => field.name.startsWith("Passkey backup"));
+  assert.ok(passkey.type === 1 && isDeepStrictEqual(JSON.parse(passkey.value), source.login.fido2Credentials[0]));
   const field = main.fields.find(field => field.name.startsWith("TOTP backup"));
   assert.ok(field.type === 1 && field.value === source.login.totp && field.value !== main.login.totp);
   await page.getByText("Exported · " + summary).waitFor();
@@ -304,6 +333,67 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   await archivedRow.waitFor();
   await button("Duplicates").click();
   await button(/3 logins/).waitFor();
+});
+
+test("multiple passkeys demo keeps hidden field counts separate from per-login archive approvals", async t => {
+  const { page, button, box, option, dialog, choose, expand } = await launch(t);
+  await button("Try the demo vault").click();
+  assert.ok(await page.getByRole("radio", { name: "Everyday duplicates" }).isChecked());
+  await page.getByRole("radio", { name: "Multiple passkeys" }).click();
+  await page.getByRole("radio", { name: "Multiple passkeys", checked: true }).waitFor();
+  await button("Unlock vault").click();
+  await button("All items 4").waitFor();
+  await button("Duplicates").click();
+  await button("Duplicates 1").waitFor();
+  await expand();
+  await button("Join").click();
+  await choose("Main account", "Keep");
+  for (const name of ["Work laptop", "Personal phone", "Travel tablet"]) await choose(name, "Join");
+  await button("Review join").click();
+  for (const url of await box(/checked this destination/).all()) await url.click();
+  await dialog.getByRole("combobox", { name: "TOTP for Personal phone" }).click();
+  await option("Save as hidden field").click();
+  const passkeys = dialog.getByRole("combobox", { name: /^Passkey for / });
+  assert.equal(await passkeys.count(), 4);
+  for (const key of await passkeys.all()) {
+    assert.equal(await key.innerText(), "Leave unchanged");
+    await key.click();
+    assert.ok(await option(/Use as active passkey.*already has/).isDisabled());
+    await option("Save as hidden field").click();
+  }
+  await dialog.getByText(/5 hidden fields to add/).waitFor();
+  await button("Review changes").click();
+  const fields = dialog.getByText("Add 5 hidden fields to Main account");
+  await fields.waitFor();
+  await dialog.getByText("Work laptop · 2 passkeys → 2 new hidden fields").waitFor();
+  await dialog.getByText("Personal phone · 1 passkey + 1 TOTP key → 2 new hidden fields").waitFor();
+  await dialog.getByText("Travel tablet · 1 passkey → 1 new hidden field").waitFor();
+  const tablet = box(/Archive Travel tablet.*Copy notes to Main account\./);
+  assert.ok(!await tablet.isChecked());
+  assert.equal(await dialog.getByText("Stays active", { exact: true }).count(), 3);
+  await box(/Archive Work laptop/).click();
+  await dialog.getByText("Will be archived").waitFor();
+  await dialog.getByText("4 → 3 active · 1 archived · 4 total · 0 removed").waitFor();
+  await box(/Archive Personal phone/).click();
+  assert.equal(await dialog.getByText("Will be archived").count(), 2);
+  assert.ok(await fields.isVisible());
+  await box(/verified the websites/).click();
+  await tablet.click();
+  await dialog.getByText("4 → 1 active · 3 archived · 4 total · 0 removed").waitFor();
+  assert.ok(await button("Apply join locally").isDisabled());
+  await tablet.click();
+  await dialog.getByText("4 → 2 active · 2 archived · 4 total · 0 removed").waitFor();
+  await box(/verified the websites/).click();
+  await button("Apply join locally").click();
+  await button(/2 logins/).waitFor();
+  await button("All items 4").click();
+  for (const name of ["Work laptop", "Personal phone"]) {
+    await page.getByRole("row", { name: new RegExp(name + " Archived") }).waitFor();
+  }
+  assert.equal(await page.getByText("Archived", { exact: true }).count(), 2);
+  await button("Undo").click();
+  await button("Duplicates 1").click();
+  await button(/4 logins/).waitFor();
 });
 
 test("archive, export, then remove shows restoration counts only on Reset", async t => {
@@ -330,7 +420,7 @@ test("archive, export, then remove shows restoration counts only on Reset", asyn
       await dialog.getByText(/3 → 2 active · 1 newly archived · 0 removed/).waitFor();
       await dialog.getByText(/4 total items · 2 archived overall/).waitFor();
     } else {
-      await dialog.getByRole("combobox", { name: "After joining duplicates" }).click();
+      await dialog.getByRole("combobox", { name: "Original logins" }).click();
       await page.getByRole("option", { name: "Remove duplicates from export" }).click();
       await dialog.getByText(/2 → 1 active · 0 newly archived · 1 removed/).waitFor();
     }
@@ -354,8 +444,107 @@ test("archive, export, then remove shows restoration counts only on Reset", asyn
   await button("Discard and close vault").click();
 });
 
+test("copy notes and a hidden field alongside passkeys and TOTP and export the intact archive", async t => {
+  const { page, button, box, option, dialog, choose, expand, unlock, save } = await launch(t);
+  const items = ["Main", "Source"].map((name, i) => ({
+    id: crypto.randomUUID(), name, type: 1, revisionDate: "2026-01-01T00:00:00Z",
+    notes: `synthetic-note-${i}`,
+    fields: i ? [{ name: "Extra", type: 1, value: "synthetic-field-value", linkedId: null }] : [],
+    login: {
+      username: "sample", password: "synthetic", totp: `synthetic-totp-${i}`,
+      uris: [{ uri: i ? "https://account.example.com" : "https://example.com", match: 0 }],
+      fido2Credentials: i ? [1, 2].map(n => ({
+        credentialId: `passkey-fixture-id-${n}`, keyValue: `passkey-fixture-key-${n}`,
+        userHandle: `passkey-fixture-handle-${n}`, rpId: "example.com", counter: "0",
+        keyType: "public-key", keyAlgorithm: "ECDSA", keyCurve: "P-256", discoverable: "true",
+        creationDate: "2025-01-01T00:00:00.000Z",
+      })) : [],
+    },
+  }));
+  const password = "Synthetic passkey test";
+  const file = await runCryptoInWorker({ mode: "encrypt", json: JSON.stringify({ items }), password });
+  assert.ok(file.ok);
+  await unlock({ name: "test.json", mimeType: "application/json", buffer: Buffer.from(file.value) }, password);
+  await button("Duplicates").click();
+  await button("Duplicates 1").waitFor();
+  await expand();
+  const comparison = page.getByRole("region", { name: "Login comparison" });
+  await comparison.getByRole("columnheader", { name: /Passkeys/ }).waitFor();
+  await button("Reveal all").click();
+  await button("Hide all").waitFor();
+  assert.equal(await comparison.getByText(/passkey-fixture-/).count(), 0);
+
+  await button("Join").click();
+  await choose("Main", "Keep");
+  await choose("Source", "Join");
+  await button("Review join").click();
+  const first = dialog.getByRole("combobox", { name: "Passkey for Source · Passkey 1" });
+  const second = dialog.getByRole("combobox", { name: "Passkey for Source · Passkey 2" });
+  assert.equal(await first.innerText(), "Leave unchanged");
+  await box(/checked this destination/).click();
+  await button("Review changes").click();
+  await dialog.getByText("Source stays active").waitFor();
+  assert.equal(await dialog.getByRole("combobox", { name: "Original logins" }).count(), 0);
+  await button("Back").click();
+  await second.click();
+  await option("Use as active passkey").click();
+  await button("Manual join").click();
+  assert.equal(await second.count(), 0);
+  await button("Automatic join").click();
+  assert.equal(await second.innerText(), "Leave unchanged");
+  await second.click();
+  await option("Use as active passkey").click();
+  await dialog.getByRole("combobox", { name: "TOTP for Source" }).click();
+  await option("Save as hidden field").click();
+  await button("Review changes").click();
+  await dialog.getByText("Source stays active").waitFor();
+  assert.equal(await box(/Archive Source/).count(), 0);
+  await button("Back").click();
+  await first.click();
+  assert.ok(await option(/Use as active passkey.*Clear the other/).isDisabled());
+  await option("Save as hidden field").click();
+  await button("Review changes").click();
+  await dialog.getByText("Copy from Source · Passkey 2").waitFor();
+  await dialog.getByText("Add 2 hidden fields").waitFor();
+  const archive = box(/Archive Source.*Copy notes and 1 custom field to Main\./);
+  assert.ok(!await archive.isChecked());
+  await box(/verified the websites/).click();
+  await archive.click();
+  assert.ok(await button("Apply join locally").isDisabled());
+  await button("Back").click();
+  assert.equal(await first.innerText(), "Save as hidden field");
+  assert.equal(await second.innerText(), "Use as active passkey");
+  await button("Review changes").click();
+  assert.ok(!await archive.isChecked());
+  await archive.click();
+  await dialog.getByText("2 → 1 active · 1 archived · 2 total · 0 removed").waitFor();
+  const sensitive = /passkey-fixture-|synthetic-(totp|note|field)-/;
+  assert.equal(await dialog.getByText(sensitive).count(), 0);
+  await box(/verified the websites/).click();
+  await button("Apply join locally").click();
+  await dialog.waitFor({ state: "hidden" });
+  await button("Compare JSON").click();
+  await dialog.getByRole("region", { name: "JSON comparison" }).waitFor();
+  assert.equal(await dialog.getByText(sensitive).count(), 0);
+  await page.keyboard.press("Escape");
+
+  const target = await save(password);
+  const saved = await runCryptoInWorker({ mode: "decrypt", json: await readFile(target, "utf8"), password });
+  assert.ok(saved.ok);
+  const [kept, archived] = JSON.parse(saved.value).items;
+  items[0].login.uris.push(...items[1].login.uris);
+  items[0].login.fido2Credentials = [items[1].login.fido2Credentials[1]];
+  assert.ok(isDeepStrictEqual(kept.login, items[0].login));
+  assert.ok(Date.parse(archived.archivedDate) && isDeepStrictEqual(archived, { ...items[1], archivedDate: archived.archivedDate }));
+  assert.ok(kept.notes === items[0].notes + "\n\n" + items[1].notes);
+  assert.equal(kept.fields.length, 3);
+  assert.ok(kept.fields.some(field => isDeepStrictEqual(field, items[1].fields[0])));
+  assert.ok(kept.fields.some(field => field.type === 1 && field.value === items[1].login.totp));
+  assert.ok(kept.fields.some(field => field.type === 1 && field.value === JSON.stringify(items[1].login.fido2Credentials[0])));
+});
+
 test("a conflicting key can only be backed up and never permits removing its source", async t => {
-  const { button, dialog, page, choose, expand, box } = await launch(t);
+  const { button, dialog, page, choose, expand, box, option } = await launch(t);
   await button("Try the demo vault").click();
   await button("Unlock vault").click();
   await button("Duplicates").click();
@@ -368,19 +557,34 @@ test("a conflicting key can only be backed up and never permits removing its sou
   const dropdown = dialog.getByRole("combobox", { name: "TOTP for Demo same-domain login" });
   await dropdown.click();
   assert.ok(await page.getByRole("option", { name: /Use as active TOTP/ }).isDisabled());
-  await page.getByRole("option", { name: "Save as hidden field" }).click();
+  await option("Save as hidden field").click();
   await button("Manual join").click();
   assert.equal(await dropdown.count(), 0);
   await button("Automatic join").click();
   assert.equal(await dropdown.innerText(), "Leave unchanged");
   await dropdown.click();
-  await page.getByRole("option", { name: "Save as hidden field" }).click();
+  await option("Save as hidden field").click();
   await button("Review changes").click();
   await dialog.getByText(/URL requires verification/).waitFor();
   await dialog.getByText(/Different TOTP configuration/).waitFor();
   await dialog.getByText("5 → 5 items · 0 removed").waitFor();
   assert.equal(await dialog.getByRole("combobox").count(), 0);
   assert.equal(await box(/Archive Demo|Remove Demo/).count(), 0);
+  await button("Back").click();
+  await box(/checked this destination/).click();
+  await button("Review changes").click();
+  const archive = box(/Archive Demo same-domain login/);
+  await archive.click();
+  const action = dialog.getByRole("combobox", { name: "Original logins" });
+  await action.click();
+  await page.getByRole("option", { name: "Remove duplicates from export" }).click();
+  assert.equal(await box(/Archive Demo|Remove Demo/).count(), 0);
+  await dialog.getByText("5 → 5 items · 0 removed").waitFor();
+  await action.click();
+  await page.getByRole("option", { name: "Archive duplicates" }).click();
+  assert.ok(!await archive.isChecked());
+  await archive.click();
+  await dialog.getByText("5 → 4 active · 1 archived · 5 total · 0 removed").waitFor();
   await box(/verified the websites/).click();
   await button("Apply join locally").click();
   await button("All items 5").click();
@@ -431,12 +635,12 @@ test("manual review after a local join still lists both original URLs and warns 
   await selectPair();
   await button("Review join").click();
   await button("Review changes").click();
-  await dialog.getByRole("combobox", { name: "After joining duplicates" }).click();
+  await dialog.getByRole("combobox", { name: "Original logins" }).click();
   await page.getByRole("option", { name: "Keep duplicates active" }).click();
   await box(/verified the websites/).click();
   await button("Back").click();
   await button("Review changes").click();
-  assert.equal(await dialog.getByRole("combobox", { name: "After joining duplicates" }).innerText(), "Keep duplicates active");
+  assert.equal(await dialog.getByRole("combobox", { name: "Original logins" }).innerText(), "Keep duplicates active");
   assert.ok(!await box(/verified the websites/).isChecked());
   assert.ok(await button("Apply join locally").isDisabled());
   await dialog.getByText("2 → 2 items · 0 removed").waitFor();
@@ -508,7 +712,7 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await choose("Login 1", "Join");
   await button("Review join").click();
   await button("Review changes").click();
-  await dialog.getByRole("combobox", { name: "After joining duplicates" }).click();
+  await dialog.getByRole("combobox", { name: "Original logins" }).click();
   await page.getByRole("option", { name: "Remove duplicates from export" }).click();
   await dialog.getByText("2500 → 2499 items · 1 removed").waitFor();
   await box(/verified the websites/).click();

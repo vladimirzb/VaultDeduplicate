@@ -3,14 +3,21 @@ import { ArrowRight, Eye, EyeOff, FileLock2, FolderOpen, Loader2, LockKeyhole, X
 import { useReveal } from "@/components/useReveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import {
   DEMO_PASSWORD, decryptBitwarden, isDecryptedVault, readEncryptedBitwardenExport, type BitwardenVault,
 } from "@/lib/openInBitwarden";
 import demoJson from "@/lib/vault/demo.json?raw";
+import passkeyDemoJson from "@/lib/vault/demo-passkeys.json?raw";
 import "./App.css";
 
 const VaultPage = lazy(() => import("@/pages/VaultPage"));
+const demos = [
+  { name: "demo.json", title: "Everyday duplicates", data: demoJson },
+  { name: "demo-passkeys.json", title: "Multiple passkeys", data: passkeyDemoJson },
+];
 
 function ImportVault() {
   const { setDecryptedVault } = useJsonImported();
@@ -45,6 +52,11 @@ function ImportVault() {
     setError("");
   }
 
+  function selectDemo(demo: typeof demos[number]) {
+    reveal.hide();
+    void selectFile(new File([demo.data], demo.name), true);
+  }
+
   async function unlock(event: FormEvent) {
     event.preventDefault();
     if (!file || !password || busy) return;
@@ -73,15 +85,30 @@ function ImportVault() {
         <p className="mt-1.5 mb-6 text-sm leading-relaxed text-muted-foreground">
           {!file ? "Find duplicate logins and merge them into a new encrypted copy."
             : file.isDemo
-              ? <>The correct demo password is already filled in. Select <strong>Unlock vault</strong> to continue.</>
+              ? "Choose a sample vault. The demo password is already filled in."
               : "Use the password you chose when exporting this file."}
         </p>
 
         {file ? (
           <form onSubmit={unlock} className="space-y-5">
             <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
-              <FileLock2 className="size-5 shrink-0 text-primary" />
-              <bdi className="flex-1 truncate text-sm font-medium">{file.name}</bdi>
+              {file.isDemo ? (
+                <RadioGroup aria-label="Demo vault" value={file.name} disabled={busy}
+                  className="flex flex-wrap gap-x-5 gap-y-2"
+                  onValueChange={name => {
+                    const demo = demos.find(item => item.name === name);
+                    if (demo) selectDemo(demo);
+                  }}>
+                  {demos.map(demo => (
+                    <Label key={demo.name} className="cursor-pointer py-1">
+                      <RadioGroupItem value={demo.name} /> {demo.title}
+                    </Label>
+                  ))}
+                </RadioGroup>
+              ) : <>
+                <FileLock2 className="size-5 shrink-0 text-primary" />
+                <bdi className="flex-1 truncate text-sm font-medium">{file.name}</bdi>
+              </>}
               <Button type="button" variant="ghost" size="icon-sm" disabled={busy} onClick={clearFile}
                 aria-label="Choose another file"><X /></Button>
             </div>
@@ -133,7 +160,7 @@ function ImportVault() {
           <div className="mt-6 flex items-center justify-between gap-2 border-t pt-4 text-sm text-muted-foreground">
             <span>Just exploring?</span>
             <Button variant="link" className="px-0" disabled={busy}
-              onClick={() => selectFile(new File([demoJson], "demo.json"), true)}>Try the demo vault <ArrowRight /></Button>
+              onClick={() => selectDemo(demos[0])}>Try the demo vault <ArrowRight /></Button>
           </div>
         )}
       </section>

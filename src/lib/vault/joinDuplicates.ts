@@ -24,11 +24,15 @@ export type JoinSelection = {
 
 export const extraFieldsWarning = "Extra fields won’t transfer";
 export const expandedAutofillWarning = "Expands where this login can autofill";
+export const passkeyWarning = "Contains passkeys";
+export const backupPrefix = { passkey: "Passkey backup · ", totp: "TOTP backup · " };
 
 export type JoinSource = {
   entry: DuplicateEntry;
   unmergedFields: ReturnType<typeof unmergedFields>;
+  detailDifference?: string;
   totp: "copy" | "identical" | "conflict" | "restricted" | null;
+  passkeys: "copy" | "restricted" | null;
   information: string[];
   warnings: string[];
   urlWarnings: string[];
@@ -259,12 +263,8 @@ function getWarnings(
     urlWarnings.push(message);
   }
 
-  if (
-    areDifferent(
-      main.login?.username,
-      source.login?.username
-    )
-  ) {
+  const differentUsername = areDifferent(main.login?.username, source.login?.username);
+  if (differentUsername) {
     addSecurityWarning("Different username");
   }
 
@@ -288,31 +288,31 @@ function getWarnings(
     areDifferent(main.organizationId, source.organizationId) ||
     areDifferent(main.collectionIds, source.collectionIds);
 
-  // Approval to use a website never authorizes copying a TOTP secret.
+  // Website approval never authorizes moving keys across access boundaries.
+  const differentReprompt = areDifferent(main.reprompt, source.reprompt);
+  const restrictKeys = differentAccess || differentReprompt || differentUsername;
   let totp: JoinSource["totp"] = null;
   const sourceTotp = getTotpStatus(source.login?.totp);
   if (sourceTotp !== "absent") {
-    if (differentAccess || sourceTotp === "invalid") totp = "restricted";
+    if (restrictKeys || sourceTotp === "invalid") totp = "restricted";
     else if (getTotpStatus(main.login?.totp) === "absent") totp = "copy";
     else totp = main.login?.totp === source.login?.totp ? "identical" : "conflict";
 
     urlWarnings.push(totp === "conflict" ? "Different TOTP configuration" : "Contains TOTP");
   }
 
-  if (
-    normalizeValue(source.login?.fido2Credentials) !== null
-  ) {
-    addSecurityWarning("Contains passkeys");
+  let passkeys: JoinSource["passkeys"] = null;
+  if (source.login?.fido2Credentials?.length) {
+    passkeys = restrictKeys ? "restricted" : "copy";
+    addSecurityWarning(passkeyWarning);
   }
 
   // These differences affect removal, not URL transfer.
-  if (areDifferent(main.notes, source.notes)) {
-    warnings.push("Different notes");
-  }
-
-  if (areDifferent(main.fields, source.fields)) {
-    warnings.push("Different custom fields");
-  }
+  const notesDiffer = areDifferent(main.notes, source.notes);
+  const fieldsDiffer = areDifferent(main.fields, source.fields);
+  const detailDifference = notesDiffer && fieldsDiffer ? "Notes and custom fields differ"
+    : notesDiffer ? "Notes differ" : fieldsDiffer ? "Custom fields differ" : undefined;
+  if (detailDifference) warnings.push(detailDifference);
 
   if (
     areDifferent(
@@ -323,7 +323,7 @@ function getWarnings(
     warnings.push("Different password history");
   }
 
-  if (areDifferent(main.reprompt, source.reprompt)) {
+  if (differentReprompt) {
     warnings.push(
       "Different password reprompt settings"
     );
@@ -369,7 +369,9 @@ function getWarnings(
   return {
     entry: sourceEntry,
     unmergedFields: fields,
+    detailDifference,
     totp,
+    passkeys,
     information,
     warnings,
     urlWarnings,

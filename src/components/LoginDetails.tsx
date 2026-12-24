@@ -15,11 +15,13 @@ export function OpenInBitwardenButton({ itemId }: { itemId: string | null | unde
   );
 }
 
-export function LoginIndicators({ entry, latest, showTotp = true }: {
-  entry: DuplicateEntry; latest: boolean; showTotp?: boolean;
+export function LoginIndicators({ entry, latest, showTotp = true, showPasskey = true }: {
+  entry: DuplicateEntry; latest: boolean; showTotp?: boolean; showPasskey?: boolean;
 }) {
   const totp = entry.totpStatus === "invalid" ? "Invalid TOTP" : showTotp && entry.totpStatus === "configured" && "TOTP";
-  if (!latest && !totp && !entry.hasPasskey) return null;
+  const passkeys = entry.item.login?.fido2Credentials?.length ?? 0;
+  const passkey = showPasskey && entry.hasPasskey && (passkeys > 1 ? `${passkeys} passkeys` : "Passkey");
+  if (!latest && !totp && !passkey) return null;
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-medium">
       {latest && (
@@ -27,10 +29,10 @@ export function LoginIndicators({ entry, latest, showTotp = true }: {
           <Clock3 className="size-3.5" /> Latest
         </span>
       )}
-      {(totp || entry.hasPasskey) && (
+      {(totp || passkey) && (
         <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
           <ShieldCheck className="size-3.5" />
-          {[totp, entry.hasPasskey && "Passkey"].filter(Boolean).join(" · ")}
+          {[totp, passkey].filter(Boolean).join(" · ")}
         </span>
       )}
     </span>

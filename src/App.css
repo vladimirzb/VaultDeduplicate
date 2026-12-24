@@ -193,11 +193,11 @@
 }
 .comparison :is(th, td) {
   vertical-align: top;
-  min-width: 6rem;
+  min-width: 4rem;
   max-width: 22rem;
-  padding: 0.625rem 0.875rem;
+  padding: 0.625rem;
   border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .comparison td { border-left: 1px solid var(--border); }
 .comparison th {

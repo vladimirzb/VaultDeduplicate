@@ -14,17 +14,28 @@ import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 import { countVaultItems, describeItemChange, hasUnexportedVaultChanges, indexOriginalItems, recordVaultExport } from "../src/lib/vault/vaultState.ts";
 import { importLimitWarnings } from "../src/lib/vault/importLimits.ts";
 
-// Decrypt the bundled sample once and give each test a fresh copy.
-const demoFile = new File([readFileSync(new URL("../src/lib/vault/demo.json", import.meta.url))], "demo.json");
-const demoJson = JSON.stringify(await readEncryptedBitwardenExport(demoFile));
-const demo = await runCryptoInWorker({ mode: "decrypt", json: demoJson, password: DEMO_PASSWORD });
-assert.equal(demo.ok, true, "The prefilled password must unlock the demo");
-const createDemoVault = () => JSON.parse(demo.value);
+// Decrypt each bundled sample once and give every test a fresh copy.
+async function openDemo(filename) {
+  const file = new File([readFileSync(new URL("../src/lib/vault/" + filename, import.meta.url))], filename);
+  const json = JSON.stringify(await readEncryptedBitwardenExport(file));
+  const opened = await runCryptoInWorker({ mode: "decrypt", json, password: DEMO_PASSWORD });
+  assert.ok(opened.ok, "The prefilled password must unlock " + filename);
+  return { json, createVault: () => JSON.parse(opened.value) };
+}
+const { json: demoJson, createVault: createDemoVault } = await openDemo("demo.json");
+const { createVault: createPasskeyVault } = await openDemo("demo-passkeys.json");
 
-// Test URL safeguards independently of the demo's TOTP protections.
+function backupPasskeys(...ids) {
+  return new Map(ids.map(id => [id, { action: "backup", id }]));
+}
+
+// Test URL safeguards independently of the demo's TOTP and passkey protections.
 function createUrlTestVault() {
   const vault = createDemoVault();
-  for (const item of vault.items) delete item.login?.totp;
+  for (const item of vault.items) {
+    delete item.login?.totp;
+    delete item.login?.fido2Credentials;
+  }
   return vault;
 }
 
@@ -53,6 +64,42 @@ test("the demo requires its password and opens with the expected sample items", 
   assert.equal(vault.items.length, 5);
   assert.equal(vault.items[4].type, 2);
   assert.equal(findDuplicates(vault).length, 1);
+});
+
+test("the passkey demo backs up four passkeys and one TOTP and archives only approved logins", async () => {
+  const vault = createPasskeyVault();
+  const original = JSON.stringify(vault);
+  const groups = findDuplicates(vault);
+  assert.equal(groups.length, 1);
+  const [main, work, phone, tablet] = vault.items;
+  const keys = vault.items.map(item => item.login.fido2Credentials);
+  assert.deepEqual(keys.map(list => list.length), [1, 2, 1, 1]);
+  assert.equal(new Set(keys.flat().map(key => key.credentialId)).size, 5);
+  const selection = [1, 2, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
+  const verified = new Set([work, phone, tablet].map(item => getUrlKey(item.login.uris[0])));
+  const result = prepareAutomaticJoin(vault, groups[0], 0, selection, verified, {
+    passkeys: backupPasskeys("1:0", "1:1", "2:0", "3:0"),
+    backupSources: new Map([[2, "totp"]]), archiveApprovals: new Set([1, 2]),
+  });
+  const [kept, laptop, mobile, travel] = result.newVault.items;
+  assert.ok(kept.login.totp && kept.login.totp === main.login.totp && kept.login.fido2Credentials === keys[0]);
+  assert.equal(kept.login.uris.length, 4);
+  assert.equal(kept.fields.length, 5);
+  const values = keys.slice(1).flat().map(key => JSON.stringify(key)).concat(phone.login.totp);
+  assert.ok(values.every(value => kept.fields.some(field => field.type === 1 && field.value === value)));
+  assert.deepEqual([...result.archiveChoices.keys()].map(source => source.entry.index), [1, 2, 3]);
+  assert.deepEqual(result.archiveChoices.get(result.plan.sources[2]), { notes: true, fields: 0 });
+  assert.ok(laptop.archivedDate && laptop.login === work.login && mobile.archivedDate && mobile.login === phone.login);
+  assert.ok(!kept.archivedDate && travel === tablet && !travel.archivedDate);
+  assert.ok(result.retained[0].reasons.includes("Notes differ"));
+  assert.ok(kept.notes === main.notes && travel.notes !== kept.notes);
+  assert.ok(JSON.stringify(vault) === original);
+
+  const joined = JSON.stringify(result.newVault);
+  const exported = await runCryptoInWorker({ mode: "encrypt", json: joined, password: DEMO_PASSWORD });
+  assert.ok(exported.ok);
+  const reopened = await runCryptoInWorker({ mode: "decrypt", json: exported.value, password: DEMO_PASSWORD });
+  assert.ok(reopened.ok && reopened.value === joined, "All native keys, hidden fields and archive dates must survive export");
 });
 
 test("exports and reopens a vault larger than 32 MiB", async () => {
@@ -111,9 +158,9 @@ test("validates nested fields while accepting unknown fields and future match va
 
 test("counts each protected login once and reports the actual reviewed vault size", () => {
   const vault = createDemoVault();
-  vault.items[3].login.fido2Credentials = [{ credentialId: "synthetic" }];
+  vault.items[0].login.fido2Credentials = [{ credentialId: "first" }, { credentialId: "second" }];
   const groups = findDuplicates(vault);
-  assert.deepEqual(countLogins(groups), { related: 4, protectedCount: 2 });
+  assert.deepEqual(countLogins(groups), { related: 4, protectedCount: 3 });
   assert.deepEqual(countLogins([]), { related: 0, protectedCount: 0 });
 });
 
@@ -258,7 +305,9 @@ test("extra TOTP keys require individual approval and preserve the active key, f
 test("filters on actual login values while keeping secrets out of visible comparison labels", () => {
   const vault = createDemoVault();
   const [initial] = findDuplicates(vault);
-  assert.deepEqual(comparisonRows(initial, true).map(row => row.name), ["Websites", "TOTP", "Additional data", "Last modified"]);
+  const differences = comparisonRows(initial, true);
+  assert.deepEqual(differences.map(row => row.name), ["Websites", "TOTP", "Passkeys", "Additional data", "Last modified"]);
+  assert.deepEqual(differences.find(row => row.name === "Passkeys").cells[3], [{ label: "1" }]);
   const [main, other] = vault.items;
   vault.items = [main, other];
   other.login.uris = [{ ...main.login.uris[0], match: 3 }];
@@ -478,22 +527,243 @@ test("requires review for unknown or broad scope, and keeps hosts separate", () 
   ]);
 });
 
-test("verifying a protected source's URL cannot authorize removing the item", () => {
-  for (const reason of ["Contains TOTP", "Contains passkeys"]) {
+for (const reason of ["Contains TOTP", "Contains passkeys"]) {
+  test(`${reason}: both modes require URL approval and keep the source active`, () => {
     const vault = createDemoVault();
+    // This same-domain login has no other reason to require review or prevent removal.
+    const source = vault.items[1];
     if (reason === "Contains passkeys") {
-      vault.items[3].login.totp = null;
-      vault.items[3].login.fido2Credentials = [{ credentialId: "synthetic-credential" }];
+      delete source.login.totp;
+      source.login.fido2Credentials = [{ credentialId: "synthetic-credential" }];
     }
     const [group] = findDuplicates(vault);
-    const selection = [{ entryIndex: 3, uriIndexes: [0] }];
-    const [proposal] = generateJoinPlan(group, 0, selection).urlsToAdd;
+    const selection = [{ entryIndex: 1, uriIndexes: [0] }];
+    const plan = generateJoinPlan(group, 0, selection);
+    assert.deepEqual(plan.urlsToAdd[0].warnings, [reason]);
+    assert.equal(prepareManualReview(plan, new Set()).urls.length, 0);
+    assert.ok(prepareAutomaticJoin(vault, group, 0, selection).newVault === vault);
 
-    const verified = new Set([getUrlKey(proposal)]);
+    const verified = new Set([getUrlKey(plan.urlsToAdd[0])]);
+    const manual = prepareManualReview(plan, verified);
+    assert.equal(manual.urls.length, 1);
+    assert.equal(manual.candidates.length, 0);
+    assert.deepEqual(manual.retained[0].reasons, [reason]);
     const result = checkArchiveAndRemoval(vault, group, selection, [], verified);
     assert.equal(result.addedUrls.length, 1);
-    assert.ok(result.retained[0].reasons.includes(reason));
-    assert.deepEqual(result.newVault.items[3], vault.items[3]);
+    assert.deepEqual(result.retained[0].reasons, [reason]);
+    assert.equal(result.newVault.items[0].login.fido2Credentials?.length ?? 0, 0);
+    assert.ok(result.newVault.items[0].login.totp == null);
+  });
+}
+
+test("only nonempty passkey lists protect a source even when URLs and passkeys match", () => {
+  const vault = createUrlTestVault();
+  const [main, source] = vault.items;
+  vault.items = [main, source];
+  main.login.fido2Credentials = [{ credentialId: "shared" }];
+  source.login.uris = structuredClone(main.login.uris);
+  const selection = [{ entryIndex: 1, uriIndexes: [0] }];
+  for (const credentials of [null, [], structuredClone(main.login.fido2Credentials)]) {
+    source.login.fido2Credentials = credentials;
+    const [group] = findDuplicates(vault);
+    const plan = generateJoinPlan(group, 0, selection);
+    assert.equal(plan.urlsToAdd.length, 0);
+    const eligible = credentials?.length ? [] : [1];
+    assert.equal(prepareManualReview(plan, new Set()).candidates.length, eligible.length);
+    checkArchiveAndRemoval(vault, group, selection, eligible);
+  }
+});
+
+test("hidden backups preserve full passkeys and TOTP while archive approval stays per login", () => {
+  const vault = createDemoVault();
+  const [main, first, , second] = vault.items;
+  delete second.syntheticMetadata;
+  delete first.login.totp;
+  main.login.totp = "existing";
+  const [shared] = second.login.fido2Credentials;
+  const extra = { ...shared, credentialId: "extra", future: { preserve: true } };
+  const existing = { ...shared, credentialId: "existing" };
+  main.login.fido2Credentials = [{ ...shared, credentialId: "main" }];
+  first.login.fido2Credentials = [shared, extra, existing];
+  main.fields = first.fields = second.fields = [{ name: "Saved", type: 1, value: JSON.stringify(existing) }];
+  const original = JSON.stringify(vault);
+  const [group] = findDuplicates(vault);
+  const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
+  const verified = new Set(generateJoinPlan(group, 0, selection).urlsToAdd.map(getUrlKey));
+  const join = options => prepareAutomaticJoin(vault, group, 0, selection, verified, {
+    passkeys: backupPasskeys("1:0", "1:1", "1:2", "3:0"), backupSources: new Map([[3, "totp"]]), ...options,
+  });
+
+  const preview = join();
+  assert.deepEqual(preview.passkeys.filter(key => key.fieldName).map(key => key.id), ["1:0", "1:1"]);
+  assert.deepEqual([...preview.archiveChoices.keys()].map(s => s.entry.index), [1, 3]);
+  assert.equal(preview.archived.length, 0);
+  const kept = preview.newVault.items[0];
+  assert.ok(kept.login.totp === main.login.totp && kept.login.fido2Credentials === main.login.fido2Credentials);
+  assert.ok(kept.fields[0] === main.fields[0]);
+  const added = kept.fields.slice(1);
+  assert.equal(added.length, 3);
+  assert.equal(new Set(added.map(field => field.name)).size, 3);
+  assert.ok(added.every(field => field.type === 1 && field.linkedId === null));
+  const fields = comparisonRows(findDuplicates(preview.newVault)[0], true).find(row => row.name === "Custom fields");
+  const backups = fields.cells[0].slice(1);
+  assert.equal(backups.length, 3);
+  assert.ok(backups.every(cell => cell.label.includes("backup") && !cell.id && !cell.detail));
+  for (const value of [JSON.stringify(shared), JSON.stringify(extra), second.login.totp]) {
+    assert.ok(added.some(field => field.value === value));
+  }
+  const archiveApprovals = new Set([3]);
+  const result = join({ archiveApprovals });
+  assert.deepEqual(result.archived.map(s => s.entry.index), [3]);
+  assert.ok(result.newVault.items[1] === first);
+  assert.ok(result.newVault.items[3].archivedDate && result.newVault.items[3].login === second.login);
+  assert.equal(join({ action: "remove" }).removed.length, 0);
+  for (const action of ["keep", "remove"]) {
+    assert.throws(() => join({ action, archiveApprovals }), /archive approval/i);
+  }
+  assert.ok(JSON.stringify(vault) === original);
+});
+
+test("backup archive requires all credentials, verified URLs and no other retention reasons", () => {
+  const vault = createDemoVault();
+  const [main, , , source] = vault.items;
+  main.login.totp = "existing";
+  const selection = [{ entryIndex: 3, uriIndexes: [0] }];
+  const verified = new Set([getUrlKey(source.login.uris[0])]);
+  const join = (options, urls = verified) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection, urls, {
+    backupSources: new Map([[3, "totp"]]), passkeys: backupPasskeys("3:0"),
+    archiveApprovals: new Set([3]), ...options,
+  });
+  assert.throws(() => join(), /archive approval/i);
+  delete source.syntheticMetadata;
+  assert.throws(() => join({}, new Set()), /archive approval/i);
+  assert.throws(() => join({ backupSources: new Map() }), /archive approval/i);
+  assert.throws(() => join({ passkeys: new Map() }), /archive approval/i);
+  assert.equal(join().archived.length, 1);
+  main.login.totp = null;
+  const active = { backupSources: new Map(), totp: { sourceIndex: 3 } };
+  assert.equal(join({ ...active, archiveApprovals: new Set() }).archived.length, 0);
+  const result = join(active);
+  assert.ok(result.archived.length === 1 && result.newVault.items[0].login.totp === source.login.totp);
+  assert.equal(result.removed.length, 0);
+  main.login.totp = "existing";
+  delete source.login.fido2Credentials;
+  assert.equal(join({ passkeys: new Map() }).archived.length, 1);
+});
+
+test("an active passkey can be chosen independently of backups and URL approvals", () => {
+  const vault = createPasskeyVault();
+  const [main, work] = vault.items;
+  main.login.fido2Credentials = [];
+  const [first, second] = work.login.fido2Credentials;
+  second.future = { preserve: true };
+  const original = JSON.stringify(vault);
+  const selection = [{ entryIndex: 1, uriIndexes: [0] }];
+  const verified = new Set([getUrlKey(work.login.uris[0])]);
+  const active = { action: "active" };
+  const passkeys = new Map([["1:1", active]]);
+  const archiveApprovals = new Set([1]);
+  const join = (options, urls = verified) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
+    selection, urls, { passkeys, ...options });
+
+  const partial = join({}, new Set());
+  assert.deepEqual(partial.passkeys.map(key => [key.id, key.action]), [["1:0", "unchanged"], ["1:1", "active"]]);
+  const kept = partial.newVault.items[0];
+  assert.ok(JSON.stringify(kept.login.fido2Credentials) === JSON.stringify([second]));
+  assert.equal(kept.login.uris.length, 1);
+  assert.equal(kept.fields?.length ?? 0, 0);
+  assert.ok(partial.newVault.items[1] === work);
+  assert.throws(() => join({ archiveApprovals }), /archive approval/i);
+
+  passkeys.set("1:0", { action: "backup", id: "first" });
+  assert.throws(() => join({ archiveApprovals }, new Set()), /archive approval/i);
+  assert.equal(join().archived.length, 0);
+  assert.equal(join({ action: "remove" }).removed.length, 0);
+  const result = join({ archiveApprovals });
+  const [updated, archived] = result.newVault.items;
+  assert.ok(archived.archivedDate && archived.login === work.login);
+  assert.ok(JSON.stringify(updated.login.fido2Credentials) === JSON.stringify([second]));
+  assert.ok(updated.fields.length === 1 && updated.fields[0].type === 1 && updated.fields[0].value === JSON.stringify(first));
+  assert.ok(JSON.stringify(vault) === original);
+  work.extra = "must stay active";
+  assert.throws(() => join({ archiveApprovals }), /archive approval/i);
+});
+
+test("archiving a passkey login also requires covering its TOTP, and removal stays blocked", () => {
+  const vault = createPasskeyVault();
+  const [main, , phone] = vault.items;
+  delete main.login.fido2Credentials;
+  const selection = [{ entryIndex: 2, uriIndexes: [0] }];
+  const verified = new Set([getUrlKey(phone.login.uris[0])]);
+  const join = options => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection, verified, {
+    passkeys: new Map([["2:0", { action: "active" }]]), ...options,
+  });
+  const archiveApprovals = new Set([2]);
+  const backupSources = new Map([[2, "phone"]]);
+  assert.throws(() => join({ archiveApprovals }), /archive approval/i);
+  assert.equal(join({ backupSources }).archived.length, 0);
+  assert.equal(join({ backupSources, archiveApprovals }).archived.length, 1);
+  delete main.login.totp;
+  assert.equal(join({ action: "remove", totp: { sourceIndex: 2, approvedAction: "remove" } }).removed.length, 0);
+});
+
+test("an active passkey needs an empty slot, one valid selection and matching account and HTTPS sites", () => {
+  const vault = createPasskeyVault();
+  const [main, work] = vault.items;
+  const key = work.login.fido2Credentials[0];
+  const join = (...ids) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
+    [{ entryIndex: 1, uriIndexes: [0] }], new Set([getUrlKey(work.login.uris[0])]), {
+      passkeys: new Map(ids.map(id => [id, { action: "active" }])),
+    });
+  assert.throws(() => join("1:0"), /passkey/i);
+  delete main.login.fido2Credentials;
+  assert.throws(() => join("1:0", "1:1"), /passkey/i);
+  assert.throws(() => join("1:2"), /passkey/i);
+  assert.throws(() => join("2:0"), /passkey/i);
+  for (const field of ["keyType", "keyAlgorithm", "keyCurve", "counter", "discoverable", "creationDate"]) {
+    const before = key[field];
+    delete key[field];
+    assert.throws(() => join("1:0"), /passkey/i, field);
+    key[field] = before;
+  }
+  for (const [object, field, value] of [
+    [key, "userName", "another-account"], [key, "rpId", "work.example.com"], [key, "rpId", "ample.com"],
+    [work.login.uris[0], "uri", "http://work.example.com"], [main.login.uris[0], "uri", "http://example.com"],
+  ]) {
+    const before = object[field];
+    object[field] = value;
+    assert.ok(join().passkeys[0].activeReason, field);
+    assert.throws(() => join("1:0"), /passkey/i, field);
+    object[field] = before;
+  }
+  delete key.userName;
+  assert.equal(join("1:0").passkeys[0].action, "active");
+});
+
+test("a blocked key prevents archiving while eligible keys can still be backed up individually", () => {
+  for (const block of ["incomplete", "too large", "organization", "collection", "reprompt"]) {
+    const vault = createPasskeyVault();
+    const [main, source] = vault.items;
+    delete main.login.fido2Credentials;
+    const keys = source.login.fido2Credentials;
+    if (block === "incomplete") keys[1].keyValue = " ";
+    if (block === "too large") keys[1].keyValue = "é".repeat(1801);
+    if (block === "organization") source.organizationId = "other";
+    if (block === "collection") source.collectionIds = ["other"];
+    if (block === "reprompt") source.reprompt = 1;
+    const [group] = findDuplicates(vault);
+    const verified = new Set([getUrlKey(source.login.uris[0])]);
+    const join = passkeys => prepareAutomaticJoin(vault, group, 0,
+      [{ entryIndex: 1, uriIndexes: [0] }], verified, { passkeys });
+    assert.ok(join().passkeys[1].backupReason, block);
+    assert.throws(() => join(backupPasskeys("1:0", "1:1")), /passkey/i, block);
+    if (block !== "too large") assert.throws(() => join(new Map([["1:1", { action: "active" }]])), /passkey/i, block);
+    if (block === "incomplete" || block === "too large") {
+      const partial = join(backupPasskeys("1:0"));
+      assert.equal(partial.newVault.items[0].fields.length, 1);
+      assert.equal(partial.archiveChoices.size, 0);
+      assert.ok(partial.newVault.items[1] === source);
+    }
   }
 });
 
@@ -534,7 +804,7 @@ test("TOTP archive or removal approval cannot bypass any other retention check",
     const vault = createDemoVault();
     const source = vault.items[3];
     if (block !== "extra data") delete source.syntheticMetadata;
-    if (block === "passkey") source.login.fido2Credentials = [{ credentialId: "synthetic" }];
+    if (block !== "passkey") delete source.login.fido2Credentials;
     if (block === "password") source.login.password = "different";
     if (block === "newer") source.revisionDate = "2026-01-01T00:00:00Z";
     const [group] = findDuplicates(vault);
@@ -576,6 +846,13 @@ test("only a selected TOTP can transfer and no existing key or access boundary i
   source.organizationId = null;
   source.collectionIds = ["different"];
   assert.throws(() => join(1), /TOTP/);
+  source.collectionIds = null;
+  source.reprompt = 1;
+  assert.throws(() => join(1), /TOTP/);
+  main.login.totp = "another-key";
+  assert.throws(() => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection, new Set(), {
+    backupSources: new Map([[1, "backup"]]),
+  }), /TOTP backup/);
 });
 
 test("both previews count the skipped conflict alongside the added URL and preserve unsupported rules", () => {
@@ -699,6 +976,98 @@ test("source data that would be lost blocks manual advice, archive and removal",
     const manual = prepareManualReview(generateJoinPlan(group, 0, selected), verified);
     assert.equal(manual.candidates.length, 0, Object.keys(data)[0]);
     checkArchiveAndRemoval(vault, group, selected, [], verified);
+  }
+});
+
+test("only approved archives append distinct notes and complete custom fields, without changing the originals", () => {
+  const vault = createUrlTestVault();
+  const [main, first, second] = vault.items;
+  main.notes = "Original";
+  first.notes = second.notes = "Extra\n  line 2 ";
+  const existing = { name: "Reference", type: 0, value: "demo" };
+  const hidden = { name: "Private", type: 1, value: "sample", linkedId: null, future: { keep: true } };
+  const linked = { name: "Account", type: 3, value: null, linkedId: 100 };
+  main.fields = [existing];
+  first.fields = [{ value: "demo", type: 0, name: "Reference" }, hidden];
+  second.fields = [hidden, linked];
+  first.login.uris = second.login.uris = main.login.uris;
+  const original = structuredClone(vault);
+  const [group] = findDuplicates(vault);
+  const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
+  const join = (indexes, action) => prepareAutomaticJoin(vault, group, 0, selected, new Set(), {
+    archiveApprovals: new Set(indexes), action,
+  });
+  const preview = join([]);
+  assert.equal(preview.newVault, vault);
+  assert.deepEqual([...preview.archiveChoices.values()], [{ notes: true, fields: 1 }, { notes: true, fields: 2 }]);
+  for (const action of ["remove", "keep"]) {
+    assert.equal(join([], action).newVault, vault);
+    assert.throws(() => join([1], action), /archive approval/i);
+  }
+  const partial = join([2]);
+  assert.equal(partial.newVault.items[1], first);
+  assert.deepEqual(partial.archiveChoices.get(partial.plan.sources[0]), { notes: false, fields: 0 });
+  const next = prepareAutomaticJoin(partial.newVault, findDuplicates(partial.newVault)[0], 0, [selected[0]],
+    new Set(), { archiveApprovals: new Set([1]) });
+  assert.equal(next.newVault.items[0], partial.newVault.items[0], "A later join should reuse the same note and fields");
+  const result = join([1, 2]);
+  const [kept, ...sources] = result.newVault.items;
+  assert.equal(kept.notes, main.notes + "\n\n" + first.notes);
+  assert.deepEqual(kept.fields, [existing, hidden, linked]);
+  for (const [index, archived] of sources.slice(0, 2).entries()) {
+    assert.ok(archived.archivedDate);
+    assert.deepEqual(archived, { ...original.items[index + 1], archivedDate: archived.archivedDate });
+  }
+  assert.deepEqual(vault, original);
+});
+
+test("conflicting fields and oversized combined notes keep the whole source active", () => {
+  const vault = createUrlTestVault();
+  const [main, first, second] = vault.items;
+  first.login.uris = second.login.uris = main.login.uris;
+  main.notes = "Original";
+  first.notes = "First";
+  second.notes = "Second";
+  first.fields = [{ name: "PIN", type: 1, value: "one" }];
+  second.fields = [{ name: "Extra", type: 0, value: "other" }, { name: " pin ", type: 1, value: "two" }];
+  const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
+  const join = (...indexes) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(),
+    { archiveApprovals: new Set(indexes) });
+  for (const index of [1, 2]) {
+    const result = join(index);
+    assert.deepEqual(result.newVault.items[0].fields, vault.items[index].fields);
+    assert.equal(result.newVault.items[0].notes, main.notes + "\n\n" + vault.items[index].notes);
+    assert.match(result.retained[0].reasons.join(" "), /same name/);
+    assert.equal(result.archiveChoices.size, 1);
+  }
+  assert.throws(() => join(1, 2), /archive approval/i);
+  main.fields = first.fields;
+  assert.equal(join().archiveChoices.size, 1);
+  second.fields = [];
+  second.notes = "é".repeat(3600);
+  assert.equal(join().newVault, vault);
+  assert.match(join().retained[1].reasons.join(" "), /too long/);
+  assert.throws(() => join(2), /archive approval/i);
+});
+
+test("copying details still requires matching access, preserved URLs, covered keys and all other archive checks", () => {
+  for (const change of [
+    { organizationId: "other" }, { reprompt: 1 }, { attachments: [{ id: "attached" }] },
+    { passwordHistory: [{ password: "old" }] }, { revisionDate: "2030-01-01T00:00:00Z" },
+    { extraData: true }, { login: { password: "other" } }, { login: { totp: "key" } },
+    { login: { fido2Credentials: [{}] } }, { login: { uris: [{ uri: "https://account.example.com", match: 3 }] } },
+  ]) {
+    const vault = createUrlTestVault();
+    const [main, source] = vault.items;
+    vault.items[1] = {
+      ...source, ...change, notes: "Extra", fields: [{ name: "Sample", type: 0, value: "Value" }],
+      login: { ...source.login, uris: main.login.uris, ...change.login },
+    };
+    const join = (...indexes) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
+      [{ entryIndex: 1, uriIndexes: [] }], new Set(), { archiveApprovals: new Set(indexes) });
+    assert.equal(join().archiveChoices.size, 0);
+    assert.equal(join().newVault, vault);
+    assert.throws(() => join(1), /archive approval/i);
   }
 });
 
