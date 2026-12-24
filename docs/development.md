@@ -66,7 +66,7 @@ With no credentials for a platform, the workflow builds an unsigned Windows prev
 
 1. In a dedicated Bitwarden test account, create synthetic logins, custom fields, a folder, a secure note, and other supported items you want to verify. Use reserved domains and fictional credentials. Export a password-protected JSON file.
 2. Import it into Vault Deduplicate. Check the initial counts, make a known change, and export to a new file with a different password.
-3. Import the result into a separate empty Bitwarden test vault. Verify the expected surviving names, folder assignments, URI strings and match rules, notes, custom fields, and any authentication metadata covered by the fixture. Compare fields and counts with the expected fixture and retain the original test backup.
+3. Import the result into a separate empty Bitwarden test vault. Check active and archived items separately on a plan with Archive. Verify names, folder assignments, URI strings and match rules, notes, custom fields and authentication metadata. Compare fields and counts with the expected fixture and retain the original test backup.
 4. On each target platform, also exercise cancellation, existing destinations, closing with unsaved work, and keyboard navigation through the packaged dialogs.
 
 The [encrypted SDK fixtures](../tests/fixtures) were created offline with `@bitwarden/sdk-internal@0.2.0-main.1334` using `exporters().export_vault` with PBKDF2 and Argon2id. They contain two synthetic logins, a folder, custom fields and different URL match rules. The desktop tests join them and independently authenticate and decrypt the output with Node. Test import into an empty Bitwarden account separately before publishing.
@@ -93,7 +93,7 @@ flowchart LR
 To follow a request, select **Try the demo vault** and then **Unlock vault**.
 
 1. React calls `window.desktop.decrypt(json, password)`. The desktop bridge sends the request to the `vault:decrypt` handler in `main.ts`.
-2. The handler checks which window sent the request. It calls `runCryptoInWorker()`, which checks the input limits and starts a temporary background thread called a worker.
+2. The handler checks which window sent the request. It calls `runCryptoInWorker()`, which checks input types and password limits and starts a temporary background thread called a worker.
 3. The worker loads `crypto.ts`, decrypts the vault and returns the result. The worker exits and React displays the items. The original file stays untouched.
 
 | File | Responsibility |
@@ -101,7 +101,7 @@ To follow a request, select **Try the demo vault** and then **Unlock vault**.
 | [electron/main.ts](../electron/main.ts) | Starts the app, creates the window, checks requests from React and opens system dialogs. |
 | [electron/windowSecurity.ts](../electron/windowSecurity.ts) | Limits what the window can load and which permissions it gets. Builds a Bitwarden link from a valid item ID. |
 | [electron/desktopBridge.cts](../electron/desktopBridge.cts) | Defines the preload script. Gives React four methods through `window.desktop` to decrypt, export, open an item and zoom. |
-| [electron/cryptoWorker.ts](../electron/cryptoWorker.ts) | Checks file and password limits, then runs one encryption or decryption request in the background. |
+| [electron/cryptoWorker.ts](../electron/cryptoWorker.ts) | Checks input types and password limits, then runs one encryption or decryption request in the background. |
 | [electron/crypto.ts](../electron/crypto.ts) | Derives keys and uses the Bitwarden SDK to encrypt and decrypt vaults. |
 | [electron/vault.ts](../electron/vault.ts) | Defines vault data types, checks imported JSON and describes the methods React can call. |
 | [electron/save.ts](../electron/save.ts) | Writes the encrypted export to a new file and refuses to overwrite existing files. |
@@ -190,13 +190,15 @@ Exact matches take priority. For example, 500 logins with the same username and 
 
 ## Manual and automatic joining
 
-Local joins never change Bitwarden. Manual review looks up the main login by its unique ID in the original import, even if an earlier removal shifted its position. A locally edited source stays under review until you undo the change or import a fresh export. Missing or repeated IDs prevent manual removal recommendations. Repeated IDs also disable item links across the session. Check the live entries for attachments and later edits.
+Local joins never change Bitwarden. Manual review looks up the main login by its unique ID in the original import, even if an earlier removal shifted its position. A locally edited source stays under review until you undo the change or import a fresh export. Missing or repeated IDs prevent manual archive recommendations. Repeated IDs also disable item links across the session. Check the live entries for attachments and later edits.
 
 The dialog has three steps.
 
 1. **Select** builds a read-only `JoinPlan` with `generateJoinPlan()`.
-2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and removal candidates. In automatic mode, each source’s dropdown controls its TOTP transfer. `prepareAutomaticJoin()` accepts one optional active source and a map of backup source indexes to random field suffixes. Clearing a newly selected active key clears dependent backups. Switching methods clears TOTP choices.
-3. **Confirm** shows the resulting preview. Skipped URLs, removals and preservation reasons stay visible. The TOTP removal checkbox appears only when the plan permits it. Changing it invalidates final confirmation. Going back to Verify clears removal approval and final confirmation. Returning to Select also clears URL and TOTP choices.
+2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, each source’s dropdown controls its TOTP transfer. `prepareAutomaticJoin()` accepts one optional active source and a map of backup source indexes to random field suffixes. Clearing a newly selected active key clears dependent backups. Switching methods clears TOTP choices.
+3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears the TOTP source approval and final confirmation. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL and TOTP choices.
+
+Archiving sets only [`archivedDate`](https://github.com/bitwarden/clients/blob/main/libs/common/src/models/export/cipher.export.ts) on each eligible source, using one UTC timestamp for the preview. Applying the join saves that exact snapshot. **Keep duplicates active** leaves every source untouched. **Remove duplicates from export** omits eligible sources by their original indexes. Archived items count toward the export and import limits. [Bitwarden Archive](https://bitwarden.com/help/managing-items/#archive) requires a paid plan. The app makes no account or subscription checks. [Bitwarden imports](https://bitwarden.com/help/import-data/) create new entries and leave existing online items unchanged.
 
 ```mermaid
 flowchart TD
@@ -205,9 +207,9 @@ flowchart TD
     Mode{"JoinDuplicatesDialog.tsx<br/>Mode selected by the user"}
     Scope["Verify each flagged destination<br/>Review match rules, domain and access"]
     Manual["Manual review<br/>Copy eligible and verified URLs"]
-    Online["Bitwarden web vault<br/>User edits and tests the entry, then decides whether to delete sources"]
+    Online["Bitwarden web vault<br/>User edits and tests the entry, then reviews archive candidates"]
     Prepare["applyJoin.ts<br/>prepareAutomaticJoin() builds an immutable candidate"]
-    Preview["JoinDuplicatesDialog.tsx<br/>Shows URLs, TOTP and removed or retained sources"]
+    Preview["JoinDuplicatesDialog.tsx<br/>Shows URLs, TOTP and active, archived or removed sources"]
     Confirm{"Confirmed exact preview,<br/>with changes and current snapshot?"}
     Commit["jsonImportedContext.tsx<br/>applyVaultChanges() checks snapshot identity and records undo"]
     Unchanged["Application state<br/>Working vault stays as-is"]
@@ -215,7 +217,7 @@ flowchart TD
     Selection --> Plan --> Scope --> Mode
     Mode -->|Manual| Manual --> Online
     Mode -->|Automatic| Prepare --> Preview --> Confirm
-    Preview -->|URL or TOTP approval changes| Prepare
+    Preview -->|Action or approval changes| Prepare
     Confirm -->|Yes| Commit
     Confirm -->|No| Unchanged
 ```
@@ -229,7 +231,7 @@ flowchart TD
 | Source with TOTP | Require separate URL verification. Copy the full setup string only on request, into an empty field with matching organization and collections. |
 | Multiple TOTP sources | Default to no copy. Choose at most one active key. Preserve every other TOTP source. Never replace a different key on the kept login. |
 | Optional TOTP backups | Once the active field is filled, append each approved extra setup string verbatim as a [hidden field (type 1)](https://github.com/bitwarden/clients/blob/main/libs/common/src/vault/enums/field-type.enum.ts). Require matching organization and collections. Skip active and already hidden values, and keep every backup source. Limit each backup to 3,600 UTF-8 bytes to leave room for [encryption overhead](https://bitwarden.com/help/custom-fields/). |
-| TOTP source removal | Keep by default. Require explicit approval for that source, an exact match in the final login and all other retention checks to pass. |
+| TOTP source archive or removal | Keep active by default. Require approval for that specific login and action, an exact key match in the final login and all other retention checks to pass. |
 | Differences in notes, fields, history or reprompt settings, attachments, a newer source, or an unknown modification date on either login | Preserve the source for review. |
 | Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |
 | Different folder or favorite status | Explain the difference and keep the main item's settings. |
@@ -237,9 +239,9 @@ flowchart TD
 
 Both modes check the kept login’s existing URL records, including unknown match rules. If the same address has conflicting rules, both previews count the skipped transfer and show its reason. Verifying a website cannot override the conflict.
 
-Both modes check for extra item, login and URL properties before suggesting a removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record when all selected copies agree. Revision checks preserve fractional seconds beyond milliseconds and compare instants across timezone offsets.
+Both modes check for extra item, login and URL properties before suggesting archive or removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record when all selected copies agree. Revision checks preserve fractional seconds beyond milliseconds and compare instants across timezone offsets.
 
-Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a website verification checkbox approves only that URL and match-rule pair. Source removal still requires separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
+Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a website verification checkbox approves only that URL and match-rule pair. Archiving and removal both require separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
 
 ## Vault state and undo
 
@@ -290,19 +292,21 @@ Ambiguous item identities are not guessed. The diff is computed before masking v
 
 ## Import and export
 
-1. The renderer checks the selected file size and the encrypted JSON envelope. Only the JSON and password cross the bridge. The renderer never supplies a filesystem path.
-2. The main process checks the calling window and frame, input size and password limits. Only one operation can run at a time. A fresh worker validates the envelope and key derivation parameters, authenticates both encrypted strings and checks the decrypted vault structure.
+1. The renderer reads the full file into memory and checks the encrypted JSON envelope. Only the JSON and password cross the bridge. The renderer never supplies a filesystem path.
+2. The main process checks the calling window and frame, input types and password limits. Only one operation can run at a time. A fresh worker validates the envelope and key derivation parameters, authenticates both encrypted strings and checks the decrypted vault structure.
 3. The renderer receives the complete decrypted vault so it can preserve unknown properties across edits. The SDK stays in the worker.
 4. The export dialog checks [Bitwarden’s import limits](https://bitwarden.com/help/import-data/#file-limits) for item, folder and relationship counts. Exceeding a limit produces a warning and still allows a full backup. The worker checks nested record types on both import and export and encrypts a captured snapshot. The user chooses a new `.json` destination in Electron's native save dialog. The renderer records the snapshot as exported only after a successful save.
 
-On import and export the worker checks each original numeric token before accepting a vault. It rejects non-finite results, integers outside the JavaScript safe range and decimals that would change when serialized. For example, an unquoted ID of `9007199254740993` would become `9007199254740992`. The same ID stored as a string is preserved. Errors omit the original value.
+On import and export, an absent or null `archivedDate` means the item is unarchived. A supplied date must be a valid timestamp with a time zone. An empty string, an impossible calendar day or an invalid time produces an error with the item number. The app preserves valid timestamps, including fractional seconds and UTC offsets.
+
+The worker also checks each original numeric token before accepting a vault. It rejects non-finite results, integers outside the JavaScript safe range and decimals that would change when serialized. For example, an unquoted ID of `9007199254740993` would become `9007199254740992`. The same ID stored as a string is preserved. Errors omit the original value.
 
 ### Cryptography
 
 The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk-internal/tree/950fdceb9884ae3f23ee75c769ad7f23f2906ad0) Node WebAssembly bindings. `@bitwarden/sdk-internal` is an internal package pinned to an exact version. Recheck compatibility before upgrading. `PureCrypto` derives the key material and performs authenticated encryption and decryption. The worker expands the material using HKDF-Expand with SHA-256 and Bitwarden's `enc` and `mac` labels.
 
 - Imports support password-protected exports with PBKDF2 or Argon2id and type-2 encrypted strings (AES-256-CBC with HMAC-SHA256).
-- Files are limited to 32 MiB. PBKDF2 allows up to 2 million iterations. Argon2id allows up to 256 MiB, 10 iterations, 8 lanes and 1,024 MiB-passes of combined cost.
+- PBKDF2 allows up to 2 million iterations. Argon2id allows up to 256 MiB, 10 iterations, 8 lanes and 1,024 MiB-passes of combined cost.
 - Exports use a fresh 16-byte salt, a random encrypted validation UUID and Argon2id with 32 MiB, 6 iterations and parallelism 4. Choose a non-blank password of at least 15 characters and at most 4,096 UTF-8 bytes.
 
 ## Security and limitations

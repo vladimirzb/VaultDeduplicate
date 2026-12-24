@@ -1,8 +1,8 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { PureCrypto, type Kdf } from "@bitwarden/sdk-internal";
 import {
-  isDecryptedVault, isEncryptedBitwardenVault, MAX_IMPORT_BYTES, vaultStructureError,
-  type BitwardenVault, type Result,
+  isEncryptedBitwardenVault, vaultStructureError,
+  type BitwardenVault, type DecryptedVault, type Result,
 } from "./vault.ts";
 
 const exportParams = { iterations: 6, memory: 32, parallelism: 4 };
@@ -82,8 +82,10 @@ function decrypt(vault: unknown, password: string): Result<string> {
   });
 }
 
-function encrypt(vault: unknown, password: string): Result<string> {
-  if (!isDecryptedVault(vault)) return { ok: false, error: "Invalid vault structure." };
+function encrypt(value: unknown, password: string): Result<string> {
+  const error = vaultStructureError(value);
+  if (error) return { ok: false, error };
+  const vault = value as DecryptedVault;
   const salt = randomBytes(16).toString("base64");
   const plaintext = JSON.stringify({ ...vault, encrypted: false, folders: vault.folders ?? [] });
   const envelope = withKey<BitwardenVault>(password, salt, { argon2id: exportParams }, (key) => ({
@@ -100,10 +102,7 @@ function encrypt(vault: unknown, password: string): Result<string> {
   if (!envelope.data.startsWith("2.") || !envelope.encKeyValidation_DO_NOT_EDIT.startsWith("2.")) {
     return { ok: false, error: "Unsupported encryption format." };
   }
-  const value = JSON.stringify(envelope, null, 2) + "\n";
-  return Buffer.byteLength(value) > MAX_IMPORT_BYTES
-    ? { ok: false, error: "The encrypted export exceeds 32 MiB." }
-    : { ok: true, value };
+  return { ok: true, value: JSON.stringify(envelope, null, 2) + "\n" };
 }
 
 export type CryptoRequest = { mode: "decrypt" | "encrypt"; json: string; password: string };

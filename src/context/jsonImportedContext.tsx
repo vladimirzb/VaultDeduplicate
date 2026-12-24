@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { isValidId, type DecryptedVault } from "@/lib/openInBitwarden";
-import { hasUnexportedVaultChanges, indexOriginalItems, recordVaultExport, type VaultState } from "@/lib/vault/vaultState";
+import { countVaultItems, hasUnexportedVaultChanges, indexOriginalItems, recordVaultExport, type VaultState } from "@/lib/vault/vaultState";
 
 // Context shared by the application.
 type JsonImportedContext = {
@@ -25,6 +25,9 @@ type JsonImportedContext = {
   setExportInProgress: (busy: boolean) => void;
   hasChanges: boolean;
   changeCount: number;
+  originalCounts: ReturnType<typeof countVaultItems>;
+  currentCounts: ReturnType<typeof countVaultItems>;
+  newlyArchivedCount: number;
   removedItemCount: number;
 };
 
@@ -39,9 +42,9 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
   const changeCount = vaultState?.history.length ?? 0;
   const hasChanges = changeCount > 0;
 
-  const removedItemCount =
-    (originalVault?.items.length ?? 0) -
-    (decryptedVault?.items.length ?? 0);
+  const originalCounts = useMemo(() => countVaultItems(originalVault), [originalVault]);
+  const currentCounts = useMemo(() => decryptedVault === originalVault
+    ? originalCounts : countVaultItems(decryptedVault), [decryptedVault, originalVault, originalCounts]);
 
   // Start a new editing session after importing or decrypting.
   function setDecryptedVault(vault: DecryptedVault | null, isDemo = false) {
@@ -127,7 +130,10 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
         exportInProgress,
         setExportInProgress,
         changeCount,
-        removedItemCount,
+        originalCounts,
+        currentCounts,
+        newlyArchivedCount: currentCounts.archived - originalCounts.archived,
+        removedItemCount: originalCounts.total - currentCounts.total,
       }}
     >
       {children}

@@ -11,6 +11,12 @@ async function launch(t) {
   const profile = await mkdtemp(join(tmpdir(), "vault-ui-"));
   let app;
   t.after(async () => {
+    // A failed assertion can leave unsaved demo changes blocking app.close().
+    if (app && !t.passed) await app.evaluate(({ BrowserWindow }) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.webContents.once("will-prevent-unload", event => event.preventDefault());
+      }
+    });
     await app?.close();
     await rm(profile, { recursive: true, force: true });
   });
@@ -37,11 +43,26 @@ async function launch(t) {
     await page.locator("#export-password").fill(password);
     await button("Unlock vault").click();
   };
-  return { app, profile, page, button, box, dialog, choose, expand, unlock };
+  const save = async password => {
+    // Only replace the OS file picker. Exercise the real bridge, worker and filesystem.
+    const target = join(profile, "export.json");
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ filePath, canceled: false });
+    }, target);
+    await button("Export vault").click();
+    const inputs = dialog.locator('input[type="password"]');
+    await inputs.nth(0).fill(password);
+    await inputs.nth(1).fill(password);
+    await button("Export encrypted JSON").click();
+    await dialog.getByText("Vault exported successfully").waitFor();
+    await button("Done").click();
+    return target;
+  };
+  return { page, button, box, dialog, choose, expand, unlock, save };
 }
 
-test("demo review, masking, protected join, encrypted save, Undo and reopen", async t => {
-  const { app, profile, page, button, box, dialog, choose, expand, unlock } = await launch(t);
+test("demo review, protected archive, masked comparison, encrypted save, Undo and reopen", async t => {
+  const { page, button, box, dialog, choose, expand, unlock, save } = await launch(t);
   let scans = 0;
   page.on("worker", worker => {
     if (worker.url().includes("duplicateWorker")) scans++;
@@ -104,7 +125,7 @@ test("demo review, masking, protected join, encrypted save, Undo and reopen", as
   await destinations.last().click();
   await button("Review changes").click();
   await button("Copy all URLs").waitFor();
-  await dialog.getByText("Removal candidates · 0").waitFor();
+  await dialog.getByText("Archive candidates · 0").waitFor();
   await button("Back").click();
   await button("Automatic join").click();
   const active = dialog.getByRole("combobox", { name: "TOTP for Demo same-domain login" });
@@ -131,10 +152,13 @@ test("demo review, masking, protected join, encrypted save, Undo and reopen", as
   await button("Review changes").click();
   const confirm = box(/verified the websites/);
   const apply = button("Apply join locally");
+  const action = dialog.getByRole("combobox", { name: "After joining duplicates" });
+  const archive = box(/Archive Demo same-domain login/);
   const removal = box(/Remove Demo same-domain login/);
-  assert.ok(!await removal.isChecked());
-  assert.equal(await box(/Remove Demo protected login/).count(), 0);
-  await dialog.getByText("5 → 5 items").waitFor();
+  assert.equal(await action.innerText(), "Archive duplicates (recommended)");
+  assert.ok(!await archive.isChecked());
+  assert.equal(await box(/Archive Demo protected login/).count(), 0);
+  await dialog.getByText("5 → 5 items · 0 removed").waitFor();
   await dialog.getByText("Hidden backup only").waitFor();
   const details = button("View detailed changes");
   assert.equal(await details.getAttribute("aria-expanded"), "false");
@@ -145,20 +169,30 @@ test("demo review, masking, protected join, encrypted save, Undo and reopen", as
   await dialog.getByText("Demo similar-domain login").waitFor();
   await confirm.click();
   assert.ok(await apply.isEnabled());
-  await removal.click();
+  await archive.click();
   assert.ok(await apply.isDisabled());
+  await confirm.click();
+  await action.click();
+  await option("Remove duplicates from export").click();
+  assert.ok(!await removal.isChecked());
+  assert.equal(await box(/Remove Demo protected login/).count(), 0);
+  assert.ok(await apply.isDisabled());
+  await removal.click();
+  await dialog.getByText("5 → 4 items · 1 removed").waitFor();
   await button("Back").click();
   assert.equal(await backup.innerText(), "Save as hidden field");
   await button("Review changes").click();
-  assert.ok(!await removal.isChecked());
+  assert.equal(await action.innerText(), "Archive duplicates (recommended)");
+  assert.ok(!await archive.isChecked());
   assert.ok(!await confirm.isChecked());
   await confirm.click();
-  await removal.click();
+  await archive.click();
   assert.ok(!await confirm.isChecked());
   assert.ok(await apply.isDisabled());
-  await dialog.getByText("Preserved items · 1").waitFor();
-  await dialog.getByText("5 → 4 items").waitFor();
-  await removal.focus();
+  await dialog.getByText("Kept active · 1").waitFor();
+  const summary = "5 → 4 active · 1 archived · 5 total · 0 removed";
+  await dialog.getByText(summary).waitFor();
+  await archive.focus();
   await page.keyboard.press("Tab");
   await page.getByRole("tooltip").getByText("Missing from the kept login").waitFor();
   await page.keyboard.press("Escape");
@@ -166,12 +200,18 @@ test("demo review, masking, protected join, encrypted save, Undo and reopen", as
   await confirm.click();
   await apply.click();
   await dialog.waitFor({ state: "hidden" });
-  await button("All items 4").click();
-  await page.getByText(/5 → 4 items · 1 removed/).waitFor();
+  await page.getByText("3 related logins").waitFor();
+  await button("All items 5").click();
+  await page.getByText(summary + " · Unexported changes").waitFor();
+  const archivedRow = page.getByRole("row", { name: /Demo same-domain login Archived/ });
+  await archivedRow.waitFor();
+  assert.equal(await page.getByText("Archived", { exact: true }).count(), 1);
   await page.getByText("Demo protected login", { exact: true }).waitFor();
 
   await button("Compare JSON").click();
   const region = dialog.getByRole("region", { name: "JSON comparison" });
+  await region.getByText(/Demo same-domain login · Archived/).waitFor();
+  await region.getByText(/"archivedDate": "••••••••"/).waitFor();
   const masked = button(/^Reveal /, region);
   await masked.first().waitFor();
   assert.equal(await button(/^Hide /, region).count(), 0);
@@ -183,45 +223,93 @@ test("demo review, masking, protected join, encrypted save, Undo and reopen", as
   await dialog.waitFor({ state: "hidden" });
 
   await button("Export vault").click();
+  await dialog.getByText(/including 1 archived item/).waitFor();
+  await dialog.getByText(/Importing won’t archive existing logins/).waitFor();
   await button("Export encrypted JSON").waitFor();
   await button("Cancel").click();
   await button("Close vault").click();
   await button("Discard and close vault").waitFor();
   await button("Cancel").click();
 
-  // Only replace the OS file picker. Exercise the real bridge, worker and filesystem.
-  const target = join(profile, "export.json");
-  await app.evaluate(({ dialog }, filePath) => {
-    dialog.showSaveDialog = async () => ({ filePath, canceled: false });
-  }, target);
   const password = "Synthetic demo export";
-  await button("Export vault").click();
-  const inputs = dialog.locator('input[type="password"]');
-  await inputs.nth(0).fill(password);
-  await inputs.nth(1).fill(password);
-  await button("Export encrypted JSON").click();
-  await dialog.getByText("Vault exported successfully").waitFor();
+  const target = await save(password);
   const saved = await runCryptoInWorker({ mode: "decrypt", json: await readFile(target, "utf8"), password });
   assert.ok(saved.ok);
   const { items } = JSON.parse(saved.value);
   const main = items.find(item => item.name === "Demo main login");
   const source = items.find(item => item.name === "Demo protected login");
+  const archived = items.find(item => item.name === "Demo same-domain login");
+  assert.equal(items.length, 5);
+  assert.ok(Date.parse(archived.archivedDate) && archived.login.totp === main.login.totp);
+  assert.ok(!main.archivedDate && !source.archivedDate);
   const field = main.fields.find(field => field.name.startsWith("TOTP backup"));
   assert.ok(field.type === 1 && field.value === source.login.totp && field.value !== main.login.totp);
-  await button("Done").click();
-  await page.getByText(/1 removed · Exported/).waitFor();
+  await page.getByText(summary + " · Exported").waitFor();
   await button("Undo").click();
   await button("All items 5").waitFor();
   await page.getByText("Demo same-domain login", { exact: true }).waitFor();
+  assert.equal(await archivedRow.count(), 0);
   assert.equal(await button("Compare JSON").count(), 0);
   await button("Duplicates 1").click();
   await page.getByText("4 related logins").waitFor();
   await button("Close vault").click();
+  await button("Discard and close vault").waitFor();
+  assert.equal(await dialog.getByText("Local changes").count(), 0);
   await button("Discard and close vault").click();
   await unlock(target, password);
-  await button("All items 4").waitFor();
+  await button("All items 5").waitFor();
   await page.getByText("Demo protected login", { exact: true }).waitFor();
-  assert.equal(await page.getByText("Demo same-domain login", { exact: true }).count(), 0);
+  await archivedRow.waitFor();
+  await button("Duplicates").click();
+  await page.getByText("3 related logins").waitFor();
+});
+
+test("archive, export, then remove shows restoration counts only on Reset", async t => {
+  const { button, box, dialog, page, choose, expand, unlock, save } = await launch(t);
+  const items = ["Main", "First", "Second", "Previously archived"].map(name => ({
+    name, type: 1, id: crypto.randomUUID(), revisionDate: "2026-01-01T00:00:00Z",
+    login: { username: "sample", password: "synthetic", uris: [{ uri: "https://example.com", match: 0 }] },
+  }));
+  items[3].archivedDate = "2026-02-01T00:00:00Z";
+  const password = "Synthetic archive test";
+  const file = await runCryptoInWorker({ mode: "encrypt", json: JSON.stringify({ items }), password });
+  assert.ok(file.ok);
+  await unlock({ name: "test.json", mimeType: "application/json", buffer: Buffer.from(file.value) }, password);
+  await button("Duplicates").click();
+  for (const source of ["First", "Second"]) {
+    await button("Duplicates 1").waitFor();
+    await expand();
+    await button("Join").click();
+    await choose("Main", "Keep");
+    await choose(source, "Join");
+    await button("Review join").click();
+    await button("Review changes").click();
+    if (source === "First") {
+      await dialog.getByText(/3 → 2 active · 1 newly archived · 0 removed/).waitFor();
+      await dialog.getByText(/4 total items · 2 archived overall/).waitFor();
+    } else {
+      await dialog.getByRole("combobox", { name: "After joining duplicates" }).click();
+      await page.getByRole("option", { name: "Remove duplicates from export" }).click();
+      await dialog.getByText(/2 → 1 active · 0 newly archived · 1 removed/).waitFor();
+    }
+    await box(/verified the websites/).click();
+    await button("Apply join locally").click();
+    if (source === "First") await save(password);
+  }
+  await button("Duplicates 0").waitFor();
+  await button("Close vault").click();
+  await dialog.getByText(/discard your unexported changes/).waitFor();
+  assert.equal(await dialog.getByText(/Local changes|Items to unarchive|Removed items to restore/).count(), 0);
+  await button("Cancel").click();
+  await button("Reset changes").click();
+  await dialog.getByText("Items to unarchive").waitFor();
+  await dialog.getByText("Removed items to restore").waitFor();
+  await button("Reset changes", dialog).click();
+  await button("All items 4").click();
+  assert.equal(await page.getByText("Archived", { exact: true }).count(), 1);
+  await page.getByText(/Original vault restored/).waitFor();
+  await button("Close vault").click();
+  await button("Discard and close vault").click();
 });
 
 test("a conflicting key can only be backed up and never permits removing its source", async t => {
@@ -248,8 +336,9 @@ test("a conflicting key can only be backed up and never permits removing its sou
   await button("Review changes").click();
   await dialog.getByText(/URL requires verification/).waitFor();
   await dialog.getByText(/Different TOTP configuration/).waitFor();
-  await dialog.getByText("0 items to remove").waitFor();
-  assert.equal(await box(/Remove Demo/).count(), 0);
+  await dialog.getByText("5 → 5 items · 0 removed").waitFor();
+  assert.equal(await dialog.getByRole("combobox").count(), 0);
+  assert.equal(await box(/Archive Demo|Remove Demo/).count(), 0);
   await box(/verified the websites/).click();
   await button("Apply join locally").click();
   await button("All items 5").click();
@@ -297,6 +386,32 @@ test("manual review after a local join still lists both original URLs and warns 
   await dialog.getByText(/attachments and changes made since the export/).waitFor();
   await button("Done").click();
   await button("Undo").click();
+  await selectPair();
+  await button("Review join").click();
+  await button("Review changes").click();
+  await dialog.getByRole("combobox", { name: "After joining duplicates" }).click();
+  await page.getByRole("option", { name: "Keep duplicates active" }).click();
+  await box(/verified the websites/).click();
+  await button("Back").click();
+  await button("Review changes").click();
+  assert.equal(await dialog.getByRole("combobox", { name: "After joining duplicates" }).innerText(), "Keep duplicates active");
+  assert.ok(!await box(/verified the websites/).isChecked());
+  assert.ok(await button("Apply join locally").isDisabled());
+  await dialog.getByText("2 → 2 items · 0 removed").waitFor();
+  await box(/verified the websites/).click();
+  await button("Apply join locally").click();
+  await selectPair();
+  await button("Review join").click();
+  await button("Review changes").click();
+  await dialog.getByText("2 → 1 active · 1 archived · 2 total · 0 removed").waitFor();
+  await box(/verified the websites/).click();
+  await button("Apply join locally").click();
+  await button("Duplicates 0").waitFor();
+  await button("Reset changes").click();
+  await dialog.getByText("Items to unarchive").waitFor();
+  await button("Reset changes", dialog).click();
+  await button("Duplicates 1").waitFor();
+  assert.equal(await button("Undo").count(), 0);
 });
 
 test("large vault shows protected metadata, pages both JSON views and resets cleanly", async t => {
@@ -340,7 +455,7 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await button("Review join").click();
   await button("Manual join").click();
   await button("Review changes").click();
-  await dialog.getByText("Removal candidates · 0").waitFor();
+  await dialog.getByText("Archive candidates · 0").waitFor();
   await button(/Which fields won’t transfer from Login 3/).hover();
   await page.getByRole("tooltip").getByText("item.extra").waitFor();
   await button("Done").click();
@@ -350,6 +465,9 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await choose("Login 1", "Join");
   await button("Review join").click();
   await button("Review changes").click();
+  await dialog.getByRole("combobox", { name: "After joining duplicates" }).click();
+  await page.getByRole("option", { name: "Remove duplicates from export" }).click();
+  await dialog.getByText("2500 → 2499 items · 1 removed").waitFor();
   await box(/verified the websites/).click();
   await button("Apply join locally").click();
   await button("Duplicates 1").waitFor();

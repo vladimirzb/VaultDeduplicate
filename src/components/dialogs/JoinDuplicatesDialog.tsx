@@ -14,8 +14,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
-import { prepareAutomaticJoin, type JoinResult, type TotpChoice } from "@/lib/vault/applyJoin";
+import { prepareAutomaticJoin, type DuplicateAction, type JoinResult, type TotpChoice } from "@/lib/vault/applyJoin";
 import type { DuplicateEntry, DuplicateGroup } from "@/lib/vault/findDuplicates";
+import { countVaultItems, describeItemChange } from "@/lib/vault/vaultState";
 import {
   extraFieldsWarning, formatRevision, generateJoinPlan, getMatchType, getRecentItems, getRevision,
   getUrlKey, getUrls, prepareManualReview, requiresReview, type JoinPlan, type JoinSource, type JoinUrl,
@@ -254,7 +255,7 @@ function VerifyTotp({ result, onChange }: { result: JoinResult; onChange: Change
             </Select>
             {blocked ? <Warnings reasons={["Transfer blocked", blocked]} /> : (
               <p className="text-xs text-muted-foreground">
-                {source.totp === "identical" ? "Matches the active key. Select it to review removal."
+                {source.totp === "identical" ? "Matches the active key. Select it to review this source."
                   : activeReason && backupReason ? backupReason
                   : `Modified ${formatRevision(entry)}`}
               </p>
@@ -319,7 +320,7 @@ function VerifyJoin({ plan, mode, setMode, verified, onVerify, automatic, onTotp
           <div className="divide-y">
             <SkippedUrls skipped={plan.skipped} />
             {!plan.urlsToAdd.length && !plan.skipped.length && (
-              <p className="py-4">No new URLs to transfer. Check which entries would be kept or removed in the next step.</p>
+              <p className="py-4">No new URLs to transfer. Review the source logins in the next step.</p>
             )}
             {plan.urlsToAdd.map(url => {
               const key = getUrlKey(url);
@@ -353,7 +354,7 @@ function VerifyJoin({ plan, mode, setMode, verified, onVerify, automatic, onTotp
               <>
                 <h3 className="font-semibold">Manual checklist</h3>
                 <p>Copy approved URLs with their match rules in Bitwarden. TOTP keys stay with their original logins.</p>
-                <Warnings reasons={["Check attachments and recent edits in Bitwarden before deleting any login."]} />
+                <Warnings reasons={["Check attachments and recent edits in Bitwarden before archiving or deleting any login."]} />
               </>
             )}
           </aside>
@@ -365,18 +366,27 @@ function VerifyJoin({ plan, mode, setMode, verified, onVerify, automatic, onTotp
 
 type Review = ReturnType<typeof prepareManualReview>;
 
-function ReviewChanges({ plan, review, automatic, latest, onRemoveTotp }: {
+const duplicateActions = {
+  archive: "Archive duplicates (recommended)",
+  keep: "Keep duplicates active",
+  remove: "Remove duplicates from export",
+};
+
+function ReviewChanges({ plan, review, automatic, latest, onActionChange, onApproveTotp }: {
   plan: JoinPlan;
   review: Review;
   automatic?: JoinResult;
   latest: Set<number>;
-  onRemoveTotp: (remove: boolean) => void;
+  onActionChange: (action: DuplicateAction) => void;
+  onApproveTotp: (approved: boolean) => void;
 }) {
   const [message, setMessage] = useState("");
   const { urls, skipped, candidates, retained } = review;
   const active = automatic?.totp?.source;
-  const optionalRemoval = automatic?.totp?.canRemove ? active : undefined;
-  const removalRows = optionalRemoval ? [optionalRemoval, ...candidates.filter(source => source !== optionalRemoval)] : candidates;
+  const action = automatic?.action;
+  const removing = action === "remove";
+  const optionalSource = automatic?.totp?.canArchiveOrRemove && action !== "keep" ? active : undefined;
+  const rows = optionalSource ? [optionalSource, ...candidates.filter(source => source !== optionalSource)] : candidates;
   const backups = automatic?.totpBackups.filter(option => option.fieldName) ?? [];
 
   async function copy(text: string) {
@@ -432,29 +442,63 @@ function ReviewChanges({ plan, review, automatic, latest, onRemoveTotp }: {
         </section>
       )}
 
-      {(!automatic || removalRows.length > 0) && (
+      {(!automatic || rows.length > 0 || action === "keep") && (
         <section>
-          <h3 className={candidates.length ? "text-destructive" : ""}>
-            {automatic ? "Remove from local copy" : "Removal candidates"} · {candidates.length}
-          </h3>
-          {!automatic && candidates.length > 0 && (
-            <Warnings reasons={["Save and test the main login in Bitwarden. Before deleting any source, check it for attachments and changes made since the export. Encrypted JSON excludes attachment files."]} />
+          {automatic ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label htmlFor="duplicate-action" className="font-semibold">After joining duplicates</Label>
+                <Select<DuplicateAction> items={duplicateActions} value={action}
+                  onValueChange={value => value && onActionChange(value)}>
+                  <SelectTrigger id="duplicate-action" className="w-full sm:w-72"><SelectValue /></SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    {Object.entries(duplicateActions).map(([value, label]) => (
+                      <SelectItem key={value} value={value} className={value === "remove" ? "text-destructive" : ""}>
+                        <span className="whitespace-normal">{label}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {removing ? (
+                <p className="text-xs font-medium text-destructive!">Removed logins are permanently excluded from the new export. Keep your original backup.</p>
+              ) : (
+                <p className="text-xs">{action === "keep"
+                  ? "All sources stay active and can appear in future duplicate scans."
+                  : "Bitwarden Archive requires a paid plan. Archived logins stay in the export. Future scans skip them."}</p>
+              )}
+            </>
+          ) : (
+            <>
+              <h3>Archive candidates · {candidates.length}</h3>
+              {candidates.length > 0 && (
+                <Warnings reasons={["Save and test the main login in Bitwarden. Check each source for attachments and changes made since the export. Encrypted JSON excludes attachment files. Archive requires a paid plan."]} />
+              )}
+            </>
           )}
-          {removalRows.map(source => (
+          {rows.map(source => (
             <div key={source.entry.index} className="space-y-1">
-              {source === optionalRemoval ? (
-                <Label className="cursor-pointer items-start rounded-lg border border-destructive/40 bg-destructive/5 p-3 leading-5">
+              {source === optionalSource ? (
+                <Label className={`cursor-pointer items-start rounded-lg border p-3 leading-5 ${removing
+                  ? "border-destructive/40 bg-destructive/5" : "bg-muted/40"}`}>
                   <Checkbox className="mt-0.5" checked={candidates.includes(source)}
-                    onCheckedChange={checked => onRemoveTotp(checked === true)} />
+                    onCheckedChange={checked => onApproveTotp(checked === true)} />
                   <span>
-                    <strong className="text-destructive">Remove {loginName(plan, source.entry)} from the local copy.</strong>
+                    <strong className={removing ? "text-destructive" : ""}>
+                      {removing ? "Remove" : "Archive"} {loginName(plan, source.entry)}{removing && " from the local copy"}.
+                    </strong>
                     <span className="block text-xs font-normal leading-5">
-                      This deletes the source login and its copy of the key. I’ve verified that {loginName(plan, plan.main)} {source.totp === "identical" ? "already has" : "will receive"} the same TOTP key.
+                      {removing && "This deletes the source login and its copy of the key. "}
+                      I’ve verified that {loginName(plan, plan.main)} {source.totp === "identical" ? "already has" : "will receive"} the same TOTP key.
                     </span>
                   </span>
                 </Label>
-              ) : <strong>{loginName(plan, source.entry)}</strong>}
-              {(source !== optionalRemoval || candidates.includes(source)) && <OpenInBitwardenButton itemId={source.entry.item.id} />}
+              ) : (
+                <strong className={removing ? "text-destructive" : ""}>
+                  {automatic && (removing ? "Remove " : "Archive ")}{loginName(plan, source.entry)}
+                </strong>
+              )}
+              {(source !== optionalSource || candidates.includes(source)) && <OpenInBitwardenButton itemId={source.entry.item.id} />}
               {source.information.length > 0 && (
                 <p className="text-xs">{source.information.join(" · ")}. The main login keeps its folder and favorite settings.</p>
               )}
@@ -465,7 +509,7 @@ function ReviewChanges({ plan, review, automatic, latest, onRemoveTotp }: {
 
       {retained.length > 0 && (
         <section>
-          <h3>{automatic ? "Preserved items" : "Keep for review"} · {retained.length}</h3>
+          <h3>{automatic ? "Kept active" : "Keep for review"} · {retained.length}</h3>
           {retained.map(({ source, reasons }) => (
             <div key={source.entry.index} className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -509,12 +553,13 @@ function ReviewChanges({ plan, review, automatic, latest, onRemoveTotp }: {
 function JoinFlow({ group, vault, close }: {
   group: DuplicateGroup; vault: DecryptedVault; close: () => void;
 }) {
-  const { decryptedVault, originalVault, applyVaultChanges } = useJsonImported();
+  const { decryptedVault, originalVault, currentCounts, applyVaultChanges } = useJsonImported();
   const [step, setStep] = useState<Step>("Select");
   const [mode, setMode] = useState<Mode>("automatic");
   const [main, setMain] = useState<DuplicateEntry>();
   const [selections, setSelections] = useState<Selections>(new Map());
   const [verified, setVerified] = useState(new Set<string>());
+  const [action, setAction] = useState<DuplicateAction>("archive");
   const [totpChoice, setTotpChoice] = useState<TotpChoice>();
   const [backupSources, setBackupSources] = useState(new Map<number, string>());
   const [confirmation, setConfirmation] = useState<JoinResult | null>(null);
@@ -525,19 +570,22 @@ function JoinFlow({ group, vault, close }: {
   const isAutomatic = mode === "automatic" && !selecting;
 
   // The preview, final totals and applied snapshot must all come from the same plan.
-  const { plan, selectedSources, review, automatic, error } = useMemo(() => {
+  const { plan, selectedSources, review, automatic, itemSummary, error } = useMemo(() => {
     if (!current) return { error: "The vault changed. Close this dialog and start again." };
     if (!main || !selections.size) return {};
     const input = Array.from(selections, ([entryIndex, urls]) => ({ entryIndex, uriIndexes: [...urls] }));
     try {
       if (isAutomatic) {
-        const result = prepareAutomaticJoin(vault, group, main.index, input, verified, totpChoice, backupSources);
+        const result = prepareAutomaticJoin(vault, group, main.index, input, verified, {
+          action, totp: totpChoice, backupSources,
+        });
         return {
           plan: result.plan,
           automatic: result,
+          itemSummary: describeItemChange(currentCounts, countVaultItems(result.newVault)),
           review: {
             urls: result.addedUrls, skipped: result.omittedUrls,
-            candidates: result.removed, retained: result.retained,
+            candidates: action === "archive" ? result.archived : result.removed, retained: result.retained,
           },
         };
       }
@@ -549,7 +597,7 @@ function JoinFlow({ group, vault, close }: {
     } catch {
       return { error: "Unable to prepare this join. Review your selection." };
     }
-  }, [current, vault, group, main, selections, verified, selecting, isAutomatic, totpChoice, backupSources]);
+  }, [current, vault, currentCounts, group, main, selections, verified, selecting, isAutomatic, action, totpChoice, backupSources]);
 
   function choose(entry: DuplicateEntry, action: "Keep" | "Join" | "Ignore") {
     if (action === "Keep") {
@@ -573,7 +621,7 @@ function JoinFlow({ group, vault, close }: {
   function chooseTotp(source: JoinSource, action: TotpAction) {
     const index = source.entry.index;
     if (action === "active") {
-      setTotpChoice({ sourceIndex: index, removeSource: false });
+      setTotpChoice({ sourceIndex: index });
     } else if (totpChoice?.sourceIndex === index) {
       setTotpChoice(undefined);
       // Backups need an active key. An identical source leaves the existing key in place.
@@ -592,10 +640,15 @@ function JoinFlow({ group, vault, close }: {
     setBackupSources(new Map());
   }
 
-  function back() {
+  function changeAction(next: DuplicateAction) {
     setConfirmation(null);
+    setAction(next);
+    if (totpChoice) setTotpChoice({ sourceIndex: totpChoice.sourceIndex });
+  }
+
+  function back() {
     if (step === "Confirm") {
-      if (totpChoice) setTotpChoice({ ...totpChoice, removeSource: false });
+      changeAction(action === "remove" ? "archive" : action);
       setStep("Verify");
     } else {
       resetTotp();
@@ -678,9 +731,10 @@ function JoinFlow({ group, vault, close }: {
         {step === "Confirm" && plan && review && (
           <>
             <ReviewChanges plan={plan} review={review} automatic={automatic} latest={latest}
-              onRemoveTotp={removeSource => {
+              onActionChange={changeAction}
+              onApproveTotp={approved => {
                 setConfirmation(null);
-                if (totpChoice) setTotpChoice({ ...totpChoice, removeSource });
+                if (totpChoice) setTotpChoice({ ...totpChoice, approvedAction: approved && action !== "keep" ? action : undefined });
               }} />
             <div className="space-y-3 border-t py-4">
               <p className="text-xs text-muted-foreground">Checks cover only the data in the export. A newer date alone cannot identify the right password.</p>
@@ -689,8 +743,10 @@ function JoinFlow({ group, vault, close }: {
                   <Checkbox className="mt-0.5" checked={!!confirmed}
                     onCheckedChange={checked => setConfirmation(checked === true ? automatic : null)} />
                   <span>
-                    I’ve verified the websites and credentials. I approve the changes and removals shown.
-                    {review.candidates.some(source => source.information.length > 0) && " I accept the listed folder and favorite changes."}
+                    I’ve verified the websites and credentials. I approve the changes shown
+                    {automatic.archived.length > 0 && `, including archiving ${count(automatic.archived.length, "login")}`}
+                    {automatic.removed.length > 0 && `, including removing ${count(automatic.removed.length, "login")} from the export`}.
+                    {automatic.removed.some(source => source.information.length > 0) && " I accept the listed folder and favorite changes."}
                   </span>
                 </Label>
               ) : (
@@ -710,10 +766,9 @@ function JoinFlow({ group, vault, close }: {
           </> : review && <>
             {(!isAutomatic || step === "Verify") && <strong>{count(review.urls.length, "URL")} to {isAutomatic ? "add" : "copy"}</strong>}
             {review.skipped.length > 0 && <span>{review.skipped.length} skipped</span>}
-            {automatic ? <>
-              <strong>{automatic.expectedVault.items.length} → {count(automatic.newVault.items.length, "item")}</strong>
-              <span className={automatic.removed.length ? "font-medium text-destructive" : ""}>{count(automatic.removed.length, "item")} to remove</span>
-            </> : <span>{count(review.candidates.length, "removal candidate")}</span>}
+            {automatic ? (
+              <strong className={`whitespace-pre-line ${automatic.removed.length ? "text-destructive" : ""}`}>{itemSummary}</strong>
+            ) : <span>{count(review.candidates.length, "archive candidate")}</span>}
           </>}
         </div>
         <div className="flex items-center justify-end gap-2">

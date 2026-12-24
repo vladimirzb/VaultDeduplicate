@@ -39,6 +39,8 @@ export default function ExportVaultDialog() {
     originalVault,
     decryptedVault,
     changeCount,
+    originalCounts,
+    currentCounts,
     removedItemCount,
     markVaultExported,
     exportInProgress: busy,
@@ -133,11 +135,6 @@ export default function ExportVaultDialog() {
     }
   }
 
-  const originalTotal =
-    originalVault?.items.length ?? 0;
-
-  const currentTotal =
-    decryptedVault?.items.length ?? 0;
   const exportText = busy ? "Exporting encrypted JSON..." : "Export encrypted JSON";
 
   return (
@@ -251,11 +248,11 @@ export default function ExportVaultDialog() {
               stats={[
                 {
                   label: "Original items",
-                  value: originalTotal,
+                  value: originalCounts.total,
                 },
                 {
                   label: "Exported items",
-                  value: currentTotal,
+                  value: currentCounts.total,
                 },
                 {
                   label: "Removed items",
@@ -265,12 +262,8 @@ export default function ExportVaultDialog() {
             />
 
             <p className="text-xs text-muted-foreground">
-              Includes {changeCount} local{" "}
-              {changeCount === 1
-                ? "modification"
-                : "modifications"}.
-              All remaining items and folders will be
-              included in the export.
+              {changeCount} local {changeCount === 1 ? "change" : "changes"}. All remaining items and folders will be saved
+              {currentCounts.archived > 0 && `, including ${currentCounts.archived} archived ${currentCounts.archived === 1 ? "item" : "items"}`}.
             </p>
 
             {/* Export password */}
@@ -360,10 +353,8 @@ export default function ExportVaultDialog() {
                 </p>
 
                 <p className="text-xs">
-                  Bitwarden imports create new entries
-                  instead of updating existing ones.
-                  Importing this file into a populated
-                  vault may create duplicates.
+                  Bitwarden imports add new entries. Importing into a populated vault can create duplicates.
+                  {currentCounts.archived > 0 && " Importing won’t archive existing logins. Bitwarden Archive requires a paid plan."}
                 </p>
 
                 <p className="text-xs">

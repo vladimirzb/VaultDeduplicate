@@ -8,7 +8,7 @@ import test from "node:test";
 import { runCryptoInWorker } from "../electron/cryptoWorker.ts";
 import { bitwardenURL, csp, entryURL, localAsset } from "../electron/windowSecurity.ts";
 import { saveEncrypted } from "../electron/save.ts";
-import { isDecryptedVault, MAX_IMPORT_BYTES } from "../electron/vault.ts";
+import { isDecryptedVault } from "../electron/vault.ts";
 import { findDuplicates } from "../src/lib/vault/findDuplicates.ts";
 import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 
@@ -42,9 +42,12 @@ test("joins both Bitwarden SDK fixtures and independently reads the encrypted re
     const output = await encrypt(joined.newVault, "New synthetic SDK password");
     assert.ok(output.ok);
     const saved = readExport(JSON.parse(output.value), "New synthetic SDK password");
-    const expected = { ...vault, items: [main] };
+    const { archivedDate } = saved.items[1];
+    assert.equal(new Date(archivedDate).toISOString(), archivedDate);
     main.login.uris.push(...source.login.uris);
-    assert.ok(isDeepStrictEqual(saved, expected), "Only the selected login and URLs should change");
+    const expected = { ...vault, items: [main, { ...source, archivedDate }] };
+    assert.ok(isDeepStrictEqual(saved, expected), "Only the archive date and selected URLs should change");
+    assert.equal(findDuplicates(saved).length, 0);
   }
 });
 
@@ -65,6 +68,27 @@ test("rejects malformed Bitwarden records at both worker boundaries without expo
   assert.equal(result.ok, false);
   assert.match(result.error, /item 1/);
   assert.doesNotMatch(result.error, /Synthetic/);
+});
+
+test("archive timestamps must be real dates on both import and export", async t => {
+  const item = { type: 1, name: "Synthetic" };
+  for (const archivedDate of [null, "2024-02-29T12:00:00Z", "2026-06-22T09:00:00.1234567-03:00"]) {
+    assert.ok(isDecryptedVault({ items: [{ ...item, archivedDate }] }));
+  }
+  for (const archivedDate of ["", "invalid", "2026-01-01", "2026-02-30T00:00:00Z", "2026-03-01T25:00:00Z"]) {
+    assert.ok(!isDecryptedVault({ items: [{ ...item, archivedDate }] }));
+  }
+
+  const vault = { items: [item, { ...item, archivedDate: "private invalid timestamp" }] };
+  const { PureCrypto } = await import("@bitwarden/sdk-internal");
+  const { processVault } = await import("../electron/crypto.ts");
+  t.mock.method(PureCrypto, "symmetric_decrypt_string", () => JSON.stringify(vault));
+  const opened = processVault({ mode: "decrypt", json: JSON.stringify(fixture), password: "Synthetic test" });
+  for (const result of [opened, await encrypt(vault)]) {
+    assert.equal(result.ok, false);
+    assert.match(result.error, /archive date in item 2/i);
+    assert.doesNotMatch(result.error, /Synthetic|private invalid timestamp/);
+  }
 });
 
 test("rejects a wrong password, tampered ciphertext and unauthenticated formats", async () => {
@@ -91,7 +115,7 @@ test("rejects invalid or expensive KDF parameters before derivation", async () =
   }
 });
 
-test("checks IPC types, import size, export password and nested fields", async () => {
+test("checks IPC types, export password and nested fields", async () => {
   for (const password of ["", " ".repeat(15), "x".repeat(14), "é".repeat(2049), {}, null]) {
     assert.equal((await encrypt({ items: [] }, password)).ok, false);
   }
@@ -99,7 +123,7 @@ test("checks IPC types, import size, export password and nested fields", async (
   assert.equal((await decrypt({ ...fixture, passwordProtected: false })).ok, false);
   assert.equal((await encrypt({ items: [{}] })).ok, false);
   assert.equal((await encrypt({ items: [], encrypted: true })).ok, false);
-  for (const json of [null, "x".repeat(MAX_IMPORT_BYTES + 1), "invalid private data"]) {
+  for (const json of [null, "invalid private data"]) {
     const result = await runCryptoInWorker({ mode: "decrypt", json, password: "test" });
     assert.equal(result.ok, false);
     assert.doesNotMatch(result.error, /private data/);

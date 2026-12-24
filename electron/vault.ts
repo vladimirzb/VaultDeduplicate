@@ -57,8 +57,6 @@ export type DecryptedVault = {
   [key: string]: unknown;
 };
 
-export const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -69,6 +67,14 @@ function isNullableString(value: unknown): boolean {
 
 function isNullableInteger(value: unknown): boolean {
   return value == null || (typeof value === "number" && Number.isSafeInteger(value));
+}
+
+function isArchiveDate(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value !== "string") return false;
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(value);
+  // Date.parse rolls February 30 into March. Check the calendar day before applying the offset.
+  return !!match && Number.isFinite(Date.parse(value)) && new Date(match[1]).toJSON()?.slice(0, 10) === match[1];
 }
 
 export function isEncryptedBitwardenVault(value: unknown): value is BitwardenVault {
@@ -113,7 +119,7 @@ function isVaultItem(value: unknown): boolean {
     typeof value.name === "string" &&
     typeof value.type === "number" &&
     Number.isSafeInteger(value.type) &&
-    ["id", "folderId", "organizationId", "notes", "revisionDate", "creationDate", "deletedDate", "archivedDate"]
+    ["id", "folderId", "organizationId", "notes", "revisionDate", "creationDate", "deletedDate"]
       .every((key) => isNullableString(value[key])) &&
     isNullableInteger(value.reprompt) &&
     (value.collectionIds == null || (Array.isArray(value.collectionIds) &&
@@ -135,8 +141,10 @@ export function vaultStructureError(value: unknown): string | undefined {
   }
   if (value.folders !== undefined && !records(value.folders, isFolder)) return "Invalid folder record.";
   if (value.collections !== undefined && !records(value.collections, isFolder)) return "Invalid shared folder record.";
-  const index = value.items.findIndex(item => !isVaultItem(item));
-  if (index !== -1) return `Invalid record in item ${index + 1}. Check the original Bitwarden export.`;
+  for (const [index, item] of value.items.entries()) {
+    if (!isVaultItem(item)) return `Invalid record in item ${index + 1}. Check the original Bitwarden export.`;
+    if (!isArchiveDate(item.archivedDate)) return `Invalid archive date in item ${index + 1}. Check the original Bitwarden export.`;
+  }
 }
 
 export function isDecryptedVault(value: unknown): value is DecryptedVault {

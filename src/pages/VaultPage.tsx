@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  Archive,
   Undo2,
   RotateCcw,
   X,
@@ -11,6 +12,7 @@ import { useJsonImported } from "@/context/jsonImportedContext";
 import { duplicateGroups, scanInput, type DuplicateGroup, type ScanGroup } from "@/lib/vault/findDuplicates";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
 import { matchesSearch } from "@/lib/vault/searchVault";
+import { describeItemChange } from "@/lib/vault/vaultState";
 
 import DuplicatesPage from "@/pages/DuplicatesPage";
 
@@ -101,7 +103,8 @@ function useDuplicateScan(vault: DecryptedVault | null) {
 
 export default function VaultPage({ goBack }: Props) {
   const {
-    originalVault,
+    originalCounts,
+    currentCounts,
     canOpenItem,
     decryptedVault,
     hasChanges,
@@ -109,6 +112,7 @@ export default function VaultPage({ goBack }: Props) {
     isDemo,
     changeCount,
     removedItemCount,
+    newlyArchivedCount,
     undoChange,
     resetVault,
   } = useJsonImported();
@@ -138,12 +142,7 @@ export default function VaultPage({ goBack }: Props) {
 
   const showActions = filteredItems.some(({ item }) => canOpenItem(item.id));
 
-  // Working vault statistics.
-  const originalTotal =
-    originalVault?.items.length ?? 0;
-
-  const totalItems =
-    decryptedVault?.items.length ?? 0;
+  const totalItems = currentCounts.total;
 
   const { groups, retry } = useDuplicateScan(hasOpenedDuplicates ? decryptedVault : null);
 
@@ -203,9 +202,10 @@ export default function VaultPage({ goBack }: Props) {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{isDemo ? "Demo vault" : "Bitwarden vault"}</h1>
-          <p className="mt-1 text-sm text-muted-foreground" role="status">
-            {hasChanges || hasUnexportedChanges
-              ? `${originalTotal} → ${totalItems} items · ${removedItemCount} removed · ${hasUnexportedChanges ? "Unexported changes" : "Exported"}`
+          <p className="mt-1 whitespace-pre-line text-sm text-muted-foreground" role="status">
+            {hasChanges
+              ? `${describeItemChange(originalCounts, currentCounts)} · ${hasUnexportedChanges ? "Unexported changes" : "Exported"}`
+              : hasUnexportedChanges ? "Original vault restored · Different from your last export"
               : isDemo ? "Sample data only. You can try changes and undo them." : "Your original file stays unchanged."}
           </p>
         </div>
@@ -268,7 +268,15 @@ export default function VaultPage({ goBack }: Props) {
               <TableBody>
                 {filteredItems.map(({ item, index }) => (
                   <TableRow key={index}>
-                    <TableCell className="font-medium">{item.name}</TableCell>
+                    <TableCell className="font-medium">
+                      {item.name}
+                      {item.deletedDate ? <span className="ml-2 text-xs text-muted-foreground">In trash</span>
+                        : item.archivedDate != null && (
+                          <span className="ml-2 inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+                            <Archive aria-hidden="true" className="size-3.5" /> Archived
+                          </span>
+                        )}
+                    </TableCell>
                     <TableCell className="text-muted-foreground">{getItemType(item.type)}</TableCell>
                     <TableCell className="text-muted-foreground">{item.login?.username || "—"}</TableCell>
                     {showActions && (
@@ -321,7 +329,7 @@ export default function VaultPage({ goBack }: Props) {
             <DialogTitle>
               {confirmation === "reset"
                 ? "Reset all changes?"
-                : "Discard local changes?"}
+                : "Discard unexported changes?"}
             </DialogTitle>
 
             <DialogDescription>
@@ -331,28 +339,26 @@ export default function VaultPage({ goBack }: Props) {
             </DialogDescription>
           </DialogHeader>
 
-          {/* Changes summary */}
-          <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
-            <div className="flex items-center justify-between text-sm">
-              <span>
-                Local changes
-              </span>
-
-              <span className="font-medium tabular-nums">
-                {changeCount}
-              </span>
+          {confirmation === "reset" && (
+            <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+              <div className="flex items-center justify-between text-sm">
+                <span>Local changes</span>
+                <span className="font-medium tabular-nums">{changeCount}</span>
+              </div>
+              {newlyArchivedCount > 0 && (
+                <div className="flex items-center justify-between text-sm">
+                  <span>Items to unarchive</span>
+                  <span className="font-medium tabular-nums">{newlyArchivedCount}</span>
+                </div>
+              )}
+              {removedItemCount > 0 && (
+                <div className="flex items-center justify-between text-sm">
+                  <span>Removed items to restore</span>
+                  <span className="font-medium tabular-nums">{removedItemCount}</span>
+                </div>
+              )}
             </div>
-
-            <div className="flex items-center justify-between text-sm">
-              <span>
-                Items to restore
-              </span>
-
-              <span className="font-medium tabular-nums">
-                {removedItemCount}
-              </span>
-            </div>
-          </div>
+          )}
 
           <p className="text-xs text-muted-foreground">
             Your original JSON, previously exported

@@ -502,6 +502,7 @@ function ChangedItems({
               className={`break-all text-sm font-medium ${style.item}`}
             >
               {`${style.marker} `}{item.name}
+              {item.archivedDate != null && " · Archived"}
             </p>
           ))}
         </div>
@@ -823,6 +824,7 @@ export default function CompareJsonDialog() {
     decryptedVault,
     hasChanges,
     changeCount,
+    newlyArchivedCount,
     removedItemCount,
   } = useJsonImported();
 
@@ -857,7 +859,8 @@ export default function CompareJsonDialog() {
         <DialogHeader className="shrink-0 gap-1 pr-7">
           <DialogTitle>Compare JSON</DialogTitle>
           <DialogDescription className="text-xs">
-            {changeCount} local {changeCount === 1 ? "change" : "changes"} · {removedItemCount} {removedItemCount === 1 ? "item" : "items"} removed
+            {changeCount} local {changeCount === 1 ? "change" : "changes"}
+            {newlyArchivedCount > 0 && ` · ${newlyArchivedCount} archived`} · {removedItemCount} {removedItemCount === 1 ? "item" : "items"} removed
           </DialogDescription>
         </DialogHeader>
 

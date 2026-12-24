@@ -118,7 +118,7 @@ function ImportVault() {
               }}>
               <FileLock2 className="mb-4 size-9 text-primary" strokeWidth={1.5} />
               <p className="font-medium">Drop your encrypted JSON here</p>
-              <p className="mt-1 mb-5 text-sm text-muted-foreground">Password-protected export · Up to 32 MiB</p>
+              <p className="mt-1 mb-5 text-sm text-muted-foreground">Password-protected export</p>
               <Button size="lg" className="px-5" disabled={busy} onClick={() => fileInput.current?.click()}>
                 <FolderOpen /> {busy ? "Reading…" : "Choose file"}
               </Button>

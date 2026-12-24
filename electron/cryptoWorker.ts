@@ -1,12 +1,12 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { CryptoRequest } from "./crypto.ts";
-import { MAX_IMPORT_BYTES, MAX_PASSWORD_BYTES, MIN_EXPORT_PASSWORD_LENGTH, type Result } from "./vault.ts";
+import { MAX_PASSWORD_BYTES, MIN_EXPORT_PASSWORD_LENGTH, type Result } from "./vault.ts";
 
 // The main thread checks the request before starting a fresh copy of this file in a worker.
 export function runCryptoInWorker(request: CryptoRequest): Promise<Result<string>> {
   const { json, password, mode } = request;
-  if (typeof json !== "string" || Buffer.byteLength(json) > MAX_IMPORT_BYTES) {
-    return Promise.resolve({ ok: false, error: "Choose a vault no larger than 32 MiB." });
+  if (typeof json !== "string") {
+    return Promise.resolve({ ok: false, error: "Invalid vault JSON." });
   }
   if (typeof password !== "string" || !password || Buffer.byteLength(password) > MAX_PASSWORD_BYTES) {
     return Promise.resolve({ ok: false, error: "Enter a password of at most 4096 bytes." });

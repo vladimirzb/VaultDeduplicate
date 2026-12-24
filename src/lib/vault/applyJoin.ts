@@ -18,9 +18,11 @@ import {
   type JoinUrl,
 } from "./joinDuplicates.ts";
 
+export type DuplicateAction = "archive" | "keep" | "remove";
+
 export type TotpChoice = {
   sourceIndex: number;
-  removeSource: boolean;
+  approvedAction?: "archive" | "remove";
 };
 
 export type JoinResult = {
@@ -29,11 +31,13 @@ export type JoinResult = {
   plan: JoinPlan;
 
   addedUrls: JoinUrl[];
-  totp?: { source: JoinSource; canRemove: boolean };
+  totp?: { source: JoinSource; canArchiveOrRemove: boolean };
   totpBackups: { source: JoinSource; fieldName?: string; tooLong: boolean }[];
 
   omittedUrls: JoinPlan["skipped"];
 
+  action: DuplicateAction;
+  archived: JoinSource[];
   removed: JoinSource[];
 
   retained: {
@@ -71,8 +75,11 @@ export function prepareAutomaticJoin(
   mainIndex: number,
   selections: JoinSelection[],
   verifiedUrls: ReadonlySet<string> = new Set(),
-  choice?: TotpChoice,
-  backupSources: ReadonlyMap<number, string> = new Map()
+  { action = "archive", totp: choice, backupSources = new Map() }: {
+    action?: DuplicateAction;
+    totp?: TotpChoice;
+    backupSources?: ReadonlyMap<number, string>;
+  } = {}
 ): JoinResult {
   if (group.entries.some(entry => vault.items[entry.index] !== entry.item)) {
     throw new Error("The vault has changed. Review the duplicate group again.");
@@ -108,7 +115,8 @@ export function prepareAutomaticJoin(
   const addedUrls: JoinResult["addedUrls"] = [];
   const omittedUrls = [...plan.skipped];
 
-  const removed: JoinResult["removed"] = [];
+  const archived: JoinSource[] = [];
+  const removed: JoinSource[] = [];
   const retained: JoinResult["retained"] = [];
 
   // Transfer approved URLs without losing their original properties.
@@ -152,68 +160,52 @@ export function prepareAutomaticJoin(
 
   const finalRecords = getUrls(updatedMain).map(url => url.record);
 
-  // Decide which source entries can be removed.
-  let canRemoveTotpSource = false;
+  // Archiving and removal require the same checks, including action-specific TOTP approval.
+  let canArchiveOrRemove = false;
   for (const source of plan.sources) {
     const sourceItem = source.entry.item;
 
     const reasons = removalReasons(source, finalRecords);
 
-    // Only the explicitly chosen source can be released from TOTP protection.
-    // Compare the actual final value and keep every other removal check in force.
     if (source.totp) {
       if (source === totpSource && sourceItem.login?.totp === updatedMain.login?.totp) {
-        canRemoveTotpSource = reasons.length === 0;
-        if (!choice?.removeSource && canRemoveTotpSource) reasons.push("Kept as a TOTP backup");
+        canArchiveOrRemove = reasons.length === 0;
+        if (canArchiveOrRemove && choice?.approvedAction !== action) reasons.push("Kept as a TOTP backup");
       } else {
         reasons.push(source.totp === "conflict" ? "Different TOTP configuration" : "Contains TOTP");
       }
     }
 
-    if (reasons.length > 0) {
-      retained.push({
-        source,
-        reasons: [...new Set(reasons)],
-      });
-
-      continue;
-    }
-
-    removed.push(source);
+    if (!reasons.length && action === "archive") archived.push(source);
+    else if (!reasons.length && action === "remove") removed.push(source);
+    else retained.push({ source, reasons: [...new Set(reasons)] });
   }
 
-  // Remove approved sources using their original vault indexes.
-  const removedIndexes = new Set(
-    removed.map((source) => source.entry.index)
-  );
-
-  const hasChanges = updatedMain !== main || removed.length > 0;
-
-  // Preserve the original reference when nothing changes.
-  const newVault: DecryptedVault = hasChanges
-    ? {
-        ...vault,
-
-        items: vault.items
-          .map((item, index) => {
-            return index === plan.main.index
-              ? updatedMain
-              : item;
-          })
-          .filter((_, index) => {
-            return !removedIndexes.has(index);
-          }),
-      }
-    : vault;
+  let newVault = vault;
+  if (updatedMain !== main || archived.length || removed.length) {
+    let items = vault.items.slice();
+    items[plan.main.index] = updatedMain;
+    if (archived.length) {
+      const archivedDate = new Date().toISOString();
+      for (const { entry } of archived) items[entry.index] = { ...entry.item, archivedDate };
+    }
+    if (removed.length) {
+      const indexes = new Set(removed.map(({ entry }) => entry.index));
+      items = items.filter((_, index) => !indexes.has(index));
+    }
+    newVault = { ...vault, items };
+  }
 
   return {
     expectedVault: vault,
     newVault,
     plan,
     addedUrls,
-    totp: totpSource && { source: totpSource, canRemove: canRemoveTotpSource },
+    totp: totpSource && { source: totpSource, canArchiveOrRemove },
     totpBackups,
     omittedUrls,
+    action,
+    archived,
     removed,
     retained,
   };
