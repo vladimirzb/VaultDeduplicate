@@ -89,6 +89,8 @@ test("demo review, masking, protected join, encrypted save, Undo and reopen", as
   await choose("Demo same-domain login", "Join");
   await choose("Demo protected login", "Join");
   await button("Review join").click();
+  assert.equal(await button("Automatic join").getAttribute("aria-pressed"), "true");
+  await button("Manual join").click();
   const destinations = box(/checked this destination/);
   await destinations.first().waitFor();
   assert.equal(await destinations.count(), 2);
@@ -192,13 +194,13 @@ test("manual review after a local join still lists both original URLs and warns 
   await selectPair();
   await box(/Include https:\/\/account/).click();
   await button("Review join").click();
-  await button("Automatic join").click();
   await button("Review changes").click();
   await box(/verified the websites/).click();
   await button("Apply join locally").click();
   await dialog.waitFor({ state: "hidden" });
   await selectPair();
   await button("Review join").click();
+  await button("Manual join").click();
   await dialog.getByText(/Manual review uses the main login from the original export/).waitFor();
   await button("Review changes").click();
   await dialog.getByText("URLs to copy · 2").waitFor();
@@ -246,6 +248,7 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await choose("Login 2", "Keep");
   await choose("Login 3", "Join");
   await button("Review join").click();
+  await button("Manual join").click();
   await button("Review changes").click();
   await dialog.getByText("Removal candidates · 0").waitFor();
   await dialog.getByText(/Contains additional data/).waitFor();
@@ -255,7 +258,6 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await choose("Login 0", "Keep");
   await choose("Login 1", "Join");
   await button("Review join").click();
-  await button("Automatic join").click();
   await button("Review changes").click();
   await box(/verified the websites/).click();
   await button("Apply join locally").click();

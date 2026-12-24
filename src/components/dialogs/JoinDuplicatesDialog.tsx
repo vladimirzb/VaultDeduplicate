@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Copy, Merge, TriangleAlert } from "lucide-react";
 
 import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -75,10 +78,10 @@ function Login({ entry, latest }: { entry: DuplicateEntry; latest: boolean }) {
 function Warnings({ reasons }: { reasons: string[] }) {
   if (!reasons.length) return null;
   return (
-    <div className="flex items-start gap-2 text-xs leading-5 text-amber-800 dark:text-amber-300">
-      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-      <span>{reasons.join(" · ")}</span>
-    </div>
+    <Alert role="note" className="border-0 bg-transparent p-0 text-amber-800 dark:text-amber-300">
+      <TriangleAlert className="size-3.5" />
+      <AlertDescription className="text-xs leading-5 text-inherit">{reasons.join(" · ")}</AlertDescription>
+    </Alert>
   );
 }
 
@@ -109,7 +112,7 @@ function SelectLogin({ entry, latest, main, selected, source, choose, changeUrl 
       </div>
       {urls.length === 0 && <p className="text-xs text-muted-foreground">No supported URLs</p>}
       {urls.map(url => (
-        <label key={url.index} className="flex items-start gap-2 text-xs leading-5">
+        <Label key={url.index} className="items-start text-xs leading-5">
           {selected && (
             <Checkbox checked={selected.has(url.index)} className="mt-0.5"
               aria-label={`Include ${url.uri} with ${getMatchType(url.match)} matching`}
@@ -117,7 +120,7 @@ function SelectLogin({ entry, latest, main, selected, source, choose, changeUrl 
           )}
           <span className="min-w-0 flex-1 select-text break-all">{url.uri}</span>
           <span className="text-muted-foreground">{getMatchType(url.match)}</span>
-        </label>
+        </Label>
       ))}
       {source && <>
         <Warnings reasons={source.warnings} />
@@ -143,61 +146,62 @@ function VerifyTotp({ result, onChange }: {
   onChange: (choice?: TotpChoice) => void;
 }) {
   const sources = result.plan.sources.filter(source => source.totp);
-  if (!sources.length) return null;
   const choices = sources.filter(source => source.totp === "copy" || source.totp === "identical");
   const multiple = choices.length > 1;
   const differentKeys = multiple && choices.some(source =>
     source.entry.item.login?.totp !== choices[0].entry.item.login?.totp);
+  const options = sources.map(source => {
+    const { entry, totp } = source;
+    const selected = result.totp?.source === source;
+    if (totp === "conflict" || totp === "restricted") {
+      return (
+        <p key={entry.index} className="text-xs text-muted-foreground">
+          <strong>{entry.item.name}</strong> will be kept. {totp === "conflict"
+            ? "The kept login already has a different TOTP. Neither key will change."
+            : "TOTP cannot be copied. Check the organization, collections and setup key."}
+        </p>
+      );
+    }
+    return (
+      <Label key={entry.index} className="cursor-pointer items-start py-1 leading-5 font-normal">
+        {multiple ? (
+          <RadioGroupItem value={entry.index} className="mt-0.5" />
+        ) : (
+          <Checkbox className="mt-0.5" checked={selected}
+            onCheckedChange={checked => onChange(checked ? { sourceIndex: entry.index, removeSource: false } : undefined)} />
+        )}
+        <span>
+          {totp === "copy" ? "Copy TOTP from " : "Review removal of "}
+          <strong>{entry.item.name}</strong>{totp === "identical" && " (identical TOTP)"}
+          {multiple && (
+            <span className="block text-xs text-muted-foreground">
+              Modified {formatRevision(entry)}
+              {choices.some(other => other !== source && other.entry.item.name === entry.item.name) && ` · Item ${entry.index + 1}`}
+            </span>
+          )}
+        </span>
+      </Label>
+    );
+  });
   return (
-    <section role="group" aria-label="Two-factor authentication" className="space-y-2 rounded-lg border p-3 [overflow-wrap:anywhere]">
+    <section role="group" aria-label="Two-factor authentication" className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
       <h3 className="font-semibold">Two-factor authentication (TOTP)</h3>
       {differentKeys && (
-        <p>The selected logins have different TOTP keys. Choose at most one to copy. The other logins keep their keys.</p>
+        <p>Keys differ. Copy at most one. Other logins keep their keys.</p>
       )}
       {sources.some(source => source.totp === "copy") && (
         <Warnings reasons={["Only copy TOTP if both logins are for the same account. Anyone with access to the kept login will be able to generate codes."]} />
       )}
-      {multiple && (
-        <label className="flex cursor-pointer items-center gap-2 rounded-md bg-muted p-2.5 text-sm">
-          <input type="radio" name="totp-source" className="size-4 accent-primary"
-            checked={!result.totp} onChange={() => onChange()} />
-          Keep all TOTP settings unchanged
-        </label>
-      )}
-      {sources.map(source => {
-        const { entry, totp } = source;
-        const selected = result.totp?.source === source;
-        if (totp === "conflict" || totp === "restricted") {
-          return (
-            <p key={entry.index} className="text-xs text-muted-foreground">
-              <strong>{entry.item.name}</strong> will be kept. {totp === "conflict"
-                ? "The kept login already has a different TOTP. Neither key will change."
-                : "TOTP cannot be copied. Check the organization, collections and setup key."}
-            </p>
-          );
-        }
-        return (
-          <label key={entry.index} className="flex cursor-pointer items-start gap-2 rounded-md bg-muted p-2.5 text-sm">
-            {multiple ? (
-              <input type="radio" name="totp-source" className="mt-0.5 size-4 shrink-0 accent-primary"
-                checked={selected} onChange={() => onChange({ sourceIndex: entry.index, removeSource: false })} />
-            ) : (
-              <Checkbox className="mt-0.5" checked={selected}
-                onCheckedChange={checked => onChange(checked ? { sourceIndex: entry.index, removeSource: false } : undefined)} />
-            )}
-            <span>
-              {totp === "copy" ? "Copy TOTP from " : "Review removal of "}
-              <strong>{entry.item.name}</strong>{totp === "identical" && " (identical TOTP)"}
-              {multiple && (
-                <span className="block text-xs text-muted-foreground">
-                  Modified {formatRevision(entry)}
-                  {choices.some(other => other !== source && other.entry.item.name === entry.item.name) && ` · Item ${entry.index + 1}`}
-                </span>
-              )}
-            </span>
-          </label>
-        );
-      })}
+      {multiple ? (
+        <RadioGroup aria-label="TOTP source" value={result.totp?.source.entry.index ?? "unchanged"}
+          onValueChange={value => onChange(value === "unchanged" ? undefined : { sourceIndex: value, removeSource: false })}>
+          <Label className="cursor-pointer py-1 leading-5">
+            <RadioGroupItem value="unchanged" />
+            Keep all TOTP settings unchanged
+          </Label>
+          {options}
+        </RadioGroup>
+      ) : options}
       {result.totp && (
         <p className="text-xs text-muted-foreground">
           {result.totp.canRemove
@@ -244,38 +248,59 @@ function VerifyJoin({ plan, mode, setMode, verified, onVerify, automatic, onTotp
           : "Apply changes to the local copy only. Your original file and online vault stay unchanged."}
       </p>
 
-      {automatic && <VerifyTotp result={automatic} onChange={onTotp} />}
-      <div className="divide-y border-t">
-        <SkippedUrls skipped={plan.skipped} />
-        {!plan.urlsToAdd.length && !plan.skipped.length && (
-          <p className="py-4">No new URLs to transfer. Check which entries would be kept or removed in the next step.</p>
+      <div className="grid gap-5 border-t pt-4 sm:has-[>aside]:grid-cols-[1.17fr_1fr]">
+        <div className="min-w-0">
+          <h3 className="font-semibold">Verify websites</h3>
+          {plan.urlsToAdd.some(requiresReview) && (
+            <div className="mt-2 rounded-md bg-amber-500/10 p-2">
+              <Warnings reasons={["Only approve destinations where it’s safe to use the main login’s credentials. Unverified flagged URLs are skipped."]} />
+            </div>
+          )}
+          <div className="divide-y">
+            <SkippedUrls skipped={plan.skipped} />
+            {!plan.urlsToAdd.length && !plan.skipped.length && (
+              <p className="py-4">No new URLs to transfer. Check which entries would be kept or removed in the next step.</p>
+            )}
+            {plan.urlsToAdd.map(url => {
+              const key = getUrlKey(url);
+              const needsVerification = requiresReview(url);
+              const pending = needsVerification && !verified.has(key);
+              const omitted = skipped.get(key);
+              return (
+                <section key={key} className="space-y-1.5 py-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <UrlDetails url={url} />
+                    <span className={`text-xs font-medium ${pending || omitted
+                      ? "text-amber-800 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`}>
+                      {pending ? "Skipped unless verified" : omitted ? "Skipped" : mode === "manual" ? "Ready to copy" : "To add"}
+                    </span>
+                  </div>
+                  <Warnings reasons={url.warnings} />
+                  {!pending && omitted && <Warnings reasons={[omitted]} />}
+                  {needsVerification && (
+                    <Label className="cursor-pointer items-start py-1 text-xs leading-5">
+                      <Checkbox className="mt-0.5" checked={verified.has(key)}
+                        onCheckedChange={checked => onVerify(key, checked === true)} />
+                      I’ve checked this destination and its match rule.
+                      <span className="sr-only">{url.uri}</span>
+                    </Label>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        </div>
+        {(!automatic || automatic.plan.sources.some(source => source.totp)) && (
+          <aside className="min-w-0 space-y-3 border-t pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5">
+            {automatic ? <VerifyTotp result={automatic} onChange={onTotp} /> : (
+              <>
+                <h3 className="font-semibold">Manual checklist</h3>
+                <p>Copy approved URLs with their match rules in Bitwarden. TOTP keys stay with their original logins.</p>
+                <Warnings reasons={["Check attachments and recent edits in Bitwarden before deleting any login."]} />
+              </>
+            )}
+          </aside>
         )}
-        {plan.urlsToAdd.map(url => {
-          const key = getUrlKey(url);
-          const needsVerification = requiresReview(url);
-          const pending = needsVerification && !verified.has(key);
-          const omitted = skipped.get(key);
-          return (
-            <section key={key} className="space-y-2.5 py-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <UrlDetails url={url} />
-                <span className={`text-xs font-medium ${pending || omitted
-                  ? "text-amber-800 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`}>
-                  {pending ? "Skipped unless verified" : omitted ? "Skipped" : mode === "manual" ? "Ready to copy" : "To add"}
-                </span>
-              </div>
-              <Warnings reasons={url.warnings} />
-              {!pending && omitted && <Warnings reasons={[omitted]} />}
-              {needsVerification && (
-                <label className="flex cursor-pointer items-start gap-2 rounded-md bg-muted px-3 py-2.5 text-xs leading-5">
-                  <Checkbox className="mt-0.5" checked={verified.has(key)}
-                    onCheckedChange={checked => onVerify(key, checked === true)} />
-                  I’ve checked this destination and its match rule. It’s appropriate to use the main login’s credentials here.
-                </label>
-              )}
-            </section>
-          );
-        })}
       </div>
     </div>
   );
@@ -371,7 +396,7 @@ function JoinFlow({ group, vault, close }: {
 }) {
   const { decryptedVault, originalVault, applyVaultChanges } = useJsonImported();
   const [step, setStep] = useState<Step>("Select");
-  const [mode, setMode] = useState<Mode>("manual");
+  const [mode, setMode] = useState<Mode>("automatic");
   const [main, setMain] = useState<DuplicateEntry>();
   const [selections, setSelections] = useState<Selections>(new Map());
   const [verified, setVerified] = useState(new Set<string>());
@@ -454,7 +479,7 @@ function JoinFlow({ group, vault, close }: {
     : step === "Verify" ? "Verify websites and credentials"
     : isAutomatic ? "Confirm local changes" : "Review manual changes";
   const subtitle = step === "Select" ? "Keep one login, then choose which others to join. Ignored logins stay unchanged."
-    : step === "Verify" ? "Check where this login can be used. Flagged URLs are skipped unless you verify them."
+    : step === "Verify" ? "Check where this login can be used."
     : isAutomatic ? "Only your working copy will change. You can undo this join before closing the vault."
     : "Follow these steps in Bitwarden. No changes will be applied here.";
 
@@ -521,7 +546,7 @@ function JoinFlow({ group, vault, close }: {
                   ? <>Copy TOTP from <strong>{automatic.totp.source.entry.item.name}</strong> to <strong>{plan.main.item.name}</strong>.</>
                   : <>Both logins already have the same TOTP setup key.</>}</p>
                 {automatic.totp.canRemove ? (
-                  <label className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
+                  <Label className="items-start leading-5 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
                     <Checkbox className="mt-0.5" checked={totpChoice.removeSource}
                       onCheckedChange={checked => {
                         setConfirmation(null);
@@ -531,7 +556,7 @@ function JoinFlow({ group, vault, close }: {
                       <strong className="text-destructive">Remove {automatic.totp.source.entry.item.name} from the local copy.</strong>
                       {" "}This deletes the source login and its copy of the TOTP key. I’ve verified that the key belongs to {plan.main.item.name}.
                     </span>
-                  </label>
+                  </Label>
                 ) : <p className="text-muted-foreground">The source must stay. See Preserved items for details.</p>}
               </section>
             )}
@@ -539,11 +564,11 @@ function JoinFlow({ group, vault, close }: {
             <div className="space-y-3 border-t py-4">
               <p className="text-xs text-muted-foreground">Checks cover only the data in the export. A newer date alone cannot identify the right password.</p>
               {automatic && (hasChanges ? (
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-muted p-3">
+                <Label className="cursor-pointer items-start gap-2.5 leading-5 rounded-lg bg-muted p-3">
                   <Checkbox className="mt-0.5" checked={!!confirmed}
                     onCheckedChange={checked => setConfirmation(checked === true ? automatic : null)} />
                   I’ve verified the websites and retained credentials, reviewed the removals and accepted any loss of listed source metadata.
-                </label>
+                </Label>
               ) : (
                 <p role="status">No changes to apply.</p>
               ))}

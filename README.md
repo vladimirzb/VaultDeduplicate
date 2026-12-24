@@ -53,7 +53,7 @@ Select **Join**. Keep *Demo main login*, select **Join** for *Demo same-domain l
 
 **2. Verify both websites and review the removal**
 
-Select **Review join** → **Automatic join**. Check each sample website and its autofill rule. The default keeps all TOTP settings unchanged.
+Select **Review join**. **Automatic join** is selected by default. Check each sample website and its autofill rule. The default keeps all TOTP settings unchanged.
 
 | Verify the destinations | Confirm the local changes |
 | --- | --- |
@@ -291,6 +291,10 @@ The [tag run](https://github.com/vladimirzb/VaultDeduplicate/actions/workflows/r
 Before selecting **Publish release**, verify the [signing status](docs/development.md#release-signing) and [test a synthetic export in an empty Bitwarden vault](docs/development.md#test-an-export-in-bitwarden). New published releases are immutable. To correct a published installer, release a new version.
 
 </details>
+
+## TODO
+
+- [ ] Let users save each additional TOTP key in a separate hidden Bitwarden custom field when the kept login’s TOTP field is already in use.
 
 ## Contributing
 
