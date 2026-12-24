@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { Minus, Plus } from "lucide-react";
+import { version } from "../package-lock.json";
 import App from "./App";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +32,7 @@ function AppBar() {
       <div className="flex items-center gap-2 text-sm font-semibold tracking-tight">
         <img src="/vault-deduplicate.svg" alt="" width={32} height={32} />
         Vault Deduplicate
+        <span className="text-xs font-normal tracking-normal text-muted-foreground">v{version}</span>
       </div>
       <div className="flex items-center text-muted-foreground" role="group" aria-label="Zoom">
         <Button variant="ghost" size="icon-sm" aria-label="Zoom out" disabled={zoom <= 60}
