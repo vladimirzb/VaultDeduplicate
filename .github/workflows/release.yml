@@ -15,8 +15,9 @@ on:
 permissions:
   contents: read
 
-env:
-  NODE_VERSION: "24.22.2"
+defaults:
+  run:
+    shell: bash
 
 jobs:
   prepare:
@@ -27,18 +28,14 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       package: ${{ steps.version.outputs.tag != '' || inputs.installers == true }}
     steps:
-      - name: Check out the npm manifests
+      - &checkout
+        name: Check out the build commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            package.json
-            package-lock.json
 
       - name: Validate the version and any pushed release tag
         id: version
-        shell: bash
         run: |
           version=$(jq -er '.version | strings' package.json)
           number='(0|[1-9][0-9]*)'
@@ -66,8 +63,8 @@ jobs:
     name: Build and test ${{ matrix.name }}
     needs: prepare
     outputs:
-      windows_signed: ${{ steps.package.outputs.windows_signed }}
-      mac_signed: ${{ steps.package.outputs.mac_signed }}
+      windows_signed: ${{ steps.windows.outputs.signed }}
+      mac_signed: ${{ steps.mac.outputs.signed }}
     runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -76,7 +73,7 @@ jobs:
           - name: Linux x64
             platform: ubuntu-24.04
             arch: x64
-            installers: |
+            installers: &linux_installers |-
               release/*.flatpak
               release/*.deb
               release/*.rpm
@@ -84,22 +81,16 @@ jobs:
           - name: Windows x64
             platform: windows-latest
             arch: x64
-            installers: |
+            installers: &windows_installers |-
               release/*-setup.exe
               release/*.msi
           - name: macOS universal
             platform: macos-26-intel
             arch: universal
-            installers: release/*-macOS-universal.dmg
-    defaults:
-      run:
-        shell: bash
+            installers: &mac_installers release/*-macOS-universal.dmg
 
     steps:
-      - name: Check out the build commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Install Electron runtime and Linux packaging tools
         if: runner.os == 'Linux'
@@ -114,16 +105,17 @@ jobs:
             flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           fi
 
-      - name: Set up Node.js
+      - &setup_node
+        name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: "24.22.2"
           cache: npm
 
       - name: Test and build the desktop app
         run: |
           npm ci --no-audit --no-fund
-          npm test
+          npm run test:unit
           npm run build
 
       - name: Allow sandboxed Electron on Ubuntu
@@ -145,12 +137,15 @@ jobs:
       - name: Test the native demo and large vault workflow
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: DEBUG=pw:browser xvfb-run -a npm run test:ui
+        env:
+          DEBUG: ${{ runner.debug == '1' && 'pw:browser' || '' }}
+        run: xvfb-run -a npm run test:ui
 
       - name: Build Electron installers
         id: package
         if: needs.prepare.outputs.package == 'true'
         env:
+          INSTALLERS: ${{ matrix.installers }}
           WIN_CSC_LINK: ${{ runner.os == 'Windows' && needs.prepare.outputs.tag != '' && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && needs.prepare.outputs.tag != '' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           CSC_LINK: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.MAC_CSC_LINK || '' }}
@@ -158,45 +153,35 @@ jobs:
           APPLE_ID: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.APPLE_ID || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.APPLE_TEAM_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && needs.prepare.outputs.tag != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-        run: |
-          args=(--${{ matrix.arch }})
-          if [[ -n "$WIN_CSC_LINK$WIN_CSC_KEY_PASSWORD" ]]; then
-            : "${WIN_CSC_LINK:?Missing Windows certificate}" "${WIN_CSC_KEY_PASSWORD:?Missing certificate password}"
-            args+=(-c.forceCodeSigning=true)
-          elif [[ -n "$CSC_LINK$CSC_KEY_PASSWORD$APPLE_ID$APPLE_TEAM_ID$APPLE_APP_SPECIFIC_PASSWORD" ]]; then
-            : "${CSC_LINK:?Missing Developer ID certificate}" "${CSC_KEY_PASSWORD:?Missing certificate password}"
-            : "${APPLE_ID:?Missing Apple ID}" "${APPLE_TEAM_ID:?Missing team ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing app password}"
-            args+=(-c.forceCodeSigning=true "-c.mac.identity=$APPLE_TEAM_ID" -c.mac.notarize=true)
-          else
-            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD
-          fi
-          npm run package:desktop -- "${args[@]}"
-          if [[ -n "$CSC_LINK" ]]; then
-            xcrun stapler validate "release/mac-universal/Vault Deduplicate.app"
-            echo "mac_signed=true" >> "$GITHUB_OUTPUT"
-          fi
-          if [[ -n "$WIN_CSC_LINK" ]]; then
-            echo "windows_signed=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: npm run package:ci -- --${{ matrix.arch }}
 
       - name: Verify Windows installer signatures
-        if: steps.package.outputs.windows_signed == 'true'
+        id: windows
+        if: runner.os == 'Windows' && steps.package.outputs.signed == 'true'
         shell: pwsh
+        env:
+          INSTALLERS: *windows_installers
         run: |
-          foreach ($pattern in 'release/*-setup.exe', 'release/*.msi') {
+          foreach ($pattern in $env:INSTALLERS.Trim() -split '\r?\n') {
             $files = @(Get-ChildItem -Path $pattern)
             if ($files.Count -ne 1 -or (Get-AuthenticodeSignature $files[0].FullName).Status -ne 'Valid') {
               throw "Expected one trusted installer for $pattern"
             }
           }
+          "signed=true" >> $env:GITHUB_OUTPUT
 
       - name: Verify both Mac architectures, the app signature and the disk image
+        id: mac
         if: runner.os == 'macOS' && needs.prepare.outputs.package == 'true'
         run: |
           app="release/mac-universal/Vault Deduplicate.app"
           lipo "$app/Contents/MacOS/Vault Deduplicate" -verify_arch x86_64 arm64
           codesign --verify --deep --strict "$app"
           hdiutil verify release/*-macOS-universal.dmg
+          if [[ "${{ steps.package.outputs.signed }}" == true ]]; then
+            xcrun stapler validate "$app"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Launch the packaged app and check the UI, preload and SDK
         if: needs.prepare.outputs.package == 'true'
@@ -214,6 +199,7 @@ jobs:
         with:
           name: installers-${{ runner.os }}
           path: ${{ matrix.installers }}
+          compression-level: ${{ runner.os == 'Linux' && '0' || '6' }}
           if-no-files-found: error
           retention-days: 7
 
@@ -223,15 +209,8 @@ jobs:
     if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-24.04
     steps:
-      - name: Check out the same commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
+      - *checkout
+      - *setup_node
 
       - name: Archive app and Bitwarden SDK source
         run: |
@@ -284,7 +263,10 @@ jobs:
           path: artifacts
 
       - name: Check all seven installers and the source files before creating the draft
-        shell: bash
+        env:
+          LINUX: *linux_installers
+          WINDOWS: *windows_installers
+          MAC: *mac_installers
         run: |
           export LC_ALL=C
           mkdir release-assets
@@ -302,13 +284,15 @@ jobs:
             mv -- "$1" "release-assets/$name"
           }
 
-          stage artifacts/installers-Linux/*.flatpak
-          stage artifacts/installers-Linux/*.deb
-          stage artifacts/installers-Linux/*.rpm
-          stage artifacts/installers-Linux/*.AppImage
-          stage artifacts/installers-Windows/*-setup.exe
-          stage artifacts/installers-Windows/*.msi
-          stage artifacts/installers-macOS/*-macOS-universal.dmg
+          installers() {
+            while read -r pattern; do
+              # Expand each trusted workflow glob separately so stage rejects missing or extra matches.
+              stage "artifacts/installers-$1/"*"${pattern#release/\*}"
+            done <<< "$2"
+          }
+          installers Linux "$LINUX"
+          installers Windows "$WINDOWS"
+          installers macOS "$MAC"
           stage "artifacts/release-source/vault-deduplicate-$TAG-source.tar.gz"
           stage artifacts/release-source/LICENSE
           stage artifacts/release-source/THIRD_PARTY_NOTICES.md
@@ -317,7 +301,6 @@ jobs:
           sha256sum -- * > SHA256SUMS.txt
 
       - name: Resume or create the draft and verify its assets
-        shell: bash
         working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -332,25 +315,22 @@ jobs:
         run: |
           export LC_ALL=C
           repo="$GITHUB_REPOSITORY"
-          # Lightweight tags point directly to a commit. npm creates annotated tags.
-          target=$(gh api "repos/$repo/git/ref/tags/$TAG" --jq .object)
-          if [[ $(jq -r .type <<< "$target") == tag ]]; then
-            tag_sha=$(jq -er .sha <<< "$target")
-            target=$(gh api "repos/$repo/git/tags/$tag_sha" --jq .object)
-          fi
-          if ! jq -e --arg sha "$GITHUB_SHA" '.type == "commit" and .sha == $sha' <<< "$target" > /dev/null; then
+          commit=$(gh api "repos/$repo/commits/refs/tags/$TAG" --jq .sha)
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
             echo "Tag $TAG no longer points to $GITHUB_SHA."
             exit 1
           fi
 
           prerelease=false
           if [[ "${TAG%%+*}" == *-* ]]; then prerelease=true; fi
-          draft=$(gh api --paginate "repos/$repo/releases?per_page=100" | jq -cs --arg tag "$TAG" --argjson pre "$prerelease" '
+          draft=$(gh api --paginate "repos/$repo/releases?per_page=100" | jq -cs --arg tag "$TAG" --argjson pre "$prerelease" --arg notes "$RELEASE_NOTES" '
+            def signing: split("\n") | map(rtrimstr("\r") | select(startswith("**Windows ") or startswith("**macOS ")));
             [.[][] | select(.tag_name == $tag)] |
             if length == 0 then null
-            elif length == 1 and .[0].draft and .[0].prerelease != $pre then error("Check the prerelease setting on the draft for " + $tag)
-            elif length == 1 and .[0].draft then .[0]
-            else error("Expected a single unpublished draft for " + $tag) end')
+            elif length != 1 or (.[0].draft | not) then error("Expected a single unpublished draft for " + $tag)
+            elif .[0].prerelease != $pre then error("Check the prerelease setting on the draft for " + $tag)
+            elif (.[0].body // "" | signing) != ($notes | signing) then error("Check Windows and macOS signing notes before retrying " + $tag)
+            else .[0] end')
           if [[ "$draft" == null ]]; then
             gh release create "$TAG" --repo "$repo" --verify-tag --draft \
               --prerelease="$prerelease" --title "Vault Deduplicate $TAG" --notes "$RELEASE_NOTES"

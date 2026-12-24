@@ -18,6 +18,8 @@ npm run dev
 
 `npm run dev` checks types, builds the React interface with Vite, compiles the desktop bridge with TypeScript and launches Electron. Restart after editing. `npm run build` performs the same checks and writes both outputs to `dist/` without opening a window.
 
+`npm test` checks desktop types and runs the unit tests. CI runs `npm run test:unit` followed by `npm run build` so the desktop type check runs once. On Linux with Bash and `jq`, the [release tests](../tests/release.test.mjs) also exercise the workflow’s shell commands using a simulated GitHub CLI.
+
 After `npm run build`, run `npm run test:ui` in a desktop session. The [Playwright tests](../tests/ui/vault.test.mjs) launch the built interface in sandboxed Electron with temporary profiles. They check the demo join, URL verification, masking, Undo, a manual review after a local join and an encrypted 2,500-item vault. The save test supplies a temporary destination in place of the OS picker, writes the encrypted file through Electron and opens it in a new session. Linux CI uses `xvfb-run -a npm run test:ui` for a virtual display.
 
 The main process, encryption worker and unit tests use [Node’s built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping). Use relative paths with explicit `.ts` extensions for runtime imports in desktop code and the vault modules that tests load directly. Run `npm run check:desktop` to check the desktop code, including the bridge, without writing any files.
@@ -47,7 +49,7 @@ npm run dist -- --universal
 
 After packaging, run `node .github/ci/smoke-test.mjs` from the repository root on a desktop. On Linux CI, prefix the command with `xvfb-run -a`. The test launches the unpacked application in a temporary profile and checks the import screen, desktop bridge and Bitwarden SDK using an empty synthetic vault. It exits after the check and fails if the app hangs for 45 seconds. Test the actual installers separately.
 
-Ubuntu runners with restricted user namespaces load a temporary AppArmor profile for each of the two Electron executables. The sandbox stays enabled. If a native test fails to launch, check the `pw:browser` lines in the Linux job for missing libraries or sandbox errors.
+Ubuntu runners with restricted user namespaces load a temporary AppArmor profile for each of the two Electron executables. The sandbox stays enabled. If a native test fails to launch, rerun the job with debug logging enabled and check the `pw:browser` lines for missing libraries or sandbox errors.
 
 ### Release signing
 
@@ -109,6 +111,7 @@ To follow a request, select **Try the demo vault** and then **Unlock vault**.
 | [src/lib/vault](../src/lib/vault) | Duplicate detection, URL matching, join plans, search and synthetic demo data |
 | [src/pages](../src/pages) and [src/components/dialogs](../src/components/dialogs) | Item review, comparison, joins and export |
 | [.github/workflows/release.yml](../.github/workflows/release.yml) | GitHub Actions triggers, build jobs and draft release checks |
+| [.github/ci/package.mjs](../.github/ci/package.mjs) | Signing options and installer checks for manual and tagged builds |
 | [.github/ci/collect-dependencies.mjs](../.github/ci/collect-dependencies.mjs) | Frontend package sources and the release dependency inventory |
 | [.github/ci/electron-builder.yml](../.github/ci/electron-builder.yml) | Package targets, Electron fuses, application ID and Flatpak permissions |
 
@@ -351,7 +354,9 @@ Run `git tag --points-at main` to check the latest commit. Use the version from 
 3. **Package the source.** A separate job archives the app commit, the pinned Bitwarden SDK source and npm inputs used by the frontend bundle. It includes the license, notices and a list of locked dependencies, including build tools.
 4. **Prepare the draft.** Only this job can write to the repository. It checks for all seven installers and the source files, creates `SHA256SUMS.txt`, and confirms the tag still points to the tested commit. It uses [`gh release create --verify-tag --draft`](https://cli.github.com/manual/gh_release_create), uploads the files and verifies their SHA-256 hashes against GitHub’s records.
 
-If an upload fails, [rerun the failed jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) from the original tag run. The workflow reuses the draft, skips matching files and refuses to update a published release. Temporary [Actions artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data) expire after seven days. After that, rerun all jobs to rebuild them. The files attached to the release remain available.
+If an upload fails, [rerun the failed jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) from the original tag run. The workflow reuses the draft, skips matching files and refuses to update a published release. It stops before uploading if the draft’s Windows or macOS signing lines differ from the rebuilt packages. Verify the signatures and reconcile those lines before retrying. Other release notes stay intact.
+
+Temporary [Actions artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data) expire after seven days. After that, rerun all jobs to rebuild them. The files attached to the release remain available.
 
 ## Further reading
 
