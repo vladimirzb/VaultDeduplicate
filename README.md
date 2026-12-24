@@ -55,12 +55,12 @@ Hover over the ⓘ beside **Extra fields won’t transfer** or focus it with **T
 
 **2. Verify both websites and review the archive**
 
-Select **Review join**. On **Verify access**, **Automatic** is selected by default. Read the warning above each column. Check both sample URLs and their autofill rules. Each key starts on **Leave unchanged**.
+Select **Review join**. On **Verify access**, **Automatic** is selected by default. Check both sample URLs and their autofill rules. Each key starts on **Leave unchanged**.
 
 | Verify the destinations | Confirm the local changes |
 | --- | --- |
 | Set *Demo same-domain login* to **Use as active TOTP** and leave *Demo protected login* unchanged. Choose **Review changes**. | Leave **Archive duplicates** selected. Verify the key’s source and check **Archive Demo same-domain login**. The warning explains why *Demo protected login* stays active. |
-| [![Verify access with website and two-factor warnings above the verified destinations and selected TOTP source](docs/screenshots/join-verification.png)](docs/screenshots/join-verification.png) | [![Confirmation shows two URLs to add, one login to archive, the protected login kept active and zero removals](docs/screenshots/automatic-join-summary.png)](docs/screenshots/automatic-join-summary.png) |
+| [![Verify access showing two checked websites and Demo same-domain login selected as the active TOTP source](docs/screenshots/join-verification.png)](docs/screenshots/join-verification.png) | [![Confirmation shows two URLs to add, one login to archive, the protected login kept active and zero removals](docs/screenshots/automatic-join-summary.png)](docs/screenshots/automatic-join-summary.png) |
 
 **3. Check the result**
 
@@ -197,7 +197,7 @@ Both join previews show skipped URLs and explain why each protected login stays 
 
 **Extra TOTP keys.** Once the kept login has an active key or you select one, choose **Save as hidden field** for any other eligible key. Each backup keeps its source login. The app skips keys already saved in hidden fields. To switch active keys, first reset the selected source to **Leave unchanged**. Clearing a newly chosen active key clears backups that depend on it.
 
-> A [hidden Bitwarden custom field](https://bitwarden.com/help/custom-fields/) stores the setup key without generating codes. Anyone who can reveal the field can use the key. Bitwarden may autofill a field with a matching name, so each backup name includes a random suffix. Only copy keys for the same account.
+> Bitwarden doesn’t generate codes from a [hidden custom field](https://bitwarden.com/help/custom-fields/), but anyone who can reveal the saved setup key can use it in an authenticator. When you [autofill the kept login](https://bitwarden.com/help/auto-fill-custom-fields/), Bitwarden may fill a website field with the key if the field names match. Each backup field has a random suffix to make accidental matches unlikely. Only copy keys for the same account.
 
 **Invalid TOTP** means the setup field contains only whitespace. The app keeps that login for review and leaves the field unchanged.
 

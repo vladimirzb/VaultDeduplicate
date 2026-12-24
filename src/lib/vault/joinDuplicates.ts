@@ -23,6 +23,7 @@ export type JoinSelection = {
 };
 
 export const extraFieldsWarning = "Extra fields won’t transfer";
+export const expandedAutofillWarning = "Expands where this login can autofill";
 
 export type JoinSource = {
   entry: DuplicateEntry;
@@ -206,7 +207,7 @@ function getUrlScopeWarning(
 ): string | null {
   const target = getWebScope(url);
   if (!target) {
-    return "This URL or match rule needs verification before transfer";
+    return "Verify this URL and match rule manually";
   }
 
   const covered = mainScopes.some((main) => {
@@ -216,7 +217,7 @@ function getUrlScopeWarning(
     return main.match === 1 && target.match !== 0 && main.origin === target.origin;
   });
 
-  return covered ? null : "This URL extends the main item's established match scope";
+  return covered ? null : expandedAutofillWarning;
 }
 
 // Treat absent and empty values equally.

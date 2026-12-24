@@ -18,7 +18,7 @@ import { prepareAutomaticJoin, type DuplicateAction, type JoinResult, type TotpC
 import { parseHttpUrl, type DuplicateEntry, type DuplicateGroup } from "@/lib/vault/findDuplicates";
 import { countVaultItems, describeItemChange } from "@/lib/vault/vaultState";
 import {
-  extraFieldsWarning, formatRevision, generateJoinPlan, getMatchType, getRecentItems, getRevision,
+  expandedAutofillWarning, extraFieldsWarning, formatRevision, generateJoinPlan, getMatchType, getRecentItems, getRevision,
   getUrlKey, getUrls, prepareManualReview, requiresReview, type JoinPlan, type JoinSource, type JoinUrl,
 } from "@/lib/vault/joinDuplicates";
 
@@ -181,12 +181,14 @@ function SelectLogin({ entry, latest, choosingMain, selected, source, choose, ch
   );
 }
 
-function UrlDetails({ url }: { url: JoinUrl }) {
+function UrlDetails({ url, showTotp }: { url: JoinUrl; showTotp?: boolean }) {
   return (
     <div className="min-w-0 space-y-1">
       <p className="select-text break-all font-medium">{url.uri}</p>
       <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-        {getMatchType(url.match)} · {Array.from(url.sources, ({ entry }) => entry.displayName).join(", ")}
+        {getMatchType(url.match)} · {Array.from(url.sources, ({ entry, totp }) =>
+          showTotp && totp ? `${entry.displayName} (TOTP)` : entry.displayName
+        ).join(", ")}
       </p>
     </div>
   );
@@ -197,6 +199,7 @@ const totpActions = {
   active: "Use as active TOTP",
   backup: "Save as hidden field",
 };
+const backupWarning = "Backup keys can be revealed or autofilled into matching website fields.";
 type TotpAction = keyof typeof totpActions;
 type ChangeTotp = (source: JoinSource, action: TotpAction) => void;
 
@@ -222,21 +225,16 @@ function VerifyTotp({ result, onChange }: { result: JoinResult; onChange: Change
   const mainStatus = plan.main.totpStatus;
   return (
     <section role="group" aria-label="Two-factor authentication" className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
-      <h3 className="text-[15px] font-semibold">Two-factor keys (TOTP)</h3>
+      <h3 className="mb-1 text-[15px] font-semibold">Two-factor keys (TOTP)</h3>
       {mainStatus === "invalid" ? (
         <Warnings reasons={["The kept login has an invalid TOTP field. No keys can be transferred."]} />
       ) : (
-        <Alert role="note" className="border-0 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300">
-          <ShieldCheck />
-          <AlertDescription className="text-[13px] leading-5 text-inherit">
-            {mainStatus === "configured" ? "The kept login’s active key stays unchanged. "
-              : differentKeys ? "The keys differ. "
-              : eligible.length > 1 && "These logins share a key. Choose at most one source. "}
-            Only transfer keys for the same account. Anyone with access to this login can generate codes.
-            {hasBackups && " Hidden fields may be revealed or autofilled."}
-            {hasBackups && copying && " Clearing the active choice also clears its backups."}
-          </AlertDescription>
-        </Alert>
+        <p className="text-[13px] leading-5 text-muted-foreground">
+          {mainStatus === "configured" ? "The active key won’t change. "
+            : differentKeys ? "Keys differ. "
+            : eligible.length > 1 && "Shared key. Choose one source. "}
+          Only copy keys for this account.
+        </p>
       )}
       {sources.map(source => {
         const { entry } = source;
@@ -272,6 +270,9 @@ function VerifyTotp({ result, onChange }: { result: JoinResult; onChange: Change
           </div>
         );
       })}
+      {hasBackups && (
+        <Warnings reasons={[backupWarning + (copying ? " Resetting the active choice cancels these backups." : "")]} />
+      )}
     </section>
   );
 }
@@ -293,24 +294,20 @@ function VerifyJoin({ plan, verified, onVerify, automatic, onTotp }: {
   onTotp: ChangeTotp;
 }) {
   const skipped = new Map(automatic?.omittedUrls.map(({ url, reason }) => [getUrlKey(url), reason]));
+  // The heading covers autofill and each source shows TOTP. Both still require URL approval.
+  const urlWarnings = (url: JoinUrl) =>
+    url.warnings.filter(reason => reason !== "Contains TOTP" && reason !== expandedAutofillWarning);
   const sharedWarnings = plan.urlsToAdd.length > 1
-    ? plan.urlsToAdd[0].warnings.filter(reason => plan.urlsToAdd.every(url => url.warnings.includes(reason)))
+    ? urlWarnings(plan.urlsToAdd[0]).filter(reason => plan.urlsToAdd.every(url => url.warnings.includes(reason)))
     : [];
   return (
     <div className="grid gap-6 py-5 sm:has-[>aside]:grid-cols-[1.15fr_1fr]">
       <section className="min-w-0">
-        <h3 className="mb-4 text-[15px] font-semibold">Websites</h3>
+        <h3 className="mb-1 text-[15px] font-semibold">Websites</h3>
         {plan.urlsToAdd.some(requiresReview) && (
-          <Alert role="note" className="mb-1 border-0 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300">
-            <TriangleAlert />
-            <AlertDescription className="text-[13px] leading-5 text-inherit">
-              Check each URL and match rule before allowing the main login to autofill. Unchecked sites are skipped.
-              {sharedWarnings.map(reason => (
-                <span key={reason} className="block font-medium">{reason === "Contains TOTP" ? "These sources use TOTP." : reason}</span>
-              ))}
-            </AlertDescription>
-          </Alert>
+          <p className="text-[13px] leading-5 text-muted-foreground">Check each URL and match rule before allowing autofill.</p>
         )}
+        <Warnings reasons={sharedWarnings} />
         <div className="divide-y">
           <SkippedUrls skipped={plan.skipped} />
           {!plan.urlsToAdd.length && !plan.skipped.length && (
@@ -329,12 +326,12 @@ function VerifyJoin({ plan, verified, onVerify, automatic, onTotp }: {
                     onCheckedChange={checked => onVerify(key, checked === true)} />
                 )}
                 <div className="min-w-0 flex-1 space-y-1">
-                  <UrlDetails url={url} />
-                  <Warnings reasons={url.warnings.filter(reason => !sharedWarnings.includes(reason))} />
+                  <UrlDetails url={url} showTotp />
+                  <Warnings reasons={urlWarnings(url).filter(reason => !sharedWarnings.includes(reason))} />
                   {!pending && omitted && <Warnings reasons={[omitted]} />}
                 </div>
                 {(pending || omitted) && (
-                  <span className="text-xs font-medium text-amber-800 dark:text-amber-300">Skipped</span>
+                  <span className="text-xs font-medium text-muted-foreground">Skipped</span>
                 )}
               </section>
             );
@@ -345,9 +342,9 @@ function VerifyJoin({ plan, verified, onVerify, automatic, onTotp }: {
         <aside className="min-w-0 space-y-4 border-t pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
           {automatic ? <VerifyTotp result={automatic} onChange={onTotp} /> : (
             <>
-              <h3 className="font-semibold">Manual checklist</h3>
-              <p>Copy approved URLs and set their match rules in Bitwarden. TOTP keys stay with their original logins.</p>
-              <Warnings reasons={["Check attachments and recent edits in Bitwarden before archiving or deleting any login."]} />
+              <h3 className="mb-1 text-[15px] font-semibold">Manual checklist</h3>
+              <p className="text-[13px] leading-5 text-muted-foreground">Copy approved URLs and match rules in Bitwarden. TOTP keys stay on their original logins.</p>
+              <Warnings reasons={["Check attachments and recent edits before archiving or deleting a login."]} />
             </>
           )}
         </aside>
@@ -431,9 +428,7 @@ function ReviewChanges({ plan, review, automatic, latest, onActionChange, onAppr
               </>}
             </dl>
           )}
-          {backups.length > 0 && (
-            <Warnings reasons={["Anyone with access to the kept login can reveal backup keys. Bitwarden may autofill matching fields."]} />
-          )}
+          {backups.length > 0 && <Warnings reasons={[backupWarning]} />}
           <SkippedUrls skipped={skipped} />
         </section>
       )}
@@ -756,11 +751,9 @@ function JoinFlow({ group, vault, close }: {
                       ))}
                     </div>
                   )}
-                  {(step === "Verify" || isAutomatic) && (
+                  {step === "Confirm" && isAutomatic && (
                     <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Laptop className="size-3.5" />
-                      {isAutomatic ? "Local copy only" : "Edit in Bitwarden"}
-                      {step === "Confirm" && " · Undo available"}
+                      <Laptop className="size-3.5" /> Local copy only · Undo available
                     </span>
                   )}
                   <OpenInBitwardenButton itemId={kept.item.id} />
@@ -831,11 +824,11 @@ function JoinFlow({ group, vault, close }: {
             <span>{selections.size} joining · {group.entries.length - selections.size - 1} ignored</span>
           )}
           {step === "Verify" && review && (
-            <span>
-              {count(review.urls.length, "website")}
-              {review.skipped.length > 0 && ` · ${review.skipped.length} skipped`}
-              {automatic && (automatic.totp || kept?.totpStatus === "configured") && " · 1 active key"}
-              {backups > 0 && ` · ${count(backups, "backup")}`}
+            <span className="sr-only">
+              {count(review.urls.length, "website")} to add.
+              {review.skipped.length > 0 && ` ${review.skipped.length} skipped.`}
+              {automatic && (automatic.totp || kept?.totpStatus === "configured") && " 1 active key."}
+              {backups > 0 && ` ${count(backups, "backup")}.`}
             </span>
           )}
           {step === "Confirm" && automatic && (
