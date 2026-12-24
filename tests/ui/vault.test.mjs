@@ -343,12 +343,17 @@ test("multiple passkeys demo keeps hidden field counts separate from per-login a
   await page.getByRole("radio", { name: "Multiple passkeys", checked: true }).waitFor();
   await button("Unlock vault").click();
   await button("All items 4").waitFor();
+  await page.getByRole("row", { name: /Travel tablet 2 custom fields/ }).waitFor();
+  assert.equal(await page.getByText("0 custom fields").count(), 0);
   await button("Duplicates").click();
   await button("Duplicates 1").waitFor();
   await expand();
+  await page.getByRole("rowheader", { name: /Travel tablet.*2 custom fields/ }).waitFor();
   await button("Join").click();
   await choose("Main account", "Keep");
   for (const name of ["Work laptop", "Personal phone", "Travel tablet"]) await choose(name, "Join");
+  await dialog.getByRole("region", { name: "Travel tablet" }).getByText("2 custom fields").waitFor();
+  assert.equal(await dialog.getByText(/Device label|Travel reference|Synthetic reference/).count(), 0);
   await button("Review join").click();
   for (const url of await box(/checked this destination/).all()) await url.click();
   await dialog.getByRole("combobox", { name: "TOTP for Personal phone" }).click();
@@ -368,7 +373,7 @@ test("multiple passkeys demo keeps hidden field counts separate from per-login a
   await dialog.getByText("Work laptop · 2 passkeys → 2 new hidden fields").waitFor();
   await dialog.getByText("Personal phone · 1 passkey + 1 TOTP key → 2 new hidden fields").waitFor();
   await dialog.getByText("Travel tablet · 1 passkey → 1 new hidden field").waitFor();
-  const tablet = box(/Archive Travel tablet.*Copy notes to Main account\./);
+  const tablet = box(/Archive Travel tablet.*Copy notes and 2 custom fields to Main account\./);
   assert.ok(!await tablet.isChecked());
   assert.equal(await dialog.getByText("Stays active", { exact: true }).count(), 3);
   await box(/Archive Work laptop/).click();
@@ -387,11 +392,14 @@ test("multiple passkeys demo keeps hidden field counts separate from per-login a
   await button("Apply join locally").click();
   await button(/2 logins/).waitFor();
   await button("All items 4").click();
+  await page.getByRole("row", { name: /Main account 5 custom fields/ }).waitFor();
   for (const name of ["Work laptop", "Personal phone"]) {
     await page.getByRole("row", { name: new RegExp(name + " Archived") }).waitFor();
   }
   assert.equal(await page.getByText("Archived", { exact: true }).count(), 2);
   await button("Undo").click();
+  assert.equal(await page.getByText("5 custom fields").count(), 0);
+  await page.getByRole("row", { name: /Travel tablet 2 custom fields/ }).waitFor();
   await button("Duplicates 1").click();
   await button(/4 logins/).waitFor();
 });
@@ -477,6 +485,7 @@ test("copy notes and a hidden field alongside passkeys and TOTP and export the i
   await button("Join").click();
   await choose("Main", "Keep");
   await choose("Source", "Join");
+  await dialog.getByText("1 custom field", { exact: true }).waitFor();
   await button("Review join").click();
   const first = dialog.getByRole("combobox", { name: "Passkey for Source · Passkey 1" });
   const second = dialog.getByRole("combobox", { name: "Passkey for Source · Passkey 2" });
@@ -707,6 +716,7 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await page.getByRole("tooltip").getByText("item.extra").waitFor();
   await button("Done").click();
   await expand();
+  await page.getByRole("rowheader", { name: /Login 0.*60 custom fields/ }).waitFor();
   await button("Join", page.locator('[data-slot="accordion-item"]').filter({ hasText: /Login 0/ })).click();
   await choose("Login 0", "Keep");
   await choose("Login 1", "Join");

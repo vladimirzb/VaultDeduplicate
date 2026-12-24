@@ -6,7 +6,7 @@ Vault Deduplicate uses Electron, React and TypeScript. Run the built-in demo to 
 
 **Try the demo vault** offers [Everyday duplicates](../src/lib/vault/demo.json) and [Multiple passkeys](../src/lib/vault/demo-passkeys.json). Both encrypted samples use the public password (`Vault demo password`) and go through the same validation and decryption as a personal export. Choosing your own file always starts with an empty password field, even if its name matches a sample.
 
-The second sample uses five synthetic passkeys. Keep **Main account** and back up all four source passkeys and the phone’s extra TOTP. Verify the three websites. Approving the laptop and phone archives should leave two active logins and add five hidden custom fields. Check **Archive Travel tablet** to copy its note and leave only the main login active. Undo should restore the four original logins.
+The second sample uses five synthetic passkeys. Keep **Main account** and back up all four source passkeys and the phone’s extra TOTP. Verify the three websites. Approving the laptop and phone archives should leave two active logins and add five hidden custom fields. Check **Archive Travel tablet** to copy its note and two custom fields. After applying the join, the main login should show seven custom fields and the archived tablet should still show two. Undo should restore the four original logins and their counts.
 
 ## Development and testing
 

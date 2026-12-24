@@ -37,14 +37,17 @@ All four passwords match. Two logins use **different keys** to generate time-bas
 <summary><strong>Multiple passkeys · Add five hidden fields and choose which logins to archive</strong></summary>
 
 1. Choose **Try the demo vault** → **Multiple passkeys** → **Unlock vault**. In **Duplicates**, expand the group and select **Join**.
-2. Keep *Main account*. Check *Work laptop*, *Personal phone* and *Travel tablet*. Select **Review join** and verify all three websites.
-3. Choose **Save as hidden field** for the phone’s TOTP and each of the four passkeys. The laptop has two separate dropdowns. The phone and tablet have one each. **Use as active passkey** is disabled because *Main account* already has one.
+2. Keep *Main account*. Check *Work laptop*, *Personal phone* and *Travel tablet*. The tablet shows **2 custom fields** beside its passkey. The count keeps field names and values hidden.
+
+![Join selection showing two custom fields and a passkey beside Travel tablet](docs/screenshots/passkey-selection.png)
+
+3. Select **Review join** and verify all three websites. Choose **Save as hidden field** for the phone’s TOTP and each of the four passkeys. The laptop has two separate dropdowns. The phone and tablet have one each. **Use as active passkey** is disabled because *Main account* already has one.
 4. Choose **Review changes**. Under **Key backups**, check that *Main account* will receive five hidden fields. Its existing passkey and active TOTP stay unchanged.
-5. Under **Original logins**, check **Archive Work laptop** and **Archive Personal phone**. Two logins remain active. Check **Archive Travel tablet** to copy its note to *Main account* and archive the tablet login with its original note intact.
+5. Under **Original logins**, check **Archive Work laptop** and **Archive Personal phone**. Two logins remain active. Check **Archive Travel tablet** to copy its note and two custom fields to *Main account*. The archived tablet keeps the originals.
 
-![Confirmation showing five key backups, a note to copy from Travel tablet to Main account, and three logins to archive](docs/screenshots/passkey-review.png)
+![Confirmation showing five key backups, the tablet’s note and two custom fields to copy, and three logins to archive](docs/screenshots/passkey-review.png)
 
-Uncheck **Archive Travel tablet** to leave its note on the tablet alone. The five key backups stay selected either way. Confirm and **Apply join locally**, then choose **Undo** to restore all four original logins.
+Confirm and **Apply join locally**. In **All items**, *Main account* now shows **7 custom fields** including the five key backups. The archived tablet still shows two. Choose **Undo** to restore the original logins and counts.
 
 </details>
 

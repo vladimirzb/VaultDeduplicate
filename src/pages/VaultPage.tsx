@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/table";
 import CompareJsonDialog from "@/components/dialogs/CompareJsonDialog";
 import ExportVaultDialog from "@/components/dialogs/ExportVaultDialog";
-import { OpenInBitwardenButton } from "@/components/LoginDetails";
+import { CustomFieldCount, OpenInBitwardenButton } from "@/components/LoginDetails";
 
 type Props = {
   goBack: () => void;
@@ -276,14 +276,15 @@ export default function VaultPage({ goBack }: Props) {
               <TableBody>
                 {filteredItems.map(({ item, index }) => (
                   <TableRow key={index}>
-                    <TableCell className="font-medium">
+                    <TableCell className="font-medium [&>span]:ml-2">
                       {item.name}
-                      {item.deletedDate ? <span className="ml-2 text-xs text-muted-foreground">In trash</span>
+                      {item.deletedDate ? <span className="text-xs text-muted-foreground">In trash</span>
                         : item.archivedDate != null && (
-                          <span className="ml-2 inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
                             <Archive aria-hidden="true" className="size-3.5" /> Archived
                           </span>
                         )}
+                      <CustomFieldCount item={item} />
                     </TableCell>
                     <TableCell className="text-muted-foreground">{getItemType(item.type)}</TableCell>
                     <TableCell className="text-muted-foreground">{item.login?.username || "—"}</TableCell>

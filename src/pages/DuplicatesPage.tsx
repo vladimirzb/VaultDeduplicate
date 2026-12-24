@@ -50,7 +50,7 @@ function FieldValues({ values, name, login, reveal }: {
     const description = `${name.toLowerCase()} for ${login}${values.length > 1 ? `, entry ${i + 1}` : ""}`;
     return (
       <div className="flex items-start gap-1" key={id}>
-        <span className="min-w-0 whitespace-pre-wrap py-1">
+        <span className={name === "Custom fields" && !visible ? "whitespace-nowrap py-1" : "min-w-0 whitespace-pre-wrap py-1"}>
           {visible ? (typeof detail === "string" ? detail : JSON.stringify(detail, null, 2)) : label}
         </span>
         <Tooltip>

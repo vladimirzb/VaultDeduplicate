@@ -88,10 +88,10 @@ test("the passkey demo backs up four passkeys and one TOTP and archives only app
   const values = keys.slice(1).flat().map(key => JSON.stringify(key)).concat(phone.login.totp);
   assert.ok(values.every(value => kept.fields.some(field => field.type === 1 && field.value === value)));
   assert.deepEqual([...result.archiveChoices.keys()].map(source => source.entry.index), [1, 2, 3]);
-  assert.deepEqual(result.archiveChoices.get(result.plan.sources[2]), { notes: true, fields: 0 });
+  assert.deepEqual(result.archiveChoices.get(result.plan.sources[2]), { notes: true, fields: 2 });
   assert.ok(laptop.archivedDate && laptop.login === work.login && mobile.archivedDate && mobile.login === phone.login);
   assert.ok(!kept.archivedDate && travel === tablet && !travel.archivedDate);
-  assert.ok(result.retained[0].reasons.includes("Notes differ"));
+  assert.ok(result.retained[0].reasons.includes("Notes and custom fields differ"));
   assert.ok(kept.notes === main.notes && travel.notes !== kept.notes);
   assert.ok(JSON.stringify(vault) === original);
 
