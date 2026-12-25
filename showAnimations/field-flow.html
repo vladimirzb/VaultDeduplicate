@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'"
+    />
+    <title>Vault Deduplicate · Field flow</title>
+    <style>
+      @font-face {
+        font-family: Geist;
+        src: url("../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2");
+        font-weight: 100 900;
+      }
+      body {
+        background: #0c1522;
+        color-scheme: dark;
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        align-content: center;
+        justify-items: center;
+        gap: 1rem;
+      }
+      canvas {
+        width: min(100%, 960px);
+      }
+      button {
+        font:
+          500 1rem Geist,
+          sans-serif;
+        padding: 0.5rem 1rem;
+      }
+    </style>
+  </head>
+  <body>
+    <img src="../public/vault-deduplicate.svg" alt="" hidden />
+    <canvas
+      width="960"
+      height="400"
+      role="img"
+      aria-label="Vault Deduplicate flags three potential duplicates by matching usernames and comparing domains. The passwords also match. After URL verification and approval, one login keeps three URLs, two copied fields, three passkey backups and a TOTP backup. Its active keys stay unchanged. Both originals are archived."
+    ></canvas>
+    <button type="button">Play</button>
+    <script src="field-flow.js"></script>
+  </body>
+</html>
