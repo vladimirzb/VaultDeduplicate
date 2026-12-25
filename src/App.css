@@ -236,6 +236,44 @@
   top: 1rem;
   right: 1rem;
 }
+.join-dialog:has(.join-verify > :nth-child(3)) {
+  width: min(65rem, 100vw - 1.5rem);
+}
+.join-dialog:has(.join-verify > :nth-child(4)) {
+  width: min(82rem, 100vw - 1.5rem);
+}
+.join-verify {
+  display: grid;
+  gap: 1px;
+  margin-inline: -1rem;
+  background: var(--border);
+}
+.join-verify > section {
+  min-width: 0;
+  padding: 1.25rem 1rem;
+  background: var(--popover);
+}
+.join-verify h3 {
+  @apply mb-1 flex items-center gap-2 text-[15px] font-semibold;
+}
+.join-verify h3 svg {
+  @apply size-4 shrink-0;
+}
+.join-verify h3 .lucide:not(.text-primary) {
+  @apply text-amber-800 dark:text-amber-300;
+}
+@container (width >= 37rem) {
+  .join-verify:has(> :nth-child(2)) { grid-template-columns: 1.1fr 1fr; }
+}
+@container (37rem <= width < 48rem) {
+  .join-verify > :first-child:nth-last-child(3) { grid-column: 1 / -1; }
+}
+@container (width >= 48rem) {
+  .join-verify:has(> :nth-child(3):last-child) { grid-template-columns: 1.3fr 1fr 1fr; }
+}
+@container (width >= 62rem) {
+  .join-verify:has(> :nth-child(4)) { grid-template-columns: 1.3fr repeat(3, 1fr); }
+}
 .join-review > section {
   display: grid;
   min-width: 0;
@@ -245,6 +283,47 @@
 .join-review h3 { font-weight: 600; }
 .join-review > section > p { color: var(--muted-foreground); }
 .join-review button { justify-self: start; }
+.join-disclosures {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 1.25rem;
+}
+.join-disclosures [data-slot="accordion-item"] { display: contents; }
+.join-disclosures [data-slot="accordion-content"] { order: 1; grid-column: 1 / -1; }
+.join-diagram {
+  overflow-x: auto;
+  padding: 0.5rem;
+  background: var(--background);
+  border-radius: var(--radius);
+  --mermaid-fontFamily: var(--font-sans);
+  --mermaid-mainBkg: var(--card);
+  --mermaid-nodeBorder: var(--border);
+  --mermaid-nodeTextColor: var(--foreground);
+  --mermaid-dropShadow: none;
+  --mermaid-strokeWidth: 1.5px;
+  --mermaid-lineColor: var(--muted-foreground);
+  --mermaid-flowchartEdgeLabelBackground: var(--background);
+  --mermaid-flowchartEdgeLabelColor: var(--foreground);
+}
+.join-diagram svg.mermaid { min-width: 35rem; margin: auto; }
+.join-diagram .lucide { @apply text-amber-800 dark:text-amber-300; }
+.join-diagram .node tspan:first-child { font-weight: 600; }
+.join-diagram .node tspan:last-child { font-size: 12px; fill: var(--muted-foreground); }
+.join-diagram .kept rect { fill: var(--secondary); stroke: var(--primary); }
+.join-diagram .kept tspan:last-child, .join-diagram .archived tspan:last-child { fill: var(--primary); }
+.join-diagram:has(.removal) { --destination: var(--destructive); }
+.join-diagram :is(.archive, .removal) rect,
+.join-diagram .edge-pattern-dotted:has(.marker) path:first-child {
+  stroke: var(--destination, var(--primary));
+  stroke-dasharray: 5 3;
+}
+.join-diagram :is(.archive, .removal) tspan:first-child,
+.join-diagram .edge-pattern-dotted .marker { fill: var(--destination, var(--primary)); }
+.join-diagram :is(.archive, .removal) tspan:not(:first-child) { font-size: 13px; fill: var(--foreground); }
+.join-diagram .removed rect { stroke: var(--destructive); }
+.join-diagram .removed tspan:not(:first-child) { font-size: 12px; fill: var(--destructive); }
+.join-diagram .edgeLabel rect { stroke: none; }
 .join-footer {
   display: flex;
   flex-wrap: wrap;

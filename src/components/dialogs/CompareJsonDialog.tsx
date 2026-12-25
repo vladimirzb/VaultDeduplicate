@@ -10,7 +10,8 @@ import {
 import { diffLines } from "diff";
 
 import { useJsonImported } from "@/context/jsonImportedContext";
-import type { DecryptedVault, VaultItem } from "@/lib/openInBitwarden";
+import type { DecryptedVault } from "@/lib/openInBitwarden";
+import { originalIndex } from "@/lib/vault/vaultState";
 
 import RevealAllButton from "@/components/RevealAllButton";
 import { useReveal } from "@/components/useReveal";
@@ -55,9 +56,8 @@ type DiffResult = {
 };
 
 type ItemChanges = {
-  removed: VaultItem[];
-  modified: VaultItem[];
-  unidentifiedCount: number;
+  removed: string[];
+  modified: string[];
   originalStates: Map<number, ItemState>;
   modifiedStates: Map<number, ItemState>;
 };
@@ -78,153 +78,29 @@ const lineSymbols: Record<LineType, string> = {
   added: "+",
 };
 
-// Group item indexes by their Bitwarden IDs.
-function groupIds(items: VaultItem[]): Map<string, number[]> {
-  const ids = new Map<string, number[]>();
-
-  items.forEach((item, index) => {
-    if (typeof item.id !== "string" || !item.id) {
-      return;
-    }
-
-    const indexes = ids.get(item.id) ?? [];
-
-    indexes.push(index);
-
-    ids.set(item.id, indexes);
-  });
-
-  return ids;
-}
-
-// Identify removed and modified items independently of the text diff.
-function getItemChanges(
-  original: DecryptedVault,
-  modified: DecryptedVault
-): ItemChanges {
-  const removed: VaultItem[] = [];
-  const modifiedItems: VaultItem[] = [];
-  let unidentifiedCount = 0;
-
+// Use the same import positions as Progress, even with missing or repeated Bitwarden IDs.
+function getItemChanges(original: DecryptedVault, modified: DecryptedVault, names: string[]): ItemChanges {
+  const removed: string[] = [];
+  const changed: string[] = [];
   const originalStates = new Map<number, ItemState>();
   const modifiedStates = new Map<number, ItemState>();
+  const positions = new Map(modified.items.map((_, i) => [originalIndex(modified, i), i]));
 
-  const originalIds = groupIds(original.items);
-  const modifiedIds = groupIds(modified.items);
-
-  const references = new Map(
-    modified.items.map((item, index) => {
-      return [item, index] as const;
-    })
-  );
-
-  const matches = new Map<number, number>();
-  const usedIndexes = new Set<number>();
-
-  // Match unchanged items using their original object references.
   original.items.forEach((item, index) => {
-    const currentIndex = references.get(item);
-
-    if (
-      currentIndex !== undefined &&
-      !usedIndexes.has(currentIndex)
-    ) {
-      matches.set(index, currentIndex);
-      usedIndexes.add(currentIndex);
-    }
-  });
-
-  // Match modified items using unique Bitwarden IDs.
-  original.items.forEach((item, index) => {
-    if (
-      matches.has(index) ||
-      typeof item.id !== "string" ||
-      !item.id
-    ) {
-      return;
-    }
-
-    const previous = originalIds.get(item.id);
-    const current = modifiedIds.get(item.id);
-
-    if (
-      previous?.length !== 1 ||
-      current?.length !== 1
-    ) {
-      return;
-    }
-
-    const currentIndex = current[0];
-
-    if (usedIndexes.has(currentIndex)) {
-      return;
-    }
-
-    matches.set(index, currentIndex);
-    usedIndexes.add(currentIndex);
-  });
-
-  const allCurrentItemsIdentified =
-    usedIndexes.size === modified.items.length;
-
-  // Classify original items.
-  original.items.forEach((item, index) => {
-    const currentIndex = matches.get(index);
-
+    const currentIndex = positions.get(index);
     if (currentIndex === undefined) {
-      const removedId =
-        typeof item.id === "string" &&
-        item.id.length > 0 &&
-        !modifiedIds.has(item.id);
-
-      if (removedId || allCurrentItemsIdentified) {
-        removed.push(item);
-
-        originalStates.set(index, "removed");
-      } else {
-        // Avoid incorrectly classifying ambiguous items as deleted.
-        unidentifiedCount++;
-
-        originalStates.set(index, "unknown");
-      }
-
+      removed.push(names[index]);
+      originalStates.set(index, "removed");
       return;
     }
-
-    const currentItem = modified.items[currentIndex];
-
-    const different =
-      item !== currentItem &&
-      JSON.stringify(item) !== JSON.stringify(currentItem);
-
-    if (different) {
-      modifiedItems.push(currentItem);
-
-      originalStates.set(index, "modified");
-
-      modifiedStates.set(
-        currentIndex,
-        "modified"
-      );
-
-      return;
-    }
-
-    originalStates.set(index, "unchanged");
-
-    modifiedStates.set(
-      currentIndex,
-      "unchanged"
-    );
+    const current = modified.items[currentIndex];
+    const state = current === item ? "unchanged" : "modified";
+    if (state === "modified") changed.push(names[index] + (current.archivedDate ? " · Archived" : ""));
+    originalStates.set(index, state);
+    modifiedStates.set(currentIndex, state);
   });
 
-  return {
-    removed,
-    modified: modifiedItems,
-    unidentifiedCount,
-    originalStates,
-    modifiedStates,
-  };
+  return { removed, modified: changed, originalStates, modifiedStates };
 }
 
 function serializeComparisonVault(vault: DecryptedVault) {
@@ -475,7 +351,7 @@ function ChangedItems({
   items,
 }: {
   change: keyof typeof changedItemStyles;
-  items: VaultItem[];
+  items: string[];
 }) {
   if (!items.length) return null;
   const style = changedItemStyles[change];
@@ -494,8 +370,7 @@ function ChangedItems({
       <div className="max-h-32 space-y-1 overflow-y-auto">
         {items.map((item, index) => (
           <p key={index} className={`break-all text-sm font-medium ${style.item}`}>
-            {`${style.marker} `}{item.name}
-            {item.archivedDate != null && " · Archived"}
+            {`${style.marker} `}{item}
           </p>
         ))}
       </div>
@@ -505,19 +380,9 @@ function ChangedItems({
 
 function ChangesSummary({ changes }: { changes: ItemChanges }) {
   return (
-    <div className="space-y-2">
-      <div className="grid gap-2.5 sm:auto-cols-fr sm:grid-flow-col">
-        <ChangedItems change="removed" items={changes.removed} />
-        <ChangedItems change="modified" items={changes.modified} />
-      </div>
-
-      {changes.unidentifiedCount > 0 && (
-        <p className="text-xs text-muted-foreground">
-          {changes.unidentifiedCount} original items
-          could not be matched reliably. Check the JSON
-          differences for these entries.
-        </p>
-      )}
+    <div className="grid gap-2.5 sm:auto-cols-fr sm:grid-flow-col">
+      <ChangedItems change="removed" items={changes.removed} />
+      <ChangedItems change="modified" items={changes.modified} />
     </div>
   );
 }
@@ -613,8 +478,8 @@ function JsonCell({
   );
 }
 
-function buildComparison(original: DecryptedVault, modified: DecryptedVault) {
-  const changes = getItemChanges(original, modified);
+function buildComparison(original: DecryptedVault, modified: DecryptedVault, names: string[]) {
+  const changes = getItemChanges(original, modified, names);
   const before = serializeComparisonVault(original);
   const after = serializeComparisonVault(modified);
   return {
@@ -635,6 +500,7 @@ function JsonComparison({
   original: DecryptedVault;
   modified: DecryptedVault;
 }) {
+  const { originals } = useJsonImported();
   const reveal = useReveal();
 
   const [onlyChanges, setOnlyChanges] = useState(true);
@@ -649,7 +515,7 @@ function JsonComparison({
 
   const {
     changes, result, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines,
-  } = useMemo(() => buildComparison(original, modified), [original, modified]);
+  } = useMemo(() => buildComparison(original, modified, originals.displayNames), [original, modified, originals]);
 
   const visibleRows = useMemo(
     () => getVisibleRows(result?.rows ?? [], onlyChanges, originalNames, modifiedNames),

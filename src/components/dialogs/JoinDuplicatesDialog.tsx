@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Copy, Info, Laptop, Merge, ShieldCheck, TriangleAlert, UserCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Copy, Info, Laptop, Link2, Merge, Network, ShieldCheck, TriangleAlert, UserCheck } from "lucide-react";
 
-import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
+import JoinDiagram from "@/components/JoinDiagram";
+import { LoginIcons, LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -14,8 +15,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
-import { prepareAutomaticJoin, type DuplicateAction, type JoinResult, type PasskeyChoice, type TotpChoice } from "@/lib/vault/applyJoin";
+import { prepareAutomaticJoin, withdrawArchiveApproval, type DuplicateAction, type FieldAction, type JoinResult, type PasskeyChoice, type TotpChoice } from "@/lib/vault/applyJoin";
 import { parseHttpUrl, type DuplicateEntry, type DuplicateGroup } from "@/lib/vault/findDuplicates";
+import { summarizeJoin, type JoinSummary } from "@/lib/vault/joinSummary";
 import { countVaultItems, describeItemChange } from "@/lib/vault/vaultState";
 import {
   expandedAutofillWarning, extraFieldsWarning, formatRevision, generateJoinPlan, getMatchType, getRecentItems, getRevision,
@@ -63,7 +65,7 @@ function Login({ entry, latest }: { entry: DuplicateEntry; latest: boolean }) {
   return (
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
       <strong className="font-semibold">{entry.displayName}</strong>
-      <LoginIndicators entry={entry} latest={latest} />
+      <LoginIndicators item={entry.item} latest={latest} />
       <span className="ml-auto text-xs text-muted-foreground">
         <span className="sr-only">Modified </span>{formatRevision(entry)}
       </span>
@@ -192,35 +194,39 @@ function SelectLogin({ entry, latest, choosingMain, selected, source, choose, ch
   );
 }
 
-function UrlDetails({ url, showTotp }: { url: JoinUrl; showTotp?: boolean }) {
-  return (
-    <div className="min-w-0 space-y-1">
-      <p className="select-text break-all font-medium">{url.uri}</p>
-      <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+function UrlDetails({ url, showTotp, checkboxId }: { url: JoinUrl; showTotp?: boolean; checkboxId?: string }) {
+  const details = (
+    <>
+      <span className="block select-text break-all font-medium">{url.uri}</span>
+      <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
         {getMatchType(url.match)} · {Array.from(url.sources, ({ entry, totp }) =>
           showTotp && totp ? `${entry.displayName} (TOTP)` : entry.displayName
         ).join(", ")}
-      </p>
-    </div>
+      </span>
+    </>
   );
+  return checkboxId
+    ? <Label htmlFor={checkboxId} className="block cursor-pointer space-y-1 leading-5 font-normal">{details}</Label>
+    : <div className="min-w-0 space-y-1">{details}</div>;
 }
 
 type KeyAction = "unchanged" | "active" | "backup";
-type ChangeTotp = (source: JoinSource, action: KeyAction) => void;
+type ChangeTotp = (source: JoinSource, action: KeyAction, existing: boolean) => void;
 
-function KeySelect({ kind, label, action, activeReason, backupReason, onChange }: {
+function KeySelect({ kind, label, action, activeReason, backupReason, existing, onChange }: {
   kind: "TOTP" | "Passkey";
   label: string;
   action: KeyAction;
   activeReason?: string;
   backupReason?: string;
+  existing?: boolean;
   onChange: (action: KeyAction) => void;
 }) {
   const id = useId();
   const items = {
     unchanged: "Leave unchanged",
     active: kind === "TOTP" ? "Use as active TOTP" : "Use as active passkey",
-    backup: "Save as hidden field",
+    backup: existing ? "Use existing backup" : "Save as hidden field",
   };
   const reasons = { unchanged: undefined, active: activeReason, backup: backupReason };
   return (
@@ -255,8 +261,8 @@ function VerifyTotp({ result, onChange }: { result: JoinResult; onChange: Change
   const copying = totp?.source.totp === "copy";
   const mainStatus = plan.main.totpStatus;
   return (
-    <section role="group" aria-label="Two-factor authentication" className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
-      <h3 className="mb-1 text-[15px] font-semibold">Two-factor keys (TOTP)</h3>
+    <section role="group" aria-label="Two-factor authentication" className="space-y-3">
+      <h3><LoginIcons.totp aria-hidden="true" /> Two-factor keys (TOTP)</h3>
       {mainStatus === "invalid" ? (
         <Warnings reasons={["The kept login has an invalid TOTP field. No keys can be transferred."]} />
       ) : (
@@ -283,16 +289,17 @@ function VerifyTotp({ result, onChange }: { result: JoinResult; onChange: Change
           : "This key is already active, backed up or listed above.");
         return (
           <div key={entry.index} className="space-y-1">
-            <KeySelect kind="TOTP" label={name} action={active ? "active" : backup?.fieldName ? "backup" : "unchanged"}
-              activeReason={activeReason} backupReason={backupReason} onChange={value => onChange(source, value)} />
+            <KeySelect kind="TOTP" label={name} action={active ? "active" : backup?.selected ? "backup" : "unchanged"}
+              activeReason={activeReason} backupReason={backupReason} existing={backup?.existing}
+              onChange={value => onChange(source, value, !!backup?.existing)} />
             {blocked ? <Warnings reasons={["Transfer blocked", blocked]} />
               : source.totp === "identical" ? <p className="text-xs text-muted-foreground">Matches the active key.</p>
               : activeReason && backupReason && <p className="text-xs text-muted-foreground">{backupReason}</p>}
           </div>
         );
       })}
-      {copying && totpBackups.some(option => option.fieldName) && (
-        <p className="text-xs text-muted-foreground">Resetting the active key cancels the TOTP backups.</p>
+      {copying && totpBackups.some(option => option.selected) && (
+        <p className="text-xs text-muted-foreground">Resetting the active key clears the TOTP backup choices.</p>
       )}
     </section>
   );
@@ -307,14 +314,22 @@ function SkippedUrls({ skipped }: { skipped: JoinPlan["skipped"] }) {
   ));
 }
 
-function VerifyJoin({ plan, verified, onVerify, automatic, onTotp, onPasskeys }: {
+const fieldOptions = {
+  archive: "Copy only if archived",
+  copy: "Copy even if kept active",
+  skip: "Leave on source only",
+};
+
+function VerifyJoin({ plan, verified, onVerify, automatic, onTotp, onPasskeys, onFields }: {
   plan: JoinPlan;
   verified: Set<string>;
   onVerify: (key: string, checked: boolean) => void;
   automatic?: JoinResult;
   onTotp: ChangeTotp;
   onPasskeys: (id: string, action: KeyAction) => void;
+  onFields: (index: number, action: FieldAction) => void;
 }) {
+  const id = useId();
   const skipped = new Map(automatic?.omittedUrls.map(({ url, reason }) => [getUrlKey(url), reason]));
   const hasTotp = plan.sources.some(source => source.totp);
   const passkeys = automatic?.passkeys ?? [];
@@ -325,9 +340,9 @@ function VerifyJoin({ plan, verified, onVerify, automatic, onTotp, onPasskeys }:
     ? urlWarnings(plan.urlsToAdd[0]).filter(reason => plan.urlsToAdd.every(url => url.warnings.includes(reason)))
     : [];
   return (
-    <div className="grid gap-6 py-5 sm:has-[>aside]:grid-cols-[1.15fr_1fr]">
-      <section className="min-w-0">
-        <h3 className="mb-1 text-[15px] font-semibold">Websites</h3>
+    <div className="join-verify">
+      <section aria-label="URLs">
+        <h3><Link2 aria-hidden="true" className="text-primary" /> URLs</h3>
         {plan.urlsToAdd.some(requiresReview) && (
           <p className="text-[13px] leading-5 text-muted-foreground">Check each URL and match rule before allowing autofill.</p>
         )}
@@ -337,20 +352,21 @@ function VerifyJoin({ plan, verified, onVerify, automatic, onTotp, onPasskeys }:
           {!plan.urlsToAdd.length && !plan.skipped.length && (
             <p className="text-muted-foreground">No new URLs to transfer.</p>
           )}
-          {plan.urlsToAdd.map(url => {
+          {plan.urlsToAdd.map((url, index) => {
             const key = getUrlKey(url);
             const needsVerification = requiresReview(url);
+            const checkboxId = needsVerification ? `${id}-url-${index}` : undefined;
             const pending = needsVerification && !verified.has(key);
             const omitted = skipped.get(key);
             return (
               <section key={key} className="flex items-start gap-2.5 py-3.5 last:pb-0">
                 {needsVerification && (
-                  <Checkbox className="mt-0.5" checked={!pending}
+                  <Checkbox id={checkboxId} className="mt-0.5" checked={!pending}
                     aria-label={`I’ve checked this destination and its match rule. ${url.uri} · ${getMatchType(url.match)}`}
                     onCheckedChange={checked => onVerify(key, checked === true)} />
                 )}
                 <div className="min-w-0 flex-1 space-y-1">
-                  <UrlDetails url={url} showTotp />
+                  <UrlDetails url={url} showTotp checkboxId={checkboxId} />
                   <Warnings reasons={urlWarnings(url).filter(reason => !sharedWarnings.includes(reason))} />
                   {!pending && omitted && <Warnings reasons={[omitted]} />}
                 </div>
@@ -362,36 +378,60 @@ function VerifyJoin({ plan, verified, onVerify, automatic, onTotp, onPasskeys }:
           })}
         </div>
       </section>
-      {(!automatic || hasTotp || passkeys.length > 0) && (
-        <aside className="min-w-0 space-y-3 border-t pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
-          {automatic ? (
-            <>
-              {hasTotp && <VerifyTotp result={automatic} onChange={onTotp} />}
-              {passkeys.length > 0 && (
-                <section role="group" aria-label="Passkeys" className="space-y-2 not-first:border-t not-first:pt-3">
-                  <h3 className="mb-1 text-[15px] font-semibold">Passkeys</h3>
-                  <p className="text-[13px] leading-5 text-muted-foreground">
-                    {plan.main.hasPasskey ? "Existing passkey kept." : "Choose up to one for sign-in."}
-                    {" "}Hidden copies can’t sign in.
-                  </p>
-                  {passkeys.map(({ id, label, action, activeReason, backupReason }) => (
-                    <div key={id} className="space-y-1">
-                      <KeySelect kind="Passkey" label={label} action={action} activeReason={activeReason}
-                        backupReason={backupReason} onChange={value => onPasskeys(id, value)} />
-                      {activeReason && backupReason && <Warnings reasons={[...new Set([activeReason, backupReason])]} />}
-                    </div>
-                  ))}
-                </section>
-              )}
-            </>
-          ) : (
-            <>
-              <h3 className="mb-1 text-[15px] font-semibold">Manual checklist</h3>
-              <p className="text-[13px] leading-5 text-muted-foreground">Copy approved URLs and match rules in Bitwarden. Passkeys and TOTP keys stay on their original logins.</p>
-              <Warnings reasons={["Check attachments and recent edits before archiving or deleting a login."]} />
-            </>
-          )}
-        </aside>
+      {automatic && hasTotp && <VerifyTotp result={automatic} onChange={onTotp} />}
+      {automatic && automatic.customFields.size > 0 && (
+        <section aria-label="Custom fields" className="space-y-3">
+          <h3><LoginIcons.fields aria-hidden="true" /> Custom fields</h3>
+          <p className="text-[13px] leading-5 text-muted-foreground">
+            Copies go to {plan.main.displayName}. Originals stay on the source.
+          </p>
+          {plan.sources.map(source => {
+            const fields = automatic.customFields.get(source);
+            if (!fields) return null;
+            const { index, displayName } = source.entry;
+            const fieldId = `${id}-fields-${index}`;
+            return (
+              <div key={index} className="space-y-1">
+                <Label htmlFor={fieldId} className="leading-5">{displayName} · {count(fields.count, "field")}</Label>
+                <Select<FieldAction> items={fieldOptions} value={fields.action} disabled={!!fields.blocked}
+                  onValueChange={value => value && onFields(index, value)}>
+                  <SelectTrigger id={fieldId} aria-label={`Custom fields for ${displayName}`} className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    {Object.entries(fieldOptions).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {fields.blocked && <p className="text-xs text-muted-foreground">{fields.blocked}</p>}
+              </div>
+            );
+          })}
+        </section>
+      )}
+      {passkeys.length > 0 && (
+        <section role="group" aria-label="Passkeys" className="space-y-3">
+          <h3><LoginIcons.passkey aria-hidden="true" /> Passkeys</h3>
+          <p className="text-[13px] leading-5 text-muted-foreground">
+            {plan.main.hasPasskey ? "Existing passkey kept." : "Choose up to one for sign-in."}
+            {" "}Hidden copies can’t sign in.
+          </p>
+          {passkeys.map(({ id, label, action, activeReason, backupReason }) => (
+            <div key={id} className="space-y-1">
+              <KeySelect kind="Passkey" label={label} action={action} activeReason={activeReason}
+                backupReason={backupReason} onChange={value => onPasskeys(id, value)} />
+              {activeReason && backupReason && <Warnings reasons={[...new Set([activeReason, backupReason])]} />}
+            </div>
+          ))}
+        </section>
+      )}
+      {!automatic && (
+        <section className="space-y-3">
+          <h3>Manual checklist</h3>
+          <p className="text-[13px] leading-5 text-muted-foreground">Copy approved URLs and match rules in Bitwarden. Passkeys and TOTP keys stay on their original logins.</p>
+          <Warnings reasons={["Check attachments and recent edits before archiving or deleting a login."]} />
+        </section>
       )}
     </div>
   );
@@ -405,10 +445,11 @@ const duplicateActions = {
   remove: "Remove duplicates from export",
 };
 
-function ReviewChanges({ plan, review, automatic, latest, onActionChange, onApproveTotp, onArchive }: {
+function ReviewChanges({ plan, review, automatic, summary, latest, onActionChange, onApproveTotp, onArchive }: {
   plan: JoinPlan;
   review: Review;
   automatic?: JoinResult;
+  summary?: JoinSummary;
   latest: Set<number>;
   onActionChange: (action: DuplicateAction) => void;
   onApproveTotp: (approved: boolean) => void;
@@ -428,11 +469,11 @@ function ReviewChanges({ plan, review, automatic, latest, onActionChange, onAppr
   const kept = retained.length === 1 ? retained[0].source.entry.displayName
     : !automatic && retained.length === 2 && !candidates.length ? "both logins"
     : count(retained.length, "login");
-  const backups = automatic?.totpBackups.filter(option => option.fieldName) ?? [];
+  const backups = automatic?.totpBackups.filter(option => option.selected) ?? [];
   const passkeys = automatic?.passkeys ?? [];
   const activePasskey = passkeys.find(key => key.action === "active");
-  const fields = [...backups, ...passkeys.filter(key => key.fieldName)];
-  const totpSources = new Set(backups.map(option => option.source));
+  const fields = [...backups, ...passkeys].filter(key => key.fieldName);
+  const totpSources = new Map(backups.map(option => [option.source, option]));
   const passkeyBackups = new Map<JoinSource, { count: number; added: number }>();
   const unchanged = new Set<JoinSource>();
   for (const key of passkeys) {
@@ -444,7 +485,8 @@ function ReviewChanges({ plan, review, automatic, latest, onActionChange, onAppr
     passkeyBackups.set(key.source, summary);
   }
   const showKey = plan.main.totpStatus !== "absent" || plan.sources.some(source => source.totp);
-  const showSummary = urls.length > 0 || showKey || !!activePasskey || passkeyBackups.size > 0;
+  const copies = automatic ? [...automatic.customFields].filter(([, fields]) => fields.action === "copy" && !fields.blocked) : [];
+  const showSummary = urls.length > 0 || showKey || !!activePasskey || passkeyBackups.size > 0 || copies.length > 0;
   const manualCheck = "Save and test the main login in Bitwarden, even if it’s newer. Check for attachments and changes made since the export. Attachment files are excluded.";
 
   function copyDetails(source: JoinSource) {
@@ -456,11 +498,11 @@ function ReviewChanges({ plan, review, automatic, latest, onActionChange, onAppr
 
   function backupSummary(source: JoinSource) {
     const keys = passkeyBackups.get(source);
-    const totp = totpSources.has(source);
+    const totp = totpSources.get(source);
     if (!keys && !totp) return null;
     const types = [keys && count(keys.count, "passkey"), totp && "1 TOTP key"].filter(Boolean);
-    const added = (keys?.added ?? 0) + Number(totp);
-    const saved = keys ? keys.count - keys.added : 0;
+    const added = (keys?.added ?? 0) + Number(!!totp?.fieldName);
+    const saved = (keys?.count ?? 0) + Number(!!totp) - added;
     return (
       <div key={source.entry.index} className="text-xs leading-5 text-muted-foreground">
         {source.entry.displayName} · {types.join(" + ")}{added > 0 && ` → ${count(added, "new hidden field")}`}{saved > 0 && ` · ${saved} already saved`}
@@ -487,9 +529,9 @@ function ReviewChanges({ plan, review, automatic, latest, onActionChange, onAppr
                 <dt>Adding</dt>
                 <dd>
                   <Accordion>
-                    <AccordionItem value="websites">
+                    <AccordionItem value="urls">
                       <AccordionTrigger className="flex-none gap-2 py-0 font-semibold">
-                        {count(urls.length, "website")}
+                        {count(urls.length, "URL")}
                       </AccordionTrigger>
                       <AccordionContent className="space-y-2 pt-2 pb-0">
                         {urls.map(url => <UrlDetails key={getUrlKey(url)} url={url} />)}
@@ -513,6 +555,12 @@ function ReviewChanges({ plan, review, automatic, latest, onActionChange, onAppr
                   <strong>{fields.length ? `Add ${count(fields.length, "hidden field")} to ${plan.main.displayName}` : "Already saved"}</strong>
                   {plan.sources.map(backupSummary)}
                 </dd>
+              </>}
+              {copies.length > 0 && <>
+                <dt>Custom fields</dt>
+                <dd>{copies.map(([{ entry }, fields]) => (
+                  <div key={entry.index}>Copy {count(fields.count, "field")} from {entry.displayName}</div>
+                ))}</dd>
               </>}
             </dl>
           )}
@@ -561,7 +609,7 @@ function ReviewChanges({ plan, review, automatic, latest, onActionChange, onAppr
                 </Select>
               </div>
               {removing ? (
-                <p className="text-xs font-medium text-destructive!">Removed logins are permanently excluded from the new export. Keep your original backup.</p>
+                <p className="text-xs font-medium text-destructive!">Removal excludes the entire source login from the new export. No fields are deleted from the kept login. Keep your original backup.</p>
               ) : (
                 <p className="text-xs">{action === "keep"
                   ? "All sources stay active and can appear in future duplicate scans."
@@ -641,7 +689,19 @@ function ReviewChanges({ plan, review, automatic, latest, onActionChange, onAppr
         </section>
       )}
 
-      <Accordion>
+      <Accordion className={automatic ? "join-disclosures" : undefined}>
+        {summary && (
+          <AccordionItem value="diagram">
+            <AccordionTrigger className="flex-none items-center gap-2 text-sm text-primary">
+              <Network className="size-4" aria-hidden="true" /> Join diagram
+            </AccordionTrigger>
+            <AccordionContent onAnimationEnd={({ currentTarget }) => {
+              if (currentTarget.hasAttribute("data-open")) currentTarget.scrollIntoView({ block: "nearest" });
+            }}>
+              <JoinDiagram join={summary} />
+            </AccordionContent>
+          </AccordionItem>
+        )}
         <AccordionItem value="details">
           <AccordionTrigger className="flex-none gap-2 text-xs text-muted-foreground">
             Details{plan.ignored.length > 0 && ` and ${count(plan.ignored.length, "ignored login")}`}
@@ -676,8 +736,9 @@ function JoinFlow({ group, vault, close }: {
   const [verified, setVerified] = useState(new Set<string>());
   const [action, setAction] = useState<DuplicateAction>("archive");
   const [totpChoice, setTotpChoice] = useState<TotpChoice>();
-  const [backupSources, setBackupSources] = useState(new Map<number, string>());
+  const [backupSources, setBackupSources] = useState(new Map<number, string | null>());
   const [passkeys, setPasskeys] = useState(new Map<string, PasskeyChoice>());
+  const [fieldActions, setFieldActions] = useState(new Map<number, FieldAction>());
   const [archiveApprovals, setArchiveApprovals] = useState(new Set<number>());
   const [confirmation, setConfirmation] = useState<JoinResult | null>(null);
   const latest = useMemo(() => getRecentItems(group), [group]);
@@ -694,7 +755,7 @@ function JoinFlow({ group, vault, close }: {
     try {
       if (isAutomatic) {
         const result = prepareAutomaticJoin(vault, group, main.index, input, verified, {
-          action, totp: totpChoice, backupSources, passkeys, archiveApprovals,
+          action, totp: totpChoice, backupSources, passkeys, fieldActions, archiveApprovals,
         });
         return {
           plan: result.plan,
@@ -715,7 +776,7 @@ function JoinFlow({ group, vault, close }: {
       return { error: "Unable to prepare this join. Review your selection." };
     }
   }, [current, vault, currentCounts, group, main, selections, verified, selecting, isAutomatic, action, totpChoice,
-    backupSources, passkeys, archiveApprovals]);
+    backupSources, passkeys, fieldActions, archiveApprovals]);
 
   function changeMain(entry?: DuplicateEntry) {
     setMain(entry);
@@ -732,12 +793,12 @@ function JoinFlow({ group, vault, close }: {
 
   function changeMode(next: Mode) {
     if (mode === next) return;
-    resetKeys();
+    resetTransfers();
     if (vault !== originalVault) setVerified(new Set());
     setMode(next);
   }
 
-  function chooseTotp(source: JoinSource, action: KeyAction) {
+  function chooseTotp(source: JoinSource, action: KeyAction, existing: boolean) {
     const index = source.entry.index;
     if (action === "active") {
       setTotpChoice({ sourceIndex: index });
@@ -747,7 +808,7 @@ function JoinFlow({ group, vault, close }: {
       if (source.totp === "copy") setBackupSources(new Map());
     } else {
       const next = new Map(backupSources);
-      if (action === "backup") next.set(index, backupId());
+      if (action === "backup") next.set(index, existing ? null : backupId());
       else next.delete(index);
       setBackupSources(next);
     }
@@ -760,10 +821,11 @@ function JoinFlow({ group, vault, close }: {
     setPasskeys(next);
   }
 
-  function resetKeys() {
+  function resetTransfers() {
     setTotpChoice(undefined);
     setBackupSources(new Map());
     setPasskeys(new Map());
+    setFieldActions(new Map());
     setArchiveApprovals(new Set());
   }
 
@@ -779,18 +841,19 @@ function JoinFlow({ group, vault, close }: {
       changeAction(action === "remove" ? "archive" : action);
       setStep("Verify");
     } else {
-      resetKeys();
+      resetTransfers();
       setVerified(new Set());
       setStep("Select");
     }
   }
 
+  const summary = useMemo(() => step === "Confirm" && automatic ? summarizeJoin(automatic) : undefined, [step, automatic]);
   const hasChanges = automatic && automatic.newVault !== automatic.expectedVault;
   const confirmed = hasChanges && confirmation === automatic;
   function apply() {
     if (step !== "Confirm" || !isAutomatic || !confirmed || !current ||
-        !automatic || decryptedVault !== automatic.expectedVault) return;
-    applyVaultChanges(automatic.expectedVault, automatic.newVault);
+        !automatic || !summary || decryptedVault !== automatic.expectedVault) return;
+    applyVaultChanges(automatic, summary);
     close();
   }
 
@@ -798,12 +861,12 @@ function JoinFlow({ group, vault, close }: {
     : step === "Verify" ? "Verify access"
     : isAutomatic ? "Confirm local join" : "Review manual join";
   const kept = plan?.main ?? main;
-  const backups = backupSources.size + (automatic?.passkeys.filter(option => option.fieldName).length ?? 0);
+  const backups = automatic ? [...automatic.totpBackups, ...automatic.passkeys].filter(option => option.fieldName).length : 0;
 
   return (
     <>
       <StepHeader step={step} title={title} />
-      <div key={title} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [overflow-wrap:anywhere] sm:px-6">
+      <div key={title} className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [overflow-wrap:anywhere] sm:px-6">
         {error && <p role="alert" className="py-4 text-destructive">{error}</p>}
         {current && (
           <div className="space-y-2 border-b py-4">
@@ -815,7 +878,7 @@ function JoinFlow({ group, vault, close }: {
                       {step === "Confirm" && mode === "manual" ? "Edit in Bitwarden" : <><UserCheck className="size-3.5" /> Keeping</>}
                     </span>
                     <strong className="font-semibold">{kept.displayName}</strong>
-                    <LoginIndicators entry={kept} latest={selecting && isLatest(kept)} />
+                    <LoginIndicators item={kept.item} latest={selecting && isLatest(kept)} />
                   </div>
                 )}
                 {step === "Verify" && plan ? (
@@ -893,15 +956,18 @@ function JoinFlow({ group, vault, close }: {
         {step === "Verify" && plan && (
           <VerifyJoin plan={plan} verified={verified} automatic={automatic} onTotp={chooseTotp}
             onPasskeys={choosePasskey}
+            onFields={(index, action) => setFieldActions(new Map(fieldActions).set(index, action))}
             onVerify={(key, checked) => setVerified(updateSet(verified, key, checked))} />
         )}
         {step === "Confirm" && plan && review && (
           <>
-            <ReviewChanges plan={plan} review={review} automatic={automatic} latest={latest}
+            <ReviewChanges plan={plan} review={review} automatic={automatic} summary={summary} latest={latest}
               onActionChange={changeAction}
               onArchive={(index, approved) => {
+                if (!automatic) return;
                 setConfirmation(null);
-                setArchiveApprovals(updateSet(archiveApprovals, index, approved));
+                setArchiveApprovals(approved ? new Set(archiveApprovals).add(index)
+                  : withdrawArchiveApproval(automatic, archiveApprovals, index));
               }}
               onApproveTotp={approved => {
                 setConfirmation(null);
@@ -915,7 +981,7 @@ function JoinFlow({ group, vault, close }: {
                     <Checkbox className="mt-0.5" checked={!!confirmed}
                       onCheckedChange={checked => setConfirmation(checked === true ? automatic : null)} />
                     <span>
-                      I’ve verified the websites and credentials. I approve this join
+                      I’ve verified the URLs and credentials. I approve this join
                       {automatic.archived.length > 0 && ` and archiving ${count(automatic.archived.length, "login")}`}
                       {automatic.removed.length > 0 && ` and removing ${count(automatic.removed.length, "login")} from the export`}.
                       {automatic.removed.some(source => source.information.length > 0) && " I accept the listed folder and favorite changes."}
@@ -937,7 +1003,7 @@ function JoinFlow({ group, vault, close }: {
           )}
           {step === "Verify" && review && (
             <span className="sr-only">
-              {count(review.urls.length, "website")} to add.
+              {count(review.urls.length, "URL")} to add.
               {review.skipped.length > 0 && ` ${review.skipped.length} skipped.`}
               {automatic && (automatic.totp || kept?.totpStatus === "configured") && " 1 active TOTP key."}
               {automatic?.passkeys.some(key => key.action === "active") && " 1 active passkey to copy."}

@@ -1,4 +1,9 @@
 import type { DecryptedVault, VaultItem } from "@/lib/openInBitwarden";
+import type { JoinSummary } from "./joinSummary";
+
+export function isArchivedItem(item: VaultItem) {
+  return !item.deletedDate && item.archivedDate != null;
+}
 
 export function countVaultItems(vault: DecryptedVault | null) {
   const items = vault?.items ?? [];
@@ -6,7 +11,7 @@ export function countVaultItems(vault: DecryptedVault | null) {
   let trashed = 0;
   for (const item of items) {
     if (item.deletedDate) trashed++;
-    else if (item.archivedDate != null) archived++;
+    else if (isArchivedItem(item)) archived++;
   }
   return { total: items.length, active: items.length - archived - trashed, archived, trashed };
 }
@@ -24,21 +29,78 @@ export function describeItemChange(before: ItemCounts, after: ItemCounts) {
   return `${before.active} → ${after.active} active · ${after.archived} archived${trash} · ${after.total} total · ${removed} removed`;
 }
 
-// Keep repeated IDs ambiguous even if only one copy remains after a local join.
+export function compactLoginName(name: string) {
+  if (name.length <= 24) return name;
+  const chars = Array.from(name);
+  if (chars.length <= 24) return name;
+  const suffix = name.match(/ · Item \d{1,10}$/)?.[0];
+  if (suffix) return chars.slice(0, 23 - suffix.length).join("").trimEnd() + "…" + suffix;
+  return chars.slice(0, 13).join("") + "…" + chars.slice(-10).join("");
+}
+
+function numberedName(name: string, index: number) {
+  return name ? `${name} · Item ${index + 1}` : `Item ${index + 1}`;
+}
+
+// A join never reorders the survivors. Keep their import positions outside the exported JSON.
+const origins = new WeakMap<DecryptedVault, { original: DecryptedVault; positions?: number[] }>();
+
+export function workingCopy(vault: DecryptedVault, items: VaultItem[], removed: Set<number>) {
+  const origin = origins.get(vault) ?? { original: vault };
+  const next = { ...vault, items };
+  if (removed.size) {
+    const positions: number[] = [];
+    next.items = items.filter((_, i) => {
+      if (removed.has(i)) return false;
+      positions.push(origin.positions?.[i] ?? i);
+      return true;
+    });
+    origins.set(next, { original: origin.original, positions });
+  } else {
+    origins.set(next, origin);
+  }
+  return next;
+}
+
+export function originalIndex(vault: DecryptedVault, index: number) {
+  return origins.get(vault)?.positions?.[index] ?? index;
+}
+
 export function indexOriginalItems(vault: DecryptedVault | null) {
+  const items = vault ? (origins.get(vault)?.original ?? vault).items : [];
   const byId = new Map<string, VaultItem | null>();
-  for (const item of vault?.items ?? []) {
+  const labels = new Map<string, number>();
+  const multiKeyNames = new Map<string, number>();
+  const names = items.map(item => item.name.trim().replace(/\s+/g, " "));
+  for (const [index, item] of items.entries()) {
     const id = item.id?.toLowerCase();
     if (id) byId.set(id, byId.has(id) ? null : item);
+    const keys = item.login?.fido2Credentials?.length ?? 0;
+    // Reserve literal and generated labels, including ones shortened in the diagram.
+    for (const label of [names[index], numberedName(names[index], index)]) {
+      if (keys > 1) multiKeyNames.set(label, Math.max(keys, multiKeyNames.get(label) ?? 0));
+      const short = compactLoginName(label);
+      labels.set(short, (labels.get(short) ?? 0) + 1);
+    }
   }
-  return byId;
+  // A literal name can also equal another login's generated passkey option.
+  for (const name of names) {
+    const key = name.match(/^(.*) · Passkey ([1-9]\d*)$/);
+    if (key && (multiKeyNames.get(key[1]) ?? 0) >= Number(key[2])) {
+      labels.delete(compactLoginName(key[1]));
+      labels.delete(compactLoginName(name));
+    }
+  }
+  const displayNames = names.map((name, i) =>
+    name && labels.get(compactLoginName(name)) === 1 ? name : numberedName(name, i));
+  return { items, byId, displayNames };
 }
 
 // Original vault, working vault and previous snapshots.
 export type VaultState = {
   original: DecryptedVault;
   current: DecryptedVault;
-  history: DecryptedVault[];
+  history: { previous: DecryptedVault; activeBefore: number; join: JoinSummary }[];
   lastExportedVault: DecryptedVault | null;
   isDemo: boolean;
 };

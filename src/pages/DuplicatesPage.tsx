@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from "react";
-import { CircleCheck, Eye, EyeOff, ShieldAlert, TriangleAlert } from "lucide-react";
+import { CircleCheck, ShieldAlert, TriangleAlert } from "lucide-react";
 
+import FieldValues from "@/components/FieldValues";
 import JoinDuplicatesDialog from "@/components/dialogs/JoinDuplicatesDialog";
 import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
 import RevealAllButton from "@/components/RevealAllButton";
@@ -9,9 +10,8 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useJsonImported } from "@/context/jsonImportedContext";
-import { comparisonRows, countLogins, type CellValue } from "@/lib/vault/compareLogins";
+import { comparisonRows, countLogins } from "@/lib/vault/compareLogins";
 import type { DuplicateGroup } from "@/lib/vault/findDuplicates";
 import { getRecentItems } from "@/lib/vault/joinDuplicates";
 import { matchesSearch } from "@/lib/vault/searchVault";
@@ -37,39 +37,6 @@ function reason(group: DuplicateGroup) {
 }
 
 type Reveal = ReturnType<typeof useReveal>;
-
-function FieldValues({ values, name, login, reveal }: {
-  values: CellValue[]; name: string; login: string; reveal: Reveal;
-}) {
-  return values.map(({ label, detail, id }, i) => {
-    if (!id) {
-      const protectedField = label !== "—" && ["TOTP", "Passkeys", "Custom fields", "Additional data"].includes(name);
-      return <div key={i} className={protectedField ? "text-amber-800 dark:text-amber-300" : undefined}>{label}</div>;
-    }
-    const visible = reveal.visible.has(id);
-    const description = `${name.toLowerCase()} for ${login}${values.length > 1 ? `, entry ${i + 1}` : ""}`;
-    return (
-      <div className="flex items-start gap-1" key={id}>
-        <span className={name === "Custom fields" && !visible ? "whitespace-nowrap py-1" : "min-w-0 whitespace-pre-wrap py-1"}>
-          {visible ? (typeof detail === "string" ? detail : JSON.stringify(detail, null, 2)) : label}
-        </span>
-        <Tooltip>
-          {/* The default press movement would trigger a scrollbar in short cells. */}
-          <TooltipTrigger
-            render={<Button type="button" size="icon-sm" variant={visible ? "secondary" : "ghost"}
-              className={visible ? undefined : "text-muted-foreground"} />}
-            className="translate-none! focus-visible:ring-0 focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
-            aria-label={`${visible ? "Hide" : "Reveal"} ${description}`}
-            onClick={() => reveal.toggle(id)}
-          >
-            {visible ? <EyeOff /> : <Eye />}
-          </TooltipTrigger>
-          <TooltipContent>{visible ? "Hide value" : "Reveal value"}</TooltipContent>
-        </Tooltip>
-      </div>
-    );
-  });
-}
 
 function Comparison({ group, differences, active }: {
   group: DuplicateGroup; differences: boolean; active: boolean;
@@ -144,7 +111,7 @@ function ComparisonTable({ group, columns, reveal }: {
               <th scope="row">
                 <div className="flex flex-col items-start gap-1">
                   {entry.displayName}
-                  <LoginIndicators entry={entry} latest={latest.size < entries.length && latest.has(entry.index)}
+                  <LoginIndicators item={entry.item} latest={latest.size < entries.length && latest.has(entry.index)}
                     showTotp={showTotp} showPasskey={showPasskey} />
                   <OpenInBitwardenButton itemId={entry.item.id} />
                 </div>
@@ -209,7 +176,7 @@ export default function DuplicatesPage({ groups, active, retry, differences }: {
 
   const visibleGroups = useMemo(() => {
     if (!groups) return [];
-    const matches = groups.filter(group => group.entries.some(entry => matchesSearch(entry.item, search)));
+    const matches = groups.filter(group => group.entries.some(entry => matchesSearch(entry.item, search, entry.displayName)));
     return matches.sort((a, b) => {
       const bySize = a.entries.length - b.entries.length;
       const order = sort === "desc" ? -bySize : sort === "asc" ? bySize : 0;

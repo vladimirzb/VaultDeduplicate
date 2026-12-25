@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Archive,
+  ChevronRight,
   Undo2,
   RotateCcw,
   X,
@@ -10,11 +11,13 @@ import {
 import { useJsonImported } from "@/context/jsonImportedContext";
 
 import { duplicateGroups, scanInput, type DuplicateGroup, type ScanGroup } from "@/lib/vault/findDuplicates";
-import type { DecryptedVault } from "@/lib/openInBitwarden";
+import { parseItemDate, type DecryptedVault, type VaultItem } from "@/lib/openInBitwarden";
+import { formatItemDate } from "@/lib/vault/joinDuplicates";
 import { matchesSearch } from "@/lib/vault/searchVault";
-import { describeItemChange } from "@/lib/vault/vaultState";
+import { describeItemChange, isArchivedItem, originalIndex } from "@/lib/vault/vaultState";
 
 import DuplicatesPage from "@/pages/DuplicatesPage";
+import ProgressPage from "@/pages/ProgressPage";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -41,14 +44,16 @@ import {
 } from "@/components/ui/table";
 import CompareJsonDialog from "@/components/dialogs/CompareJsonDialog";
 import ExportVaultDialog from "@/components/dialogs/ExportVaultDialog";
-import { CustomFieldCount, OpenInBitwardenButton } from "@/components/LoginDetails";
+import ItemDetailsDialog from "@/components/dialogs/ItemDetailsDialog";
+import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
 
 type Props = {
   goBack: () => void;
 };
 
-type Tab = "all" | "duplicates";
+type Tab = "all" | "duplicates" | "archived" | "progress";
 type Confirmation = "reset" | "back" | null;
+const pageSize = 200;
 
 const itemTypes: Record<number, string> = {
   1: "Login",
@@ -63,7 +68,7 @@ function getItemType(type: number): string {
 }
 
 function useDuplicateScan(vault: DecryptedVault | null) {
-  const { originalsById } = useJsonImported();
+  const { originals } = useJsonImported();
   const [result, setResult] = useState<{ vault: DecryptedVault; groups: DuplicateGroup[] | null }>();
   const [attempt, setAttempt] = useState(0);
 
@@ -78,7 +83,7 @@ function useDuplicateScan(vault: DecryptedVault | null) {
       worker = new Worker(new URL("../lib/vault/duplicateWorker.ts", import.meta.url), { type: "module" });
       worker.onmessage = ({ data }: MessageEvent<ScanGroup[]>) => {
         worker?.terminate();
-        setResult({ vault, groups: duplicateGroups(vault, data, originalsById) });
+        setResult({ vault, groups: duplicateGroups(vault, data, originals) });
       };
       worker.onerror = failed;
       worker.onmessageerror = failed;
@@ -92,7 +97,7 @@ function useDuplicateScan(vault: DecryptedVault | null) {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
     };
-  }, [vault, attempt, originalsById]);
+  }, [vault, attempt, originals]);
 
   return {
     groups: result?.vault === vault ? result.groups : undefined,
@@ -105,6 +110,7 @@ function useDuplicateScan(vault: DecryptedVault | null) {
 
 export default function VaultPage({ goBack }: Props) {
   const {
+    originals,
     originalCounts,
     currentCounts,
     canOpenItem,
@@ -122,30 +128,81 @@ export default function VaultPage({ goBack }: Props) {
   const [tab, setTab] = useState<Tab>("all");
   const [hasOpenedDuplicates, setHasOpenedDuplicates] = useState(false);
   const [differences, setDifferences] = useState(false);
+  const [selected, setSelected] = useState<{ item: VaultItem; name: string } | null>(null);
 
-  const [search, setSearch] = useState("");
-  const tableScrollLeft = useRef(0);
+  const archivedOnly = tab === "archived";
+  const allView = useState({ search: "", page: 1 });
+  const archivedView = useState({ search: "", page: 1 });
+  const [{ search, page }, setView] = archivedOnly ? archivedView : allView;
+  const setSearch = (search: string) => setView({ search, page: 1 });
+  const searchLabel = archivedOnly ? "Search archived items" : "Search vault";
+  const tableScrollLeft = useRef({ all: 0, archived: 0 });
   // The shadcn table scrolls inside its wrapper. Save its position across tab switches.
   const rememberTableScroll = useCallback((table: HTMLTableElement | null) => {
     const container = table?.parentElement;
-    if (!container) return;
-    container.scrollLeft = tableScrollLeft.current;
-    return () => { tableScrollLeft.current = container.scrollLeft; };
-  }, []);
+    if (!container || (tab !== "all" && tab !== "archived")) return;
+    container.scrollLeft = tableScrollLeft.current[tab];
+    return () => { tableScrollLeft.current[tab] = container.scrollLeft; };
+  }, [tab]);
 
   const [confirmation, setConfirmation] =
     useState<Confirmation>(null);
 
   const filteredItems = useMemo(() => {
-    if (tab !== "all" || !decryptedVault) return [];
-    return decryptedVault.items
-      .map((item, index) => ({ item, index }))
-      .filter(({ item }) => matchesSearch(item, search));
-  }, [tab, decryptedVault, search]);
+    if (!decryptedVault || (tab !== "all" && !archivedOnly)) return [];
+    const rows = [];
+    for (const [index, item] of decryptedVault.items.entries()) {
+      if (archivedOnly && !isArchivedItem(item)) continue;
+      const position = originalIndex(decryptedVault, index);
+      const name = originals.displayNames[position];
+      if (!matchesSearch(item, search, name)) continue;
+      rows.push({ item, index: position, name, archivedAt: archivedOnly ? parseItemDate(item.archivedDate)! : "" });
+    }
+    if (archivedOnly) rows.sort((a, b) => a.archivedAt < b.archivedAt ? 1 : a.archivedAt > b.archivedAt ? -1 : 0);
+    return rows;
+  }, [tab, archivedOnly, decryptedVault, originals, search]);
 
   const showActions = filteredItems.some(({ item }) => canOpenItem(item.id));
+  const pages = Math.ceil(filteredItems.length / pageSize);
+  const currentPage = Math.min(page, Math.max(1, pages));
+  const start = (currentPage - 1) * pageSize;
 
-  const totalItems = currentCounts.total;
+  // Opening item details should leave the visible table untouched.
+  const visibleRows = useMemo(() =>
+    filteredItems.slice(start, start + pageSize).map(({ item, index, archivedAt, name }) => (
+      <TableRow key={index}>
+        <TableCell className="min-w-44 font-medium">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Button variant="link" size="sm" className="-my-1 h-7 px-0 text-sm"
+              aria-haspopup="dialog" onClick={() => setSelected({ item, name })}>
+              {name}
+              <ChevronRight aria-hidden="true" className="size-3.5" />
+            </Button>
+            {item.deletedDate ? <span className="text-xs text-muted-foreground">In trash</span>
+              : !archivedOnly && isArchivedItem(item) && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+                  <Archive aria-hidden="true" className="size-3.5" /> Archived
+                </span>
+              )}
+            <LoginIndicators item={item} />
+          </div>
+        </TableCell>
+        <TableCell className="text-muted-foreground">{getItemType(item.type)}</TableCell>
+        <TableCell className="text-muted-foreground">{item.login?.username || "—"}</TableCell>
+        {archivedOnly && (
+          <TableCell className="text-muted-foreground">
+            <time dateTime={item.archivedDate!}>{formatItemDate(archivedAt)}</time>
+          </TableCell>
+        )}
+        {showActions && (
+          <TableCell className="text-right">
+            <OpenInBitwardenButton itemId={item.id} />
+          </TableCell>
+        )}
+      </TableRow>
+    )), [filteredItems, start, archivedOnly, showActions]);
+
+  const totalItems = archivedOnly ? currentCounts.archived : currentCounts.total;
 
   const { groups, retry } = useDuplicateScan(hasOpenedDuplicates ? decryptedVault : null);
 
@@ -216,7 +273,7 @@ export default function VaultPage({ goBack }: Props) {
             <>
               <CompareJsonDialog />
               <Button variant="outline" size="sm" onClick={undoChange}>
-                <Undo2 /> Undo
+                <Undo2 /> {tab === "progress" && changeCount > 1 ? "Undo latest" : "Undo"}
               </Button>
               <Button variant="ghost" size="sm" onClick={requestReset}>
                 <RotateCcw /> Reset changes
@@ -231,12 +288,18 @@ export default function VaultPage({ goBack }: Props) {
       </header>
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 border-b">
-        <nav className="flex items-center gap-5" aria-label="Vault views">
+        <nav className="flex flex-wrap items-center gap-x-5" aria-label="Vault views">
           <button className="vault-tab" aria-pressed={tab === "all"} onClick={showAll}>
-            All items <span>{totalItems}</span>
+            All items <span>{currentCounts.total}</span>
           </button>
           <button className="vault-tab" aria-pressed={tab === "duplicates"} onClick={showDuplicates}>
             Duplicates {groups && <span>{groups.length}</span>}
+          </button>
+          <button className="vault-tab" aria-pressed={archivedOnly} onClick={() => setTab("archived")}>
+            Archived <span>{currentCounts.archived}</span>
+          </button>
+          <button className="vault-tab" aria-pressed={tab === "progress"} onClick={() => setTab("progress")}>
+            Progress {hasChanges && <span>{changeCount}</span>}
           </button>
         </nav>
         {tab === "duplicates" && groups && (
@@ -247,15 +310,31 @@ export default function VaultPage({ goBack }: Props) {
         )}
       </div>
 
-      {tab === "all" && (
+      {archivedOnly && !currentCounts.archived ? (
+        <section className="space-y-1 rounded-xl border bg-card p-8 text-center text-sm" role="status">
+          <h2 className="font-semibold">No archived items</h2>
+          <p className="text-muted-foreground">Items archived before import or during a join will appear here.</p>
+        </section>
+      ) : (tab === "all" || archivedOnly) && (
         <section className="min-w-0 space-y-4">
-          <SearchInput
-            className="w-full bg-card"
-            label="Search vault"
-            placeholder="Search vault..."
-            value={search}
-            onChange={setSearch}
-          />
+          <div className="flex flex-wrap items-center gap-3">
+            <SearchInput
+              className="min-w-48 flex-1 bg-card"
+              label={searchLabel}
+              placeholder={searchLabel + "..."}
+              value={search}
+              onChange={setSearch}
+            />
+            {pages > 1 && (
+              <nav aria-label="Item pages" className="flex items-center gap-3 text-sm">
+                <Button variant="outline" size="sm" disabled={currentPage === 1}
+                  onClick={() => setView({ search, page: currentPage - 1 })}>Previous</Button>
+                <span role="status" className="text-muted-foreground tabular-nums">Page {currentPage} of {pages}</span>
+                <Button variant="outline" size="sm" disabled={currentPage === pages}
+                  onClick={() => setView({ search, page: currentPage + 1 })}>Next</Button>
+              </nav>
+            )}
+          </div>
 
           {search.trim() && (
             <p role="status" className="text-sm font-medium text-muted-foreground">
@@ -270,34 +349,15 @@ export default function VaultPage({ goBack }: Props) {
                   <TableHead scope="col">Name</TableHead>
                   <TableHead scope="col">Type</TableHead>
                   <TableHead scope="col">Username</TableHead>
+                  {archivedOnly && <TableHead scope="col">Archived on</TableHead>}
                   {showActions && <TableHead scope="col" className="text-right">Actions</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredItems.map(({ item, index }) => (
-                  <TableRow key={index}>
-                    <TableCell className="font-medium [&>span]:ml-2">
-                      {item.name}
-                      {item.deletedDate ? <span className="text-xs text-muted-foreground">In trash</span>
-                        : item.archivedDate != null && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
-                            <Archive aria-hidden="true" className="size-3.5" /> Archived
-                          </span>
-                        )}
-                      <CustomFieldCount item={item} />
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">{getItemType(item.type)}</TableCell>
-                    <TableCell className="text-muted-foreground">{item.login?.username || "—"}</TableCell>
-                    {showActions && (
-                      <TableCell className="text-right">
-                        <OpenInBitwardenButton itemId={item.id} />
-                      </TableCell>
-                    )}
-                  </TableRow>
-                ))}
+                {visibleRows}
                 {filteredItems.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={showActions ? 4 : 3}>
+                    <TableCell colSpan={archivedOnly ? 4 : 3}>
                       <div className="flex flex-col items-center gap-3 py-8">
                         <p className="text-muted-foreground">
                           {search.trim() ? "No matching items." : "No items found."}
@@ -314,6 +374,10 @@ export default function VaultPage({ goBack }: Props) {
               </TableBody>
             </Table>
           </div>
+          {selected && (
+            <ItemDetailsDialog item={selected.item} name={selected.name}
+              type={getItemType(selected.item.type)} onClose={() => setSelected(null)} />
+          )}
         </section>
       )}
 
@@ -323,6 +387,8 @@ export default function VaultPage({ goBack }: Props) {
           <DuplicatesPage groups={groups} active={tab === "duplicates"} retry={retry} differences={differences} />
         </div>
       )}
+
+      {tab === "progress" && <ProgressPage />}
 
       {/* Confirm destructive local actions. */}
       <Dialog

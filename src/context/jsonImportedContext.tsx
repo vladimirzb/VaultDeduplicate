@@ -6,16 +6,19 @@ import {
   type ReactNode,
 } from "react";
 import { isValidId, type DecryptedVault } from "@/lib/openInBitwarden";
+import type { JoinResult } from "@/lib/vault/applyJoin";
+import type { JoinSummary } from "@/lib/vault/joinSummary";
 import { countVaultItems, hasUnexportedVaultChanges, indexOriginalItems, recordVaultExport, type VaultState } from "@/lib/vault/vaultState";
 
 // Context shared by the application.
 type JsonImportedContext = {
   originalVault: DecryptedVault | null;
-  originalsById: ReturnType<typeof indexOriginalItems>;
+  originals: ReturnType<typeof indexOriginalItems>;
   canOpenItem: (id: unknown) => boolean;
   decryptedVault: DecryptedVault | null;
   setDecryptedVault: (vault: DecryptedVault | null, isDemo?: boolean) => void;
-  applyVaultChanges: (expectedVault: DecryptedVault, newVault: DecryptedVault) => void;
+  applyVaultChanges: (result: JoinResult, join: JoinSummary) => void;
+  history: VaultState["history"];
   undoChange: () => void;
   resetVault: () => void;
   markVaultExported: (original: DecryptedVault, exportedVault: DecryptedVault) => void;
@@ -37,7 +40,7 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
   const [vaultState, setVaultState] = useState<VaultState | null>(null);
   const [exportInProgress, setExportInProgress] = useState(false);
   const originalVault = vaultState?.original ?? null;
-  const originalsById = useMemo(() => indexOriginalItems(originalVault), [originalVault]);
+  const originals = useMemo(() => indexOriginalItems(originalVault), [originalVault]);
   const decryptedVault = vaultState?.current ?? null;
   const changeCount = vaultState?.history.length ?? 0;
   const hasChanges = changeCount > 0;
@@ -60,7 +63,7 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
   }
 
   // Apply an immutable update and preserve the previous state.
-  function applyVaultChanges(expectedVault: DecryptedVault, newVault: DecryptedVault) {
+  function applyVaultChanges({ expectedVault, newVault }: JoinResult, join: JoinSummary) {
     setVaultState((previousState) => {
       if (
         !previousState ||
@@ -73,7 +76,7 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
       return {
         ...previousState,
         current: newVault,
-        history: [...previousState.history, previousState.current],
+        history: [...previousState.history, { previous: expectedVault, activeBefore: currentCounts.active, join }],
       };
     });
   }
@@ -88,7 +91,7 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
       const { history } = previousState;
       return {
         ...previousState,
-        current: history[history.length - 1],
+        current: history[history.length - 1].previous,
         history: history.slice(0, -1),
       };
     });
@@ -114,12 +117,13 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
       value={{
 
         originalVault,
-        originalsById,
-        canOpenItem: id => !vaultState?.isDemo && isValidId(id) && !!originalsById.get(id.toLowerCase()),
+        originals,
+        canOpenItem: id => !vaultState?.isDemo && isValidId(id) && !!originals.byId.get(id.toLowerCase()),
         decryptedVault,
         setDecryptedVault,
 
         applyVaultChanges,
+        history: vaultState?.history ?? [],
         undoChange,
         resetVault,
         markVaultExported,

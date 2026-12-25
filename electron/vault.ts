@@ -69,12 +69,16 @@ function isNullableInteger(value: unknown): boolean {
   return value == null || (typeof value === "number" && Number.isSafeInteger(value));
 }
 
-function isArchiveDate(value: unknown): boolean {
-  if (value == null) return true;
-  if (typeof value !== "string") return false;
-  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(value);
-  // Date.parse rolls February 30 into March. Check the calendar day before applying the offset.
-  return !!match && Number.isFinite(Date.parse(value)) && new Date(match[1]).toJSON()?.slice(0, 10) === match[1];
+// Require a time zone so a local clock setting cannot change which source is newer.
+export function parseItemDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.(\d+))?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(value);
+  // Check the calendar day before applying the offset. Date.parse rolls February 30 into March.
+  if (!match || new Date(match[1]).toJSON()?.slice(0, 10) !== match[1]) return null;
+  const utc = new Date(value).toJSON();
+  if (!utc || utc.length !== 24) return null;
+  // Sort as UTC text, preserving Bitwarden's fractional digits beyond milliseconds.
+  return utc.slice(0, -1) + (match[2] ?? "").slice(3).replace(/0+$/, "");
 }
 
 export function isEncryptedBitwardenVault(value: unknown): value is BitwardenVault {
@@ -143,7 +147,9 @@ export function vaultStructureError(value: unknown): string | undefined {
   if (value.collections !== undefined && !records(value.collections, isFolder)) return "Invalid shared folder record.";
   for (const [index, item] of value.items.entries()) {
     if (!isVaultItem(item)) return `Invalid record in item ${index + 1}. Check the original Bitwarden export.`;
-    if (!isArchiveDate(item.archivedDate)) return `Invalid archive date in item ${index + 1}. Check the original Bitwarden export.`;
+    if (item.archivedDate != null && parseItemDate(item.archivedDate) === null) {
+      return `Invalid archive date in item ${index + 1}. Check the original Bitwarden export.`;
+    }
   }
 }
 

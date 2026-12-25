@@ -1,0 +1,81 @@
+import { parseItemDate, type VaultItem } from "../openInBitwarden.ts";
+import { additionalData } from "./additionalData.ts";
+import { backupLabel, type CellValue } from "./compareLogins.ts";
+import { parseHttpUrl } from "./findDuplicates.ts";
+import { formatItemDate, getMatchType } from "./joinDuplicates.ts";
+
+const fieldTypes = ["Text", "Hidden", "Boolean", "Linked"];
+
+export function itemDetails(item: VaultItem) {
+  const rows: { name: string; values: CellValue[] }[] = [];
+  function add(name: string, value: CellValue | CellValue[]) {
+    const values = Array.isArray(value) ? value : [value];
+    if (values.length) rows.push({ name, values });
+  }
+  function masked(name: string, detail: unknown) {
+    if (typeof detail === "string" && detail) add(name, { id: name, label: "••••••••", detail });
+  }
+
+  const login = item.type === 1 ? item.login : null;
+  if (login?.username) add("Username", { label: login.username });
+  masked("Password", login?.password);
+  masked("TOTP", login?.totp);
+  const passkeys = login?.fido2Credentials ?? [];
+  add(passkeys.length > 1 ? "Passkeys" : "Passkey", passkeys.map((key, i) => ({
+    id: `passkey-${i}`, label: passkeys.length > 1 ? `Passkey ${i + 1}` : "••••••••", detail: key,
+  })));
+  const urls = login?.uris ?? [];
+  add(urls.length > 1 ? "URLs" : "URL", urls.map(({ uri, match }, i) => {
+    const rule = getMatchType(match ?? null);
+    if (!uri) return { label: `Empty URL · ${rule}` };
+    const host = parseHttpUrl(uri)?.hostname ?? "Other URL";
+    return { label: `${host} · ${rule}`, id: `url-${i}`, detail: `${uri} · ${rule}` };
+  }));
+
+  // Non-login payloads are untyped. Other properties are available in the full item JSON.
+  function fields(record: unknown, labels: Record<string, string>) {
+    if (!record || typeof record !== "object") return;
+    for (const [key, label] of Object.entries(labels)) {
+      masked(label, (record as Record<string, unknown>)[key]);
+    }
+  }
+  if (item.type === 3) fields(item.card, {
+    cardholderName: "Cardholder", brand: "Brand", number: "Card number",
+    expMonth: "Expiry month", expYear: "Expiry year", code: "Security code",
+  });
+  if (item.type === 4) fields(item.identity, {
+    title: "Title", firstName: "First name", middleName: "Middle name", lastName: "Last name",
+    username: "Username", company: "Company", email: "Email", phone: "Phone",
+    address1: "Address", address2: "Address 2", address3: "Address 3", city: "City",
+    state: "State", postalCode: "Postal code", country: "Country", ssn: "SSN",
+    passportNumber: "Passport number", licenseNumber: "License number",
+  });
+  if (item.type === 5) fields(item.sshKey, {
+    keyFingerprint: "Fingerprint", publicKey: "Public key", privateKey: "Private key",
+  });
+
+  masked("Notes", item.notes);
+  add("Custom fields", (item.fields ?? []).map((field, i) => {
+    const type = backupLabel(field) ?? fieldTypes[field.type ?? -1] ?? "Unknown";
+    const detail = [field.name, field.value].filter(Boolean).join(" · ");
+    return { label: `Field ${i + 1} · ${type}`, id: detail ? `field-${i}` : undefined, detail };
+  }));
+  item.passwordHistory?.forEach((entry, i) => {
+    if (entry && typeof entry === "object" && "password" in entry) masked(`Previous password ${i + 1}`, entry.password);
+  });
+  if (item.reprompt === 1) add("Password reprompt", { label: "Required" });
+  if (login?.httpAuthenticationEnabled) add("HTTP authentication", { label: "Enabled" });
+  if (item.favorite) add("Favorite", { label: "Yes" });
+  if (Array.isArray(item.attachments) && item.attachments.length) {
+    add("Attachments", { label: String(item.attachments.length), id: "attachments", detail: item.attachments });
+  }
+  const extra = item.type === 1 && additionalData(item);
+  if (extra) {
+    const detail = Object.fromEntries(extra.fields);
+    if (extra.login.length) detail.login = Object.fromEntries(extra.login);
+    add("Additional data", { label: "Present", id: "extra", detail });
+  }
+  if (item.creationDate != null) add("Created", { label: formatItemDate(parseItemDate(item.creationDate)) });
+  if (item.revisionDate != null) add("Last modified", { label: formatItemDate(parseItemDate(item.revisionDate)) });
+  return rows;
+}

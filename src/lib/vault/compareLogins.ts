@@ -1,6 +1,7 @@
+import { parseItemDate } from "../openInBitwarden.ts";
 import { additionalData } from "./additionalData.ts";
 import { parseHttpUrl, type DuplicateGroup } from "./findDuplicates.ts";
-import { backupPrefix, formatRevision, getRevision, normalizeValue, parseItemDate } from "./joinDuplicates.ts";
+import { backupPrefix, formatItemDate, normalizeValue } from "./joinDuplicates.ts";
 
 export function countLogins(groups: DuplicateGroup[]) {
   let related = 0;
@@ -12,16 +13,18 @@ export function countLogins(groups: DuplicateGroup[]) {
   return { related, protectedCount };
 }
 
-function date(value: unknown) {
-  const time = parseItemDate(value);
-  return time === null ? "—" : new Date(time).toLocaleDateString();
-}
-
 function count(value: unknown) {
   return Array.isArray(value) ? String(value.length) : "—";
 }
 
 export type CellValue = { label: string; id?: string; detail?: unknown };
+
+// The group comparison shows only these labels. Individual item details can reveal the values.
+export function backupLabel(field: { type?: number | null; name?: string | null }) {
+  if (field?.type !== 1) return;
+  if (field.name?.startsWith(backupPrefix.passkey)) return "Passkey backup";
+  if (field.name?.startsWith(backupPrefix.totp)) return "TOTP backup";
+}
 
 type ComparisonRow = {
   name: string;
@@ -51,11 +54,8 @@ function row(
     // Reveal separate URL, custom field and password history records independently.
     const records = Array.isArray(value) ? value : [value];
     return records.map((detail, index) => {
-      // Keep generated backups out of Reveal all, like their native credentials.
-      if (name === "Custom fields" && detail?.type === 1) {
-        if (detail.name?.startsWith(backupPrefix.passkey)) return { label: "Passkey backup" + suffix };
-        if (detail.name?.startsWith(backupPrefix.totp)) return { label: "TOTP backup" + suffix };
-      }
+      const backup = name === "Custom fields" && backupLabel(detail);
+      if (backup) return { label: backup + suffix };
       return {
         label: format(detail, index) + suffix,
         id: detail == null ? undefined : `${name}-${i}-${index}`,
@@ -64,6 +64,12 @@ function row(
     });
   });
   return { name, different: keys.some(key => key !== keys[0]), cells };
+}
+
+// Compare instants across time zones, but distinguish invalid timestamps from missing ones.
+function dateRow(name: string, values: unknown[]) {
+  const dates = values.map(parseItemDate);
+  return row(name, dates.map((date, i) => date ?? values[i]), (_, i) => formatItemDate(dates[i]));
 }
 
 export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boolean) {
@@ -89,8 +95,8 @@ export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boo
     row("Attachments", items.map(item => item.attachments), count, { variants: true }),
     row("Additional data", items.map(additionalData), () => "Present", { variants: true }),
     row("Favorite", items.map(item => item.favorite ?? false), value => value ? "Yes" : "No"),
-    row("Created", items.map(item => item.creationDate), date),
-    row("Last modified", entries.map(getRevision), (_, i) => formatRevision(entries[i])),
+    dateRow("Created", items.map(item => item.creationDate)),
+    dateRow("Last modified", items.map(item => item.revisionDate)),
   ];
   return rows.filter((field): field is ComparisonRow => field !== null && (!onlyDifferences || field.different));
 }

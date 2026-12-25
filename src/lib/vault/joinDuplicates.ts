@@ -1,4 +1,4 @@
-import type { VaultItem, VaultUri } from "@/lib/openInBitwarden";
+import { parseItemDate, type VaultItem, type VaultUri } from "../openInBitwarden.ts";
 
 import { compatibleRecords, unmergedFields } from "./additionalData.ts";
 import {
@@ -31,6 +31,7 @@ export type JoinSource = {
   entry: DuplicateEntry;
   unmergedFields: ReturnType<typeof unmergedFields>;
   detailDifference?: string;
+  differingFields: number;
   totp: "copy" | "identical" | "conflict" | "restricted" | null;
   passkeys: "copy" | "restricted" | null;
   information: string[];
@@ -59,27 +60,8 @@ export type JoinPlan = {
   ignored: DuplicateEntry[];
 };
 
-export function parseItemDate(value: unknown): number | null {
-  if (typeof value !== "string" || !value.trim()) {
-    return null;
-  }
-
-  const date = Date.parse(value);
-
-  return Number.isFinite(date) ? date : null;
-}
-
-// Date.parse normalizes timezone offsets but truncates Bitwarden's sub-millisecond digits.
-// Use a fixed UTC prefix and keep the remaining digits for ordering and ties.
 export function getRevision(entry: DuplicateEntry): string | null {
-  const value = entry.item.revisionDate;
-  const time = parseItemDate(value);
-  if (time === null || !value) return null;
-  // Date.parse accepts partial dates and silently rolls February 30 into March.
-  const day = value.trim().slice(0, 10);
-  if (new Date(day + "T00:00:00Z").toJSON()?.slice(0, 10) !== day) return null;
-  const digits = value.trim().match(/\.(\d+)(?:Z|[+-]\d{2}:?\d{2})?$/i)?.[1] ?? "";
-  return new Date(time).toISOString().slice(0, -1) + digits.slice(3).replace(/0+$/, "");
+  return parseItemDate(entry.item.revisionDate);
 }
 
 // Identify all entries sharing the latest revision.
@@ -109,11 +91,13 @@ const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", time
 const preciseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 export function formatRevision(entry: DuplicateEntry): string {
-  const revision = getRevision(entry);
-  if (revision === null) return "Unknown";
+  return formatItemDate(getRevision(entry));
+}
 
-  const time = new Date(revision + "Z");
-  const fraction = revision.split(".")[1].replace(/0+$/, "");
+export function formatItemDate(utc: string | null): string {
+  if (utc === null) return "Unknown";
+  const time = new Date(utc + "Z");
+  const fraction = utc.split(".")[1].replace(/0+$/, "");
   if (!fraction && time.getSeconds() === 0) return shortDate.format(time);
   return preciseDate.formatToParts(time).map(part =>
     part.type === "second" && fraction ? part.value + "." + fraction : part.value
@@ -370,6 +354,7 @@ function getWarnings(
     entry: sourceEntry,
     unmergedFields: fields,
     detailDifference,
+    differingFields: fieldsDiffer ? source.fields?.length ?? 0 : 0,
     totp,
     passkeys,
     information,
@@ -397,8 +382,9 @@ export function generateJoinPlan(
   remaining.delete(mainIndex);
 
   // A local join never updates the main login in Bitwarden.
-  const mainEntry = mode === "manual" && kept.original && kept.original !== kept.item
-    ? { ...kept, item: kept.original, totpStatus: getTotpStatus(kept.original.login?.totp) }
+  const mainEntry = mode === "manual" && kept.original !== kept.item
+    ? { ...kept, item: kept.original, totpStatus: getTotpStatus(kept.original.login?.totp),
+        hasPasskey: !!kept.original.login?.fido2Credentials?.length }
     : kept;
 
   if (selections.length === 0) {
@@ -443,7 +429,7 @@ export function generateJoinPlan(
     const source = getWarnings(mainEntry, sourceEntry);
     if (areDifferent(mainEntry.item.login?.httpAuthenticationEnabled, sourceEntry.item.login?.httpAuthenticationEnabled)) {
       source.transferBlock = "Different HTTP authentication settings. Keep the URL rules separate.";
-    } else if (mode === "manual" && sourceEntry.original && sourceEntry.original !== sourceEntry.item) {
+    } else if (mode === "manual" && sourceEntry.original !== sourceEntry.item) {
       source.transferBlock = "This source has local changes. Undo them or open a fresh Bitwarden export.";
     }
     if (source.transferBlock) source.warnings.push(source.transferBlock);
@@ -561,7 +547,7 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
     const reasons = blocked.has(source)
       ? [...source.warnings, "A selected URL still requires verification"]
       : removalReasons(source, finalUrls);
-    if (!plan.main.original || !source.entry.original) {
+    if (!plan.main.uniqueId || !source.entry.uniqueId) {
       reasons.push("Missing or duplicate item ID. Verify the entries in Bitwarden.");
     }
     if (source.totp) reasons.push("Contains TOTP");

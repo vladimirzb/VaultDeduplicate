@@ -1,5 +1,5 @@
 import { parse } from "tldts";
-import { indexOriginalItems } from "./vaultState.ts";
+import { indexOriginalItems, originalIndex } from "./vaultState.ts";
 
 import type {
   DecryptedVault,
@@ -19,7 +19,8 @@ export type DuplicateEntry = {
   index: number;
   item: VaultItem;
   displayName: string;
-  original: VaultItem | null | undefined;
+  original: VaultItem;
+  uniqueId: boolean;
   totpStatus: "absent" | "invalid" | "configured";
   hasPasskey: boolean;
 };
@@ -123,38 +124,6 @@ function getCommonText(a: string, b: string): string {
   return a.slice(end - bestLength, end);
 }
 
-// Compare domains that have already been normalized.
-function compareNormalized(
-  a: NormalizedDomain,
-  b: NormalizedDomain
-): DomainMatch | null {
-  if (a.domain === b.domain) {
-    return { type: "same-domain" };
-  }
-
-  // Avoid fuzzy comparisons involving Punycode.
-  if (a.name.startsWith("xn--") || b.name.startsWith("xn--")) {
-    return null;
-  }
-
-  const commonText = getCommonText(a.name, b.name);
-
-  const similarity =
-    commonText.length / Math.min(a.name.length, b.name.length);
-
-  if (
-    commonText.length < MINIMUM_COMMON_CHARACTERS ||
-    similarity < MINIMUM_SIMILARITY
-  ) {
-    return null;
-  }
-
-  return {
-    type: "similar-domain",
-    commonText,
-  };
-}
-
 // Compare passwords without exposing their values.
 function comparePasswords(
   entries: DuplicateEntry[]
@@ -210,19 +179,24 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
     return index;
   }
 
-  // A single link between two components is enough to explain their connection.
-  function connect(a: number, b: number, left: NormalizedDomain, right: NormalizedDomain) {
+  type Representative = NormalizedDomain & { index: number };
+
+  // Only find the longest shared text for links needed to explain the group.
+  function connect(left: Representative, right: Representative) {
+    if (left.index > right.index) [left, right] = [right, left];
+    const a = left.index;
+    const b = right.index;
     const first = root(a);
     const second = root(b);
     if (first === second) return;
-    const domain = compareNormalized(left, right);
-    if (!domain) return;
+    const domain: DomainMatch = left.domain === right.domain
+      ? { type: "same-domain" }
+      : { type: "similar-domain", commonText: getCommonText(left.name, right.name) };
     parent.set(second, first);
     links.push({ a, b, domain });
   }
 
   // Connect exact matches first. Only one representative per domain needs fuzzy matching.
-  type Representative = { index: number; domain: NormalizedDomain };
   const domains = new Map<string, Representative>();
   for (const { index, uris } of entries) {
     for (const uri of uris) {
@@ -234,30 +208,34 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
       }
       if (!domain) continue;
       const first = domains.get(domain.domain);
-      if (first) connect(first.index, index, first.domain, domain);
-      else domains.set(domain.domain, { index, domain });
+      const current = { index, ...domain };
+      if (first) connect(first, current);
+      else domains.set(domain.domain, current);
     }
   }
 
-  // Every qualifying fuzzy pair shares at least one five-character substring.
-  // Check the original similarity threshold once per candidate, even for repeated text.
-  const bySubstring = new Map<string, Representative[]>();
-  for (const current of domains.values()) {
-    const { name } = current.domain;
-    if (name.startsWith("xn--")) continue;
-    const candidates = new Set<Representative>();
-    const substrings = new Set<string>();
-    for (let i = 0; i <= name.length - MINIMUM_COMMON_CHARACTERS; i++) {
-      substrings.add(name.slice(i, i + MINIMUM_COMMON_CHARACTERS));
-    }
-    for (const text of substrings) {
-      const previous = bySubstring.get(text) ?? [];
-      for (const candidate of previous) candidates.add(candidate);
-      previous.push(current);
-      bySubstring.set(text, previous);
-    }
-    for (const other of candidates) {
-      connect(other.index, current.index, other.domain, current.domain);
+  // The shorter name sets the threshold. Index each name at its own minimum,
+  // and check it against all smaller thresholds already seen.
+  function minimumLength({ name }: Representative) {
+    return Math.max(MINIMUM_COMMON_CHARACTERS, Math.ceil(name.length * MINIMUM_SIMILARITY));
+  }
+  const fuzzy = [...domains.values()].filter(({ name }) =>
+    !name.startsWith("xn--") && name.length >= MINIMUM_COMMON_CHARACTERS
+  );
+  fuzzy.sort((a, b) => minimumLength(a) - minimumLength(b));
+  const byLength = new Map<number, Map<string, Representative>>();
+  for (const current of fuzzy) {
+    const { name } = current;
+    const minimum = minimumLength(current);
+    if (!byLength.has(minimum)) byLength.set(minimum, new Map());
+    for (const [size, substrings] of byLength) {
+      for (let i = 0; i <= name.length - size; i++) {
+        const text = name.slice(i, i + size);
+        // Every hit meets the threshold. One representative connects all such names.
+        const previous = substrings.get(text);
+        if (previous) connect(previous, current);
+        else if (size === minimum) substrings.set(text, current);
+      }
     }
   }
 
@@ -280,18 +258,14 @@ export function scanDuplicates(buckets: ScanEntry[][]): ScanGroup[] {
 // Bind results to the exact snapshot checked by the join dialog.
 export function duplicateGroups(vault: DecryptedVault, groups: ScanGroup[], originals = indexOriginalItems(vault)): DuplicateGroup[] {
   return groups.map(({ indexes, matches }) => {
-    // Include ignored entries so a login keeps the same label throughout review.
-    const names = new Map<string, number>();
-    for (const index of indexes) {
-      const { name } = vault.items[index];
-      names.set(name, (names.get(name) ?? 0) + 1);
-    }
     const entries = indexes.map(index => {
       const item = vault.items[index];
+      const position = originalIndex(vault, index);
       return {
         index, item,
-        displayName: names.get(item.name) === 1 ? item.name : `${item.name} · Item ${index + 1}`,
-        original: item.id ? originals.get(item.id.toLowerCase()) : undefined,
+        displayName: originals.displayNames[position],
+        original: originals.items[position],
+        uniqueId: !!item.id && !!originals.byId.get(item.id.toLowerCase()),
         totpStatus: getTotpStatus(item.login?.totp),
         hasPasskey: !!item.login?.fido2Credentials?.length,
       };

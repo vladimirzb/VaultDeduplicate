@@ -119,7 +119,7 @@ To follow a request, select **Try the demo vault** and then **Unlock vault**.
 
 ### Code dependencies
 
-Arrows point from a source file to a runtime dependency. Both vault pages use `searchVault.ts` for filtering, and `CompareJsonDialog.tsx` uses jsdiff's `diffLines()`. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
+Arrows point from a source file to a runtime dependency. **All items** and **Archived** share a table in `VaultPage.tsx` and keep separate searches and page positions. Each search filters the whole list before the table renders up to 200 rows. Opening an item reuses the visible rows. Both views and **Duplicates** use `searchVault.ts` for filtering. `CompareJsonDialog.tsx` uses jsdiff's `diffLines()`. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
 
 ```mermaid
 flowchart TB
@@ -129,6 +129,7 @@ flowchart TB
         Ctx["jsonImportedContext.tsx<br/>Vault state"]
         Vault["VaultPage.tsx<br/>Vault list and deferred duplicate view"]
         Dup["DuplicatesPage.tsx<br/>Duplicate review"]
+        Progress["ProgressPage.tsx<br/>Applied joins"]
         Join["JoinDuplicatesDialog.tsx<br/>Join review"]
         Compare["CompareJsonDialog.tsx<br/>JSON diff"]
         Export["ExportVaultDialog.tsx<br/>Native export request"]
@@ -139,8 +140,9 @@ flowchart TB
         Ctx --> State["vaultState.ts<br/>Export status"]
         App --> Vault & Demo
         Vault -->|First visit| Dup
-        Vault --> Compare & Export
+        Vault --> Progress & Compare & Export
         Dup --> Join
+        Join & Progress --> Diagram["JoinDiagram.tsx<br/>Shared Mermaid view"]
     end
 ```
 
@@ -175,7 +177,7 @@ flowchart TD
     subgraph Detection["findDuplicates.ts · Duplicate detection"]
         Group["Filter active logins with non-blank usernames<br/>Group by exact, case-sensitive username"]
         Normalize["Normalize each distinct URL in eligible groups<br/>tldts JavaScript library · parse()"]
-        Pair["Connect identical domains first<br/>Check similarity for labels sharing five consecutive characters"]
+        Pair["Connect identical domains first<br/>Index shared text by the shorter label’s similarity threshold"]
         Connected["Keep one link for each connection between separate groups<br/>Discard singleton groups"]
         Annotate["Add password status and TOTP/passkey indicators"]
         Group --> Normalize --> Pair --> Connected --> Annotate
@@ -185,7 +187,7 @@ flowchart TD
 ```
 
 - An **exact match** uses the same registrable domain, such as `help.steampowered.com` and `store.steampowered.com`.
-- A **fuzzy match** needs a run of at least five consecutive characters covering at least 35% of the shorter domain label. For example, `steampowered.com` and `steamcommunity.com` share `steam`.
+- A **fuzzy match** needs a run of at least five consecutive characters covering at least 35% of the shorter domain label. For example, `steampowered.com` and `steamcommunity.com` share `steam`. The scanner processes labels in order of increasing minimum match length. Each label checks existing shorter thresholds and adds its own substrings only at its own threshold.
 - **URL normalization** handles HTTP(S) addresses, supported addresses without a scheme and public and private suffixes. It skips IP addresses, embedded credentials and unrecognized suffixes. Fuzzy matching also skips Punycode labels.
 
 Exact matches take priority. For example, 500 logins with the same username and domain need 499 links to connect the group. Storing every matching pair would require 124,750 links. Groups are transitive. If A matches B and B matches C, all three appear together even if A and C have no direct match. Password status is calculated after grouping, not used as the grouping criterion.
@@ -194,19 +196,27 @@ Exact matches take priority. For example, 500 logins with the same username and 
 
 Give each step one accessible title and a short progress indicator. Keep the chosen login visible and identify same-name entries by their item number. Use a single outcome per source and omit empty categories. Put timestamps, field names and other supporting details in keyboard-accessible disclosures when they do not affect a decision.
 
-In **Verify access**, put websites and autofill rules on the left and TOTP and passkey choices or the manual checklist on the right. Stack them in the same order in narrow windows. Put shared warnings beside the affected controls and exceptions beside the specific login or URL. Keep full addresses, match rules, skipped destinations and protection reasons visible. Use text alongside icons and check both themes.
+In **Verify access**, give URLs, TOTP, custom fields and passkeys separate columns in that order. Omit unavailable categories and let the remaining columns use the space. Use two columns in medium windows and one in narrow windows, keeping keyboard navigation in reading order. Manual review pairs URLs with the checklist. Each URL and match rule labels its own verification checkbox.
+
+Put shared warnings beside the affected controls and exceptions beside the specific login or URL. Keep full addresses, match rules, skipped destinations and protection reasons visible. Use text alongside icons and check both themes.
 
 Keep sensitive values masked. Show which keys become active and which are stored as hidden fields. Keep general guidance about revealing and autofilling backup fields in the README. Keep approval for a key's source separate from the final join confirmation. Show the consequences of archiving, removing, or importing before the user commits. When testing a layout change, check keyboard navigation, zoom, long labels, skipped transfers and changes to an approved plan.
 
 ## Manual and automatic joining
 
-Local joins never change Bitwarden. Manual review looks up the main login by its unique ID in the original import, even if an earlier removal shifted its position. A locally edited source stays under review until you undo the change or import a fresh export. Missing or repeated IDs prevent manual archive recommendations. Repeated IDs also disable item links across the session. Check the live entries for attachments and later edits.
+Local joins never change Bitwarden. Manual review uses the main login’s original import position, even if an earlier removal shifted its position in the working copy. A locally edited source stays under review until you undo the change or import a fresh export. Missing or repeated IDs prevent manual archive recommendations. Repeated IDs also disable item links across the session. Check the live entries for attachments and later edits.
 
 The dialog has three steps.
 
 1. **Select** starts with the login to keep. Source checkboxes and their indented website choices build a read-only `JoinPlan` with `generateJoinPlan()`. Changing the kept login clears the selections.
-2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, `prepareAutomaticJoin()` accepts an optional active TOTP source, TOTP backup choices and individual passkey actions keyed by source index and credential index. Clearing a newly selected active TOTP clears dependent TOTP backups. Switching methods clears all key choices.
+2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, `prepareAutomaticJoin()` accepts an optional active TOTP source, TOTP backups, individual passkey actions and a custom field choice per source. Clearing a newly selected active TOTP clears dependent TOTP backups. Switching methods clears key and custom field choices.
 3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears all source approvals and final confirmation. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL and key choices.
+
+The confirmation dialog and **Progress** share [JoinDiagram](../src/components/JoinDiagram.tsx). It loads the bundled [Mermaid flowchart renderer](../src/components/renderJoinDiagram.ts) locally when a diagram opens. [summarizeJoin](../src/lib/vault/joinSummary.ts) takes the same automatic `JoinResult` as the approval controls and keeps display names, outcomes, counts and generated labels. Only the selected join and its current page of up to four sources render. Shared URL labels use the contributors to each added URL. Passkey numbers follow the order within each source, including keys the user left unchanged.
+
+Dashed arrows use the actual `archived` and `removed` lists. Each destination lists only the affected logins on the current page. For removals, the text below the diagram separates source metadata that will disappear from matching data already on the kept login. The join rules block removal when notes, custom fields or password histories differ. The summary stores only their categories and counts.
+
+The group assigns item numbers before pagination so shortened names stay distinct throughout review. Only generated identifiers, numbers and fixed labels enter the diagram syntax. After layout, the renderer inserts login names as plain text and places the same Lucide icons used in the vault beside the corresponding transfer labels. The accessible description includes the full labels. The diagram omits URL values, usernames, field values and credentials. The text review and approvals remain available if rendering fails.
 
 Archiving sets only [`archivedDate`](https://github.com/bitwarden/clients/blob/main/libs/common/src/models/export/cipher.export.ts) on each eligible source, using one UTC timestamp for the preview. Applying the join saves that exact snapshot. **Keep duplicates active** leaves every source untouched. **Remove duplicates from export** omits eligible sources by their original indexes. Archived items count toward the export and import limits. [Bitwarden Archive](https://bitwarden.com/help/managing-items/#archive) requires a paid plan. The app makes no account or subscription checks. [Bitwarden imports](https://bitwarden.com/help/import-data/) create new entries and leave existing online items unchanged.
 
@@ -240,11 +250,11 @@ flowchart TD
 | Different HTTP authentication settings | Skip the URL transfer and keep the source. A broader rule can enable HTTP prompts on other hosts. |
 | Source with TOTP or passkeys | Require separate URL verification. Only copy keys on request and with matching username, organization, collections and password reprompt settings. |
 | Active TOTP | Copy at most one setup string into an empty TOTP slot. An exact match on the kept login can also qualify for source archive or removal with separate approval and all other checks passed. |
-| Optional TOTP backups | Once the active field is filled, append each approved extra setup string verbatim. Skip active and already hidden values. |
+| Optional TOTP backups | Once the active field is filled, append each approved extra setup string verbatim. An exact value match in a hidden TOTP backup enables **Use existing backup**. Reuse requires a separate source archive approval and never authorizes removal. |
 | Active passkey | Copy a single complete record into an empty `login.fido2Credentials` list. Check the passkey username if present. Require a matching [relying party ID](https://www.w3.org/TR/webauthn-3/#relying-party-identifier) on existing HTTPS sites on both logins, excluding Regex and Never rules. Newly added URLs cannot qualify a credential. |
 | Optional passkey backups | Serialize each selected record in full, including unknown properties. Skip exact copies already in hidden fields. Block an individual backup if it lacks a nonblank `credentialId`, `rpId` or `keyValue`, or exceeds the field limit. |
 | Passkey or backup source archive | Require separate approval per login, all passkeys and any TOTP copied as active or backed up, and all other retention checks passed. Reject stale approvals. A passkey source can never be removed. |
-| Different notes or custom fields | Offer an unchecked archive choice per eligible source. Copy its distinct notes and fields only when archived. Keep and Remove never copy these details. Manual review leaves the source active. |
+| Different notes or custom fields | Archive approval copies distinct notes and, by default, new fields. Verify can authorize copying fields while the source stays active or leave them on the source and block archiving. Neither choice authorizes removal. Manual review keeps the source active. |
 | Differences in password history or reprompt settings, attachments, a newer source, or an unknown modification date on either login | Preserve the source for review. |
 | Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |
 | Different folder or favorite status | Explain the difference and keep the main item's settings. |
@@ -252,17 +262,19 @@ flowchart TD
 
 Each backup uses a [hidden field (type 1)](https://github.com/bitwarden/clients/blob/main/libs/common/src/vault/enums/field-type.enum.ts) with a random suffix and a 3,600-byte UTF-8 limit to leave room for [encryption overhead](https://bitwarden.com/help/custom-fields/). The login comparison omits reveal controls and values for generated backups. The JSON comparison masks values by default. Backups use the same encryption as the rest of the export.
 
-An approved archive appends notes after a blank line and copies complete custom field records. Compare field names trimmed and case-insensitively, preserving the original spelling. Check for conflicts against the kept login, key backups and other approved sources. A conflicting or unnamed new field, a field value over 3,600 UTF-8 bytes or combined notes over 7,200 bytes keeps the entire source active. These conservative thresholds leave space for encryption within [Bitwarden’s import limits](https://bitwarden.com/help/import-data/#field-length-limits).
+All field copies require the same URL, credential and source checks as archiving. Stage explicit copies first, then process archives in approval order. **Leave on source only** keeps that source active even if another login supplies identical data. Copy complete field records and compare names trimmed and case-insensitively, preserving the original spelling. Conflicting records under one normalized name block copies using that name in either field order.
+
+A new field without a name or with a value over 3,600 UTF-8 bytes blocks the source transfer. Check each source’s notes against the kept login’s 7,200-byte combined limit. If two sources fit separately but exceed the limit together, the second archive is blocked and its explicitly selected field copies remain. Withdrawing an approval clears any dependent approvals that would require additional transfers. These thresholds leave space for encryption within [Bitwarden’s import limits](https://bitwarden.com/help/import-data/#field-length-limits).
 
 Both modes check the kept login’s existing URL records, including unknown match rules. If the same address has conflicting rules, both previews count the skipped transfer and show its reason. Verifying a website cannot override the conflict.
 
-Both modes check for extra item, login and URL properties before suggesting archive or removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record when all selected copies agree. Revision checks preserve fractional seconds beyond milliseconds and compare instants across timezone offsets.
+Both modes check for extra item, login and URL properties before suggesting archive or removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record when all selected copies agree. Revision checks, item details and archive sorting use the same timestamp parser. It requires a valid calendar date, time and zone, normalizes offsets to UTC and preserves fractional seconds beyond milliseconds. An unknown revision on either login keeps the source active.
 
 Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a website verification checkbox approves only that URL and match-rule pair. Archiving and removal both require separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
 
 ## Vault state and undo
 
-`App.tsx` holds the encrypted input until the vault opens. Closing a vault clears its session from React state. Each session keeps the original snapshot, current working snapshot, undo history and the exact snapshot saved by the last successful export.
+`App.tsx` holds the encrypted input until the vault opens. Closing a vault clears its session from React state. Each session keeps the original snapshot, current working snapshot, undo history and the exact snapshot saved by the last successful export. Each undo entry pairs the previous snapshot and active count with the confirmed join summary. **Progress** reads those entries directly, so later edits and rescans cannot change an earlier diagram. Export saves only the working vault.
 
 ```mermaid
 flowchart TD
@@ -271,7 +283,7 @@ flowchart TD
         Init["setDecryptedVault()<br/>Starts a session with empty history"]
         Original["originalVault<br/>Original decrypted snapshot"]
         Working["decryptedVault<br/>Current decrypted snapshot"]
-        History["Undo history<br/>Previous working snapshots"]
+        History["Undo history<br/>Previous snapshots, counts and join summaries"]
         Saved["lastExportedVault<br/>Snapshot recorded after successful export"]
         Commit["applyVaultChanges()<br/>Accepts a changed candidate for the current snapshot"]
         Init -->|Stores original| Original
@@ -295,7 +307,7 @@ Original and working snapshots initially share an object reference. Joins create
 
 ## JSON comparison
 
-`CompareJsonDialog.tsx` matches entries using object identity or unique Bitwarden IDs, then uses `diffLines()` to compare the full serialized JSON. The original appears on the left, the working version on the right.
+`workingCopy()` tracks original positions for each snapshot outside the exported data. The item lists, join menus, diagrams and JSON summary use the same import numbers when labels collide, including generated passkey options. `CompareJsonDialog.tsx` matches entries by these positions, then uses `diffLines()` to compare the full serialized JSON. The original appears on the left, the working version on the right.
 
 | Highlight | Meaning |
 | --- | --- |
@@ -305,7 +317,9 @@ Original and working snapshots initially share an object reference. Joins create
 
 Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. The comparison is read-only. Both the full diff and **Only changes** render up to 200 rows per page. Original and modified line numbers stay global. Switching pages or filters clears revealed values.
 
-[`useReveal`](../src/components/useReveal.ts) tracks visible fields by identifier. Each expanded duplicate group and the JSON comparison have independent selections. **Reveal all** applies to the fields shown in the current group or JSON page. Select a value again to hide it, or press **Escape** to hide all revealed values. The app also masks them when the window loses focus or the page becomes hidden.
+[`useReveal`](../src/components/useReveal.ts) tracks visible fields by identifier. Each item dialog, expanded duplicate group and JSON page has its own reveal selection. **Reveal all** applies only to that selection's view. Select a value again to hide it, or press **Escape** to hide all revealed values. The app also masks them when the window loses focus or the page becomes hidden.
+
+**All items** and **Archived** open a single [read-only dialog](../src/components/dialogs/ItemDetailsDialog.tsx) for the selected working item. [Item details](../src/lib/vault/itemDetails.ts) gives each credential and key backup an independent reveal control. **Reveal all** includes those values in this dialog. **Reveal JSON** replaces the field list with the selected item's complete JSON, rendered as plain text. Both views use the same masking controls. Hiding the JSON returns to masked fields. The group comparison continues to withhold keys and generated backup values.
 
 ## Import and export
 
