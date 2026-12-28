@@ -54,7 +54,9 @@ test("an existing TOTP backup requires reuse and separate archive approval and n
   const archived = join(saved, { ...reuse, archiveApprovals });
   assert.ok(archived.newVault.items[0] === saved.items[0]);
   assert.ok(archived.newVault.items[1].archivedDate);
-  assert.deepEqual(summarizeJoin(archived).sources, [{ name: "Source", outcome: "archived", transfers: [] }]);
+  assert.deepEqual(summarizeJoin(archived).sources, [
+    { name: "Source", outcome: "archived", transfers: [], reused: ["TOTP uses existing backup"] },
+  ]);
 });
 
 test("reuse rejects stale, non-backup and restricted TOTP matches", () => {

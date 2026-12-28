@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Archive,
@@ -16,7 +16,6 @@ import { formatItemDate } from "@/lib/vault/joinDuplicates";
 import { matchesSearch } from "@/lib/vault/searchVault";
 import { describeItemChange, isArchivedItem, originalIndex } from "@/lib/vault/vaultState";
 
-import DuplicatesPage from "@/pages/DuplicatesPage";
 import ProgressPage from "@/pages/ProgressPage";
 
 import { Button } from "@/components/ui/button";
@@ -42,10 +41,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import CompareJsonDialog from "@/components/dialogs/CompareJsonDialog";
+import VaultJsonDialog from "@/components/dialogs/VaultJsonDialog";
 import ExportVaultDialog from "@/components/dialogs/ExportVaultDialog";
 import ItemDetailsDialog from "@/components/dialogs/ItemDetailsDialog";
 import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
+
+const DuplicatesPage = lazy(() => import("@/pages/DuplicatesPage"));
 
 type Props = {
   goBack: () => void;
@@ -269,9 +270,10 @@ export default function VaultPage({ goBack }: Props) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <VaultJsonDialog />
           {hasChanges && (
             <>
-              <CompareJsonDialog />
+              <VaultJsonDialog compare />
               <Button variant="outline" size="sm" onClick={undoChange}>
                 <Undo2 /> {tab === "progress" && changeCount > 1 ? "Undo latest" : "Undo"}
               </Button>
@@ -384,7 +386,9 @@ export default function VaultPage({ goBack }: Props) {
       {/* Defer scanning until the first visit, then preserve the page across tab switches. */}
       {hasOpenedDuplicates && (
         <div hidden={tab !== "duplicates"}>
-          <DuplicatesPage groups={groups} active={tab === "duplicates"} retry={retry} differences={differences} />
+          <Suspense fallback={<p role="status">Scanning for duplicates…</p>}>
+            <DuplicatesPage groups={groups} active={tab === "duplicates"} retry={retry} differences={differences} />
+          </Suspense>
         </div>
       )}
 

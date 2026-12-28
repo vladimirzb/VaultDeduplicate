@@ -63,7 +63,7 @@ export default function ProgressPage() {
           <p className="text-xs text-muted-foreground">{outcomes}</p>
         </header>
         <div className="p-1.5 md:p-3">
-          <JoinDiagram key={index} join={join} applied />
+          <JoinDiagram key={index} join={join} />
         </div>
       </section>
     </div>

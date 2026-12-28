@@ -15,6 +15,7 @@ export type JoinSummary = {
     name: string;
     outcome: "archived" | "removed" | "active";
     transfers: Transfer[];
+    reused?: string[];
     removal?: { omitted: string[]; matched: string[] };
   }[];
 };
@@ -45,7 +46,7 @@ function removalDetails(main: VaultItem, source: JoinSource) {
 export function summarizeJoin(result: JoinResult): JoinSummary {
   const archived = new Set(result.archived);
   const removed = new Set(result.removed);
-  const totpBackups = new Set(result.totpBackups.filter(key => key.fieldName).map(key => key.source));
+  const totpBackups = new Map(result.totpBackups.filter(key => key.selected).map(key => [key.source, key]));
   const bySource = new Map(result.plan.sources.map(source => [
     source, { unique: 0, shared: 0, keys: [] as PasskeyOption[] },
   ]));
@@ -72,17 +73,28 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
       if (result.totp?.source === source && source.totp === "copy") add("totp", "Active TOTP");
       const active = keys.findIndex(key => key.action === "active");
       if (active >= 0) add("passkey", keys.length === 1 ? "Active passkey" : `Passkey ${active + 1} active`);
-      if (totpBackups.has(source)) add("totp", "TOTP backup");
-      const backups = keys.flatMap((key, i) => key.fieldName ? [i + 1] : []);
+      const reused: string[] = [];
+      const totp = totpBackups.get(source);
+      if (totp?.fieldName) add("totp", "TOTP backup");
+      if (totp?.existing) reused.push("TOTP uses existing backup");
+      const backups: number[] = [];
+      for (const [i, key] of keys.entries()) {
+        if (key.fieldName) backups.push(i + 1);
+        if (!key.reusedBackup) continue;
+        const name = keys.length === 1 ? "Passkey" : `Passkey ${i + 1}`;
+        reused.push(name + (key.reusedBackup === "shared" ? " shares new backup" : " uses existing backup"));
+      }
       if (backups.length > 1) add("passkey", `Passkeys ${backups.join(", ")} backed up`);
       else if (backups.length) add("passkey", keys.length === 1 ? "Passkey backup" : `Passkey ${backups[0]} backup`);
-      if (archived.has(source) && result.archiveChoices.get(source)?.notes) add("notes", "Notes");
+      const order = result.noteOrder.get(source.entry.index);
+      if (order) add("notes", result.noteOrder.size > 1 ? `Notes ${order} of ${result.noteOrder.size}` : "Notes");
       const fields = result.customFields.get(source);
       if (fields && !fields.blocked && (fields.action === "copy" || archived.has(source))) {
         add("fields", fields.count === 1 ? "1 custom field" : `${fields.count} custom fields`);
       }
       return {
         name: source.entry.displayName, outcome, transfers,
+        ...(reused.length > 0 && { reused }),
         ...(outcome === "removed" && { removal: removalDetails(result.plan.main.item, source) }),
       };
     }),

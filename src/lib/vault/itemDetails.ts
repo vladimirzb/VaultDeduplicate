@@ -6,6 +6,14 @@ import { formatItemDate, getMatchType } from "./joinDuplicates.ts";
 
 const fieldTypes = ["Text", "Hidden", "Boolean", "Linked"];
 
+export function customFieldValues(item: VaultItem): CellValue[] {
+  return (item.fields ?? []).map((field, i) => {
+    const type = backupLabel(field) ?? fieldTypes[field.type ?? -1] ?? "Unknown";
+    const detail = [field.name, field.value].filter(Boolean).join(" · ");
+    return { label: `Field ${i + 1} · ${type}`, id: detail ? `field-${i}` : undefined, detail };
+  });
+}
+
 export function itemDetails(item: VaultItem) {
   const rows: { name: string; values: CellValue[] }[] = [];
   function add(name: string, value: CellValue | CellValue[]) {
@@ -55,11 +63,7 @@ export function itemDetails(item: VaultItem) {
   });
 
   masked("Notes", item.notes);
-  add("Custom fields", (item.fields ?? []).map((field, i) => {
-    const type = backupLabel(field) ?? fieldTypes[field.type ?? -1] ?? "Unknown";
-    const detail = [field.name, field.value].filter(Boolean).join(" · ");
-    return { label: `Field ${i + 1} · ${type}`, id: detail ? `field-${i}` : undefined, detail };
-  }));
+  add("Custom fields", customFieldValues(item));
   item.passwordHistory?.forEach((entry, i) => {
     if (entry && typeof entry === "object" && "password" in entry) masked(`Previous password ${i + 1}`, entry.password);
   });

@@ -3,7 +3,7 @@ import { LoginIcons } from "./LoginDetails";
 import { Button } from "@/components/ui/button";
 import type { JoinSummary } from "@/lib/vault/joinSummary";
 
-export default function JoinDiagram({ join, applied = false }: { join: JoinSummary; applied?: boolean }) {
+export default function JoinDiagram({ join }: { join: JoinSummary }) {
   const host = useRef<HTMLDivElement>(null);
   const totp = useRef<SVGSVGElement>(null);
   const passkey = useRef<SVGSVGElement>(null);
@@ -14,24 +14,20 @@ export default function JoinDiagram({ join, applied = false }: { join: JoinSumma
   const sources = useMemo(() => join.sources.slice(start, start + size), [join, start]);
   useLayoutEffect(() => {
     const element = host.current!;
-    const opening = !element.querySelector("svg");
     let cancelled = false;
     element.textContent = "Drawing join diagram…";
     import("./renderJoinDiagram").then(({ renderJoinDiagram }) => {
       if (cancelled) return;
-      renderJoinDiagram(element, join.main, sources, applied, {
+      renderJoinDiagram(element, join.main, sources, {
         totp: totp.current!, passkey: passkey.current!, fields: fields.current!,
       });
-      if (opening && !applied) element.parentElement?.scrollIntoView({ block: "nearest" });
     }).catch(() => {
       if (cancelled) return;
-      element.textContent = applied
-        ? sources.map(({ name, outcome, transfers }) =>
-            `${name} · ${outcome} · ${transfers.map(t => t.label).join(", ") || "Nothing copied"}`).join("\n")
-        : "Diagram unavailable. Review the changes above.";
+      element.textContent = sources.map(({ name, outcome, transfers, reused = [] }) =>
+        `${name} · ${outcome} · ${[...transfers.map(t => t.label), ...reused].join(", ") || "Nothing copied"}`).join("\n");
     });
     return () => { cancelled = true; };
-  }, [join.main, sources, applied]);
+  }, [join.main, sources]);
 
   return (
     <>
@@ -40,7 +36,7 @@ export default function JoinDiagram({ join, applied = false }: { join: JoinSumma
         <LoginIcons.passkey ref={passkey} size={14} aria-hidden="true" />
         <LoginIcons.fields ref={fields} size={14} aria-hidden="true" />
       </div>
-      <div role="region" aria-label={applied ? "Applied join" : "Join preview"} tabIndex={0}
+      <div role="region" aria-label="Applied join" tabIndex={0}
         className="join-diagram [overflow-wrap:anywhere]">
         <div ref={host} className="whitespace-pre-line" />
         {sources.map(({ name, removal }, index) => removal && (removal.omitted.length > 0 || removal.matched.length > 0) && (

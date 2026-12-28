@@ -436,6 +436,27 @@ test("manual review excludes unverified URLs and protects their sources until ev
   assert.equal(verified.urls.length, 2);
 });
 
+test("excluding a shared same-site URL keeps every contributor active in both modes", () => {
+  const vault = createUrlTestVault();
+  vault.items[2].login.uris = structuredClone(vault.items[1].login.uris);
+  const [group] = findDuplicates(vault);
+  const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
+  const plan = generateJoinPlan(group, 0, selected);
+  const excludedUrls = new Set(plan.urlsToAdd.map(getUrlKey));
+  const verified = new Set();
+  assert.equal(prepareManualReview(plan, verified).candidates.length, 2);
+  const manual = prepareManualReview(plan, verified, excludedUrls);
+  assert.equal(manual.urls.length, 0);
+  assert.equal(manual.retained.length, 2);
+  for (const action of ["archive", "remove"]) {
+    const result = prepareAutomaticJoin(vault, group, 0, selected, verified, { action, excludedUrls });
+    assert.equal(result.newVault, vault);
+    assert.equal(result.retained.length, 2);
+    assert.equal(result.omittedUrls[0].reason, "Excluded from this join");
+    assert.ok(summarizeJoin(result).sources.every(s => s.outcome === "active" && !s.transfers.length));
+  }
+});
+
 test("manual instructions use the imported main login even after a partial local join and index shift", () => {
   const vault = createUrlTestVault();
   const [main, source, other] = vault.items;
@@ -719,6 +740,13 @@ test("hidden backups preserve full passkeys and TOTP while archive approval stay
 
   const preview = join();
   assert.deepEqual(preview.passkeys.filter(key => key.fieldName).map(key => key.id), ["1:0", "1:1"]);
+  const [firstSummary, secondSummary] = summarizeJoin(preview).sources;
+  assert.deepEqual(firstSummary.reused, ["Passkey 3 uses existing backup"]);
+  assert.deepEqual(secondSummary.reused, ["Passkey shares new backup"]);
+  assert.deepEqual(firstSummary.transfers.filter(t => t.kind === "passkey"), [
+    { kind: "passkey", label: "Passkeys 1, 2 backed up" },
+  ]);
+  assert.ok(!secondSummary.transfers.some(t => t.kind === "passkey"));
   assert.deepEqual([...preview.archiveChoices.keys()].map(s => s.entry.index), [1, 3]);
   assert.equal(preview.archived.length, 0);
   const kept = preview.newVault.items[0];
@@ -1144,6 +1172,25 @@ test("by default only approved archives append distinct notes and complete custo
   assert.deepEqual(vault, original);
 });
 
+test("the summary follows the order notes are appended even when explicit field copies go first", () => {
+  const vault = createUrlTestVault();
+  const [main, first, second] = vault.items;
+  first.login.uris = second.login.uris = main.login.uris;
+  first.notes = "First";
+  second.notes = "Second";
+  first.fields = [{ name: "Extra", type: 0, value: "Sample" }];
+  const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
+  for (const order of [[1, 2], [2, 1]]) {
+    const result = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(), {
+      fieldActions: new Map([[1, "copy"]]), archiveApprovals: new Set(order),
+    });
+    const appended = order.map(index => vault.items[index].notes).join("\n\n");
+    assert.ok(result.newVault.items[0].notes.endsWith(appended));
+    const labels = summarizeJoin(result).sources.map(s => s.transfers.find(t => t.kind === "notes").label);
+    assert.deepEqual(order.map(index => labels[index - 1]), ["Notes 1 of 2", "Notes 2 of 2"]);
+  }
+});
+
 test("explicit field copies preserve the original, still require archive approval and never authorize removal", () => {
   const vault = createUrlTestVault();
   const [main, source] = vault.items;
@@ -1206,6 +1253,22 @@ test("conflicting fields and oversized combined notes keep the whole source acti
   assert.equal(join().newVault, vault);
   assert.match(join().retained[1].reasons.join(" "), /too long/);
   assert.throws(() => join(2), /archive approval/i);
+});
+
+test("the preview only reports matching credentials for comparable passwords and matching access", () => {
+  const vault = createUrlTestVault();
+  const [main, source] = vault.items;
+  const matches = () => generateJoinPlan(findDuplicates(vault)[0], 0, [{ entryIndex: 1, uriIndexes: [] }])
+    .sources[0].credentialsMatch;
+  assert.equal(matches(), true);
+  source.login.password = "different";
+  assert.equal(matches(), false);
+  source.login.password = main.login.password;
+  source.reprompt = 1;
+  assert.equal(matches(), false);
+  source.reprompt = main.reprompt;
+  source.login.password = main.login.password = "";
+  assert.equal(matches(), false);
 });
 
 test("copying details still requires matching access, preserved URLs, covered keys and all other archive checks", () => {

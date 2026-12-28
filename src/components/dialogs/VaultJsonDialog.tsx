@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import {
+  Braces,
   GitCompare,
   ShieldAlert,
   Trash2,
@@ -30,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 
 type LineType = "unchanged" | "removed" | "added";
+type JsonSide = "original" | "modified" | "vault";
 
 type ItemState =
   | "unchanged"
@@ -103,7 +105,7 @@ function getItemChanges(original: DecryptedVault, modified: DecryptedVault, name
   return { removed, modified: changed, originalStates, modifiedStates };
 }
 
-function serializeComparisonVault(vault: DecryptedVault) {
+function serializeVault(vault: DecryptedVault) {
   const json = JSON.stringify(vault, null, 2);
   const maskedJson = JSON.stringify(
     vault,
@@ -126,15 +128,13 @@ function serializeComparisonVault(vault: DecryptedVault) {
 
 // Identify the name lines of top-level vault items.
 function getNameLines(
-  json: string,
-  states: Map<number, ItemState>
+  lines: string[],
+  states?: Map<number, ItemState>
 ): Map<number, ItemState> {
   const names = new Map<number, ItemState>();
 
   let insideItems = false;
   let itemIndex = -1;
-
-  const lines = json.split("\n");
 
   lines.forEach((line, index) => {
     if (line === '  "items": [') {
@@ -168,7 +168,7 @@ function getNameLines(
     ) {
       names.set(
         index + 1,
-        states.get(itemIndex) ?? "unknown"
+        states?.get(itemIndex) ?? "unknown"
       );
     }
   });
@@ -388,7 +388,7 @@ function ChangesSummary({ changes }: { changes: ItemChanges }) {
 }
 
 function revealId(
-  side: "original" | "modified",
+  side: JsonSide,
   line: JsonLine | null,
   names: Map<number, ItemState>,
   hiddenLines: string[],
@@ -398,7 +398,6 @@ function revealId(
   }
 }
 
-// Display one side of a diff row.
 function JsonCell({
   line,
   hiddenLines,
@@ -409,7 +408,7 @@ function JsonCell({
   line: JsonLine | null;
   hiddenLines: string[];
   reveal: ReturnType<typeof useReveal>;
-  side: "original" | "modified";
+  side: JsonSide;
   names: Map<number, ItemState>;
 }) {
   if (!line) {
@@ -440,7 +439,7 @@ function JsonCell({
   const masked = hiddenLines[line.number - 1] ?? hiddenValue;
 
   return (
-    <td className={`border-r align-top ${style}`}>
+    <td className={`align-top not-last:border-r ${style}`}>
       <div className="flex min-w-0 items-start">
 
         {/* Line number */}
@@ -448,14 +447,13 @@ function JsonCell({
           {line.number}
         </span>
 
-        {/* Change indicator */}
-        <span className="w-5 shrink-0 select-none py-1 text-center">
+        {side !== "vault" && <span className="w-5 shrink-0 select-none py-1 text-center">
           {nameState === "removed"
             ? "-"
             : nameState === "modified"
               ? "~"
               : lineSymbols[line.type]}
-        </span>
+        </span>}
 
         {/* JSON content */}
         <pre
@@ -478,26 +476,31 @@ function JsonCell({
   );
 }
 
-function buildComparison(original: DecryptedVault, modified: DecryptedVault, names: string[]) {
+function buildJsonView(original: DecryptedVault | null, modified: DecryptedVault, names: string[]) {
+  const after = serializeVault(modified);
+  const lines = after.json.split("\n");
+  if (!original) {
+    return { lines, modifiedNames: getNameLines(lines), hiddenModifiedLines: after.hiddenLines };
+  }
+
   const changes = getItemChanges(original, modified, names);
-  const before = serializeComparisonVault(original);
-  const after = serializeComparisonVault(modified);
+  const before = serializeVault(original);
   return {
     changes,
     result: generateDiff(before.json, after.json),
-    originalNames: getNameLines(before.json, changes.originalStates),
-    modifiedNames: getNameLines(after.json, changes.modifiedStates),
+    originalNames: getNameLines(before.json.split("\n"), changes.originalStates),
+    modifiedNames: getNameLines(lines, changes.modifiedStates),
     hiddenOriginalLines: before.hiddenLines,
     hiddenModifiedLines: after.hiddenLines,
   };
 }
 
-// Mounted only while the comparison dialog is open.
-function JsonComparison({
+// Serialize the vault only while the dialog is open.
+function JsonViewer({
   original,
   modified,
 }: {
-  original: DecryptedVault;
+  original: DecryptedVault | null;
   modified: DecryptedVault;
 }) {
   const { originals } = useJsonImported();
@@ -513,32 +516,40 @@ function JsonComparison({
     region.current?.scrollTo(0, 0);
   }
 
-  const {
-    changes, result, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines,
-  } = useMemo(() => buildComparison(original, modified, originals.displayNames), [original, modified, originals]);
+  const view = useMemo(() => buildJsonView(original, modified, originals.displayNames), [original, modified, originals]);
+  const { lines, changes, result, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines } = view;
+  const side = original ? "modified" : "vault";
+  const label = original ? "JSON comparison" : "Vault JSON";
 
   const visibleRows = useMemo(
-    () => getVisibleRows(result?.rows ?? [], onlyChanges, originalNames, modifiedNames),
+    () => result ? getVisibleRows(result.rows, onlyChanges, originalNames, modifiedNames) : [],
     [result, onlyChanges, originalNames, modifiedNames]
   );
 
   const start = page * rowsPerPage;
-  const pageCount = Math.ceil(visibleRows.length / rowsPerPage);
-  const pageRows = useMemo(() => visibleRows.slice(start, start + rowsPerPage), [visibleRows, start]);
+  const pageCount = Math.ceil((lines ?? visibleRows).length / rowsPerPage);
+  const pageRows = useMemo((): (DiffRow | null)[] => {
+    if (!lines) return visibleRows.slice(start, start + rowsPerPage);
+    return lines.slice(start, start + rowsPerPage).map((text, index) => ({
+      original: null,
+      modified: { number: start + index + 1, text, type: "unchanged" },
+      different: false,
+    }));
+  }, [lines, visibleRows, start]);
 
   const ids = useMemo(() => {
     const fields: string[] = [];
     for (const row of pageRows) {
       if (!row) continue;
-      const left = revealId("original", row.original, originalNames, hiddenOriginalLines);
-      const right = revealId("modified", row.modified, modifiedNames, hiddenModifiedLines);
+      const left = originalNames && revealId("original", row.original, originalNames, hiddenOriginalLines);
+      const right = revealId(side, row.modified, modifiedNames, hiddenModifiedLines);
       if (left) fields.push(left);
       if (right) fields.push(right);
     }
     return fields;
-  }, [pageRows, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines]);
+  }, [pageRows, side, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines]);
 
-  if (!result) {
+  if (changes && !result) {
     return (
       <div className="min-h-0 space-y-3 overflow-y-auto">
         <ChangesSummary changes={changes} />
@@ -554,40 +565,44 @@ function JsonComparison({
     );
   }
 
-  const hasDifferences =
-    result.added > 0 ||
-    result.removed > 0;
+  const identical = result && result.added === 0 && result.removed === 0;
+  const visibilityNotice = (
+    <div className="flex items-start gap-2 text-xs text-muted-foreground">
+      <ShieldAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+      <p>
+        {reveal.active
+          ? "Sensitive values are visible. Select a value to hide it or press Escape to hide all."
+          : "Item names are visible. Select a masked line to reveal its value."}
+      </p>
+    </div>
+  );
 
   return (
     <div className="json-comparison flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3 text-xs font-medium tabular-nums">
-          <span className="text-emerald-700 dark:text-emerald-300">+{result.added} lines</span>
-          <span className="text-destructive">−{result.removed} lines</span>
-        </div>
+        {result ? (
+          <div className="flex items-center gap-3 text-xs font-medium tabular-nums">
+            <span className="text-emerald-700 dark:text-emerald-300">+{result.added} lines</span>
+            <span className="text-destructive">−{result.removed} lines</span>
+          </div>
+        ) : visibilityNotice}
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex cursor-pointer items-center gap-2 text-sm">
-            <Checkbox checked={onlyChanges} onCheckedChange={checked => {
-              goToPage(0);
-              setOnlyChanges(checked === true);
-            }} />
-            Only changes
-          </label>
-          {hasDifferences && <RevealAllButton ids={ids} reveal={reveal} paged={pageCount > 1} />}
+          {result && (
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <Checkbox checked={onlyChanges} onCheckedChange={checked => {
+                goToPage(0);
+                setOnlyChanges(checked === true);
+              }} />
+              Only changes
+            </label>
+          )}
+          {!identical && <RevealAllButton ids={ids} reveal={reveal} paged={pageCount > 1} />}
         </div>
       </div>
-
-      <div className="flex shrink-0 items-start gap-2 text-xs text-muted-foreground">
-        <ShieldAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-300" />
-        <p>
-          {reveal.active
-            ? "Sensitive values are visible. Select a value to hide it or press Escape to hide all."
-            : "Item names are visible. Select a masked line to reveal its value."}
-        </p>
-      </div>
+      {result && visibilityNotice}
 
       {pageCount > 1 && (
-        <nav aria-label="JSON comparison pages" className="flex shrink-0 items-center justify-center gap-3">
+        <nav aria-label={`${label} pages`} className="flex shrink-0 items-center justify-center gap-3">
           <Button size="sm" variant="outline" disabled={page === 0} onClick={() => goToPage(page - 1)}>
             Previous page
           </Button>
@@ -600,15 +615,15 @@ function JsonComparison({
 
       {/* Scrolling the summary and diff together keeps the table accessible on short displays. */}
       <div className="min-h-0 flex-1 overflow-auto rounded-lg border" tabIndex={0}
-        ref={region} role="region" aria-label="JSON comparison">
-        <div className="p-2.5">
+        ref={region} role="region" aria-label={label}>
+        {changes && <div className="p-2.5">
           <ChangesSummary changes={changes} />
-        </div>
-        {!hasDifferences ? (
+        </div>}
+        {identical ? (
           <p className="p-5 text-center text-muted-foreground">Both JSON documents are identical.</p>
         ) : (
           <table className="w-full table-fixed border-collapse">
-            <thead className="sticky top-0 z-10">
+            {original && <thead className="sticky top-0 z-10">
               <tr>
                 <th className="w-1/2 border-y border-r bg-muted px-3 py-2 text-left">
                   <p className="font-medium">
@@ -630,7 +645,7 @@ function JsonComparison({
                   </p>
                 </th>
               </tr>
-            </thead>
+            </thead>}
 
             <tbody>
               {pageRows.map((row, index) => {
@@ -652,17 +667,17 @@ function JsonComparison({
                     key={`line-${start + index}`}
                     className="border-b border-border/30"
                   >
-                    <JsonCell
+                    {originalNames && <JsonCell
                       line={row.original}
                       hiddenLines={hiddenOriginalLines}
                       side="original" reveal={reveal}
                       names={originalNames}
-                    />
+                    />}
 
                     <JsonCell
                       line={row.modified}
                       hiddenLines={hiddenModifiedLines}
-                      side="modified" reveal={reveal}
+                      side={side} reveal={reveal}
                       names={modifiedNames}
                     />
                   </tr>
@@ -676,64 +691,45 @@ function JsonComparison({
   );
 }
 
-export default function CompareJsonDialog() {
+export default function VaultJsonDialog({ compare = false }: { compare?: boolean }) {
   const {
     originalVault,
     decryptedVault,
-    hasChanges,
     changeCount,
     newlyArchivedCount,
     removedItemCount,
   } = useJsonImported();
 
-  const [open, setOpen] =
-    useState(false);
-
-  const canCompare =
-    originalVault !== null &&
-    decryptedVault !== null &&
-    hasChanges;
+  const [open, setOpen] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  if (!decryptedVault || !originalVault) return null;
+  const Icon = compare ? GitCompare : Braces;
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={setOpen}
-    >
-      <DialogTrigger
-        render={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!canCompare}
-          />
-        }
-      >
-        <GitCompare className="size-4" />
-
-        Compare JSON
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger render={<Button variant="outline" size="sm" />}>
+        <Icon className="size-4" />
+        {compare ? "Compare JSON" : "View JSON"}
       </DialogTrigger>
 
-      <DialogContent className="json-dialog flex h-[94dvh] w-[97vw] max-w-[97vw] flex-col overflow-hidden sm:max-w-[97vw]">
+      <DialogContent initialFocus={title} className="json-dialog flex h-[94dvh] w-[97vw] max-w-[97vw] flex-col overflow-hidden sm:max-w-[97vw]">
         <DialogHeader className="shrink-0 gap-1 pr-7">
-          <DialogTitle>Compare JSON</DialogTitle>
+          <DialogTitle ref={title} tabIndex={-1} className="outline-none">
+            {compare ? "Compare JSON" : "Vault JSON"}
+          </DialogTitle>
           <DialogDescription className="text-xs">
-            {changeCount} local {changeCount === 1 ? "change" : "changes"}
-            {newlyArchivedCount > 0 && ` · ${newlyArchivedCount} archived`} · {removedItemCount} {removedItemCount === 1 ? "item" : "items"} removed
+            {compare ? <>
+              {changeCount} local {changeCount === 1 ? "change" : "changes"}
+              {newlyArchivedCount > 0 && ` · ${newlyArchivedCount} archived`} · {removedItemCount} {removedItemCount === 1 ? "item" : "items"} removed
+            </> : <>Working copy · {decryptedVault.items.length} {decryptedVault.items.length === 1 ? "item" : "items"}</>}
           </DialogDescription>
         </DialogHeader>
 
-        {open &&
-          originalVault &&
-          decryptedVault && (
-            <JsonComparison
-              original={originalVault}
-              modified={decryptedVault}
-            />
-          )}
+        {open && <JsonViewer original={compare ? originalVault : null} modified={decryptedVault} />}
 
         <DialogFooter>
           <p className="mr-auto self-center text-xs text-muted-foreground">
-            Read-only comparison. No files are modified.
+            Read-only. No files are modified.
           </p>
 
           <DialogClose

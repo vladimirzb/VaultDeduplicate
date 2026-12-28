@@ -6,7 +6,7 @@ Vault Deduplicate uses Electron, React and TypeScript. Run the built-in demo to 
 
 **Try the demo vault** offers [Everyday duplicates](../src/lib/vault/demo.json) and [Multiple passkeys](../src/lib/vault/demo-passkeys.json). Both encrypted samples use the public password (`Vault demo password`) and go through the same validation and decryption as a personal export. Choosing your own file always starts with an empty password field, even if its name matches a sample.
 
-The second sample uses five synthetic passkeys. Keep **Main account** and back up all four source passkeys and the phone’s extra TOTP. Verify the three websites. Approving the laptop and phone archives should leave two active logins and add five hidden custom fields. Check **Archive Travel tablet** to copy its note and two custom fields. After applying the join, the main login should show seven custom fields and the archived tablet should still show two. Undo should restore the four original logins and their counts.
+The second sample uses five synthetic passkeys. Keep **Main account** and back up all four source passkeys and the phone’s extra TOTP. Verify the three websites. Approving the laptop and phone archives should leave two active logins and add five hidden custom fields. Choose **Archive** on *Travel tablet* to copy its note and two custom fields. After applying the join, the main login should show seven custom fields and the archived tablet should still show two. Undo should restore the four original logins and their counts.
 
 ## Development and testing
 
@@ -119,7 +119,7 @@ To follow a request, select **Try the demo vault** and then **Unlock vault**.
 
 ### Code dependencies
 
-Arrows point from a source file to a runtime dependency. **All items** and **Archived** share a table in `VaultPage.tsx` and keep separate searches and page positions. Each search filters the whole list before the table renders up to 200 rows. Opening an item reuses the visible rows. Both views and **Duplicates** use `searchVault.ts` for filtering. `CompareJsonDialog.tsx` uses jsdiff's `diffLines()`. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
+Arrows point from a source file to a runtime dependency. **All items** and **Archived** share a table in `VaultPage.tsx` and keep separate searches and page positions. Each search filters the whole list before the table renders up to 200 rows. Opening an item reuses the visible rows. Both views and **Duplicates** use `searchVault.ts` for filtering. `VaultJsonDialog.tsx` uses jsdiff's `diffLines()` for comparisons. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
 
 ```mermaid
 flowchart TB
@@ -131,7 +131,7 @@ flowchart TB
         Dup["DuplicatesPage.tsx<br/>Duplicate review"]
         Progress["ProgressPage.tsx<br/>Applied joins"]
         Join["JoinDuplicatesDialog.tsx<br/>Join review"]
-        Compare["CompareJsonDialog.tsx<br/>JSON diff"]
+        Compare["VaultJsonDialog.tsx<br/>View and compare JSON"]
         Export["ExportVaultDialog.tsx<br/>Native export request"]
         Demo["demo.json<br/>Encrypted sample export"]
 
@@ -142,7 +142,9 @@ flowchart TB
         Vault -->|First visit| Dup
         Vault --> Progress & Compare & Export
         Dup --> Join
-        Join & Progress --> Diagram["JoinDiagram.tsx<br/>Shared Mermaid view"]
+        Join --> Preview["JoinPreview.tsx<br/>Interactive confirmation"]
+        Progress --> Diagram["JoinDiagram.tsx<br/>Applied join history"]
+        Preview & Diagram --> Renderer["renderJoinDiagram.ts<br/>Local Mermaid layout"]
     end
 ```
 
@@ -158,6 +160,7 @@ flowchart TB
         View --> Find
         View --> Scan["duplicateWorker.ts"] --> Find
         JoinUI --> Apply & Plan
+        JoinUI --> Summary["joinSummary.ts<br/>Transfer labels and outcomes"]
         Apply -->|Regenerates plan| Plan
         Plan -->|Shares public/private suffix parsing| Find
     end
@@ -196,7 +199,13 @@ Exact matches take priority. For example, 500 logins with the same username and 
 
 Give each step one accessible title and a short progress indicator. Keep the chosen login visible and identify same-name entries by their item number. Use a single outcome per source and omit empty categories. Put timestamps, field names and other supporting details in keyboard-accessible disclosures when they do not affect a decision.
 
-In **Verify access**, give URLs, TOTP, custom fields and passkeys separate columns in that order. Omit unavailable categories and let the remaining columns use the space. Use two columns in medium windows and one in narrow windows, keeping keyboard navigation in reading order. Manual review pairs URLs with the checklist. Each URL and match rule labels its own verification checkbox.
+In **Verify access**, group automatic key and custom field choices by source login. List all sources beside the selected login’s comparison with the kept login. Stack the list above the comparison in narrow windows. Keep choices when switching sources and mask sensitive values in **Entry details**.
+
+Keep TOTP and passkey backups separate from the source’s **Custom fields**. Show field comparisons from the join plan and one copy choice for all new fields on that source. Mark **Copy only if archived** as **Recommended** in green when available. If a conflict blocks copying, keep the reason visible even when the field list is collapsed.
+
+In **Compare logins**, show the selected source’s URLs and match rules beside the kept login’s. Each proposed destination has one checkbox shared by its contributing sources. Both the address and the rule label the checkbox. Flag skipped URLs in the source list. Keep the separate URL list for URL-only joins and manual review.
+
+Use green text and a check mark for matches. Compare complete URL records including match rules and additional properties. Compare stored TOTP values and complete passkey records. A shared site alone cannot establish that two keys match.
 
 Put shared warnings beside the affected controls and exceptions beside the specific login or URL. Keep full addresses, match rules, skipped destinations and protection reasons visible. Use text alongside icons and check both themes.
 
@@ -208,35 +217,46 @@ Local joins never change Bitwarden. Manual review uses the main login’s origin
 
 The dialog has three steps.
 
-1. **Select** starts with the login to keep. Source checkboxes and their indented website choices build a read-only `JoinPlan` with `generateJoinPlan()`. Changing the kept login clears the selections.
-2. **Verify** records approvals per URL and match rule. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, `prepareAutomaticJoin()` accepts an optional active TOTP source, TOTP backups, individual passkey actions and a custom field choice per source. Clearing a newly selected active TOTP clears dependent TOTP backups. Switching methods clears key and custom field choices.
-3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears all source approvals and final confirmation. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL and key choices.
+1. **Select** lets the user choose the kept login and source logins. URLs and match rules are read-only here. Changing the kept login clears the selections.
+2. **Verify** is the only step for choosing which URLs to transfer. `generateJoinPlan()` identifies proposed destinations and warnings. Each proposed URL and match rule pair starts selected unless it requires explicit verification. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, `prepareAutomaticJoin()` accepts an optional active TOTP source, TOTP backups, individual passkey actions and a custom field choice per source. Clearing a newly selected active TOTP clears dependent TOTP backups. Switching methods clears key and custom field choices.
+3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears source approvals. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL and key choices.
 
-The confirmation dialog and **Progress** share [JoinDiagram](../src/components/JoinDiagram.tsx). It loads the bundled [Mermaid flowchart renderer](../src/components/renderJoinDiagram.ts) locally when a diagram opens. [summarizeJoin](../src/lib/vault/joinSummary.ts) takes the same automatic `JoinResult` as the approval controls and keeps display names, outcomes, counts and generated labels. Only the selected join and its current page of up to four sources render. Shared URL labels use the contributors to each added URL. Passkey numbers follow the order within each source, including keys the user left unchanged.
+The automatic preview and **Progress** share [summarizeJoin](../src/lib/vault/joinSummary.ts). It reads the same `JoinResult` as the approval controls and keeps display names, outcomes, counts and generated labels. Shared URL labels use the contributors to each added URL. Passkey numbers follow the order within each source, including keys the user left unchanged. The join records note order as it appends distinct notes. It distinguishes new hidden fields from backups already present on the kept login or shared with another selected key.
 
-Dashed arrows use the actual `archived` and `removed` lists. Each destination lists only the affected logins on the current page. For removals, the text below the diagram separates source metadata that will disappear from matching data already on the kept login. The join rules block removal when notes, custom fields or password histories differ. The summary stores only their categories and counts.
+[JoinPreview](../src/components/JoinPreview.tsx) shows all sources in a continuous scroll. Each group of up to four repeats the kept login so arrowheads stay separate and the destination stays close to its sources. Solid arrows show copies. Dashed arrows on the opposite side lead to a list of originals marked for archiving or removal. A source with no transfers can still appear on that list.
 
-The group assigns item numbers before pagination so shortened names stay distinct throughout review. Only generated identifiers, numbers and fixed labels enter the diagram syntax. After layout, the renderer inserts login names as plain text and places the same Lucide icons used in the vault beside the corresponding transfer labels. The accessible description includes the full labels. The diagram omits URL values, usernames, field values and credentials. The text review and approvals remain available if rendering fails.
+The preview sends only generated IDs, card dimensions and connections to the bundled [Mermaid renderer](../src/components/renderJoinDiagram.ts). Each group follows [Mermaid’s React integration](https://mermaid.js.org/config/usage.html). It mounts one diagram, calls `update` when choices or measurements change, and calls `destroy` on unmount. React [measures the cards before paint](https://react.dev/reference/react/useLayoutEffect) and keeps their names, controls, warnings and transfer labels in reading order.
+
+Mermaid’s [extension hooks](https://mermaid.js.org/community/plugin-makers-guide.html) reserve space for the cards with `label.box`, reverse routes to the left-hand destination in `postLayout`, and position the cards and labels in `afterMount`. Invisible links preserve source order and reserve the destination column before the first approval so the controls stay in place. In narrow windows, transfer labels move inside each source card. Below 28 rem of available width or if rendering fails, the cards stack with all controls and warnings intact.
+
+Each protected source that qualifies for archiving or removal starts on **Keep active**. Its own **Archive** or **Remove** button approves that source independently. The destination lists count the originals in each group, and the footer covers the entire join. **Review removal** opens a separate confirmation before a join can exclude any login from the export.
+
+[JoinDiagram](../src/components/JoinDiagram.tsx) uses the same Mermaid renderer for **Progress**. Each page shows up to four sources from the selected join. Dashed arrows show which of those logins were archived or removed. Removal details separate lost source metadata from matching data already on the kept login. Different notes, custom fields or password histories block removal.
+
+The group assigns item numbers before pagination so shortened names stay distinct. Only generated identifiers, numbers and fixed labels enter Mermaid syntax. After layout, the renderer inserts login names as plain text and places Lucide icons beside transfer labels. The accessible description includes full labels. The history diagram omits URL values, usernames, field values and credentials. If rendering fails, **Progress** shows the source names, outcomes and transfers as text.
 
 Archiving sets only [`archivedDate`](https://github.com/bitwarden/clients/blob/main/libs/common/src/models/export/cipher.export.ts) on each eligible source, using one UTC timestamp for the preview. Applying the join saves that exact snapshot. **Keep duplicates active** leaves every source untouched. **Remove duplicates from export** omits eligible sources by their original indexes. Archived items count toward the export and import limits. [Bitwarden Archive](https://bitwarden.com/help/managing-items/#archive) requires a paid plan. The app makes no account or subscription checks. [Bitwarden imports](https://bitwarden.com/help/import-data/) create new entries and leave existing online items unchanged.
 
 ```mermaid
 flowchart TD
-    Selection["JoinDuplicatesDialog.tsx<br/>User selects a main item, source items and URLs"]
+    Selection["JoinDuplicatesDialog.tsx<br/>Choose the kept login and source logins"]
     Plan["joinDuplicates.ts<br/>generateJoinPlan() returns proposed URLs and warnings"]
     Mode{"JoinDuplicatesDialog.tsx<br/>Mode selected by the user"}
-    Scope["Verify each flagged destination<br/>Review match rules, domain and access"]
+    Scope["Verify access<br/>Choose URLs and verify flagged destinations and match rules"]
     Manual["Manual review<br/>Copy eligible and verified URLs"]
     Online["Bitwarden web vault<br/>User edits and tests the entry, then reviews archive candidates"]
     Prepare["applyJoin.ts<br/>prepareAutomaticJoin() builds an immutable candidate"]
-    Preview["JoinDuplicatesDialog.tsx<br/>Shows websites, keys, notes, custom fields and source actions"]
+    Preview["JoinPreview.tsx<br/>Shows transfers, outcomes and source approvals"]
+    Removal["Review removal<br/>Confirm which logins leave the export"]
     Confirm{"Confirmed exact preview,<br/>with changes and current snapshot?"}
     Commit["jsonImportedContext.tsx<br/>applyVaultChanges() checks snapshot identity and records undo"]
     Unchanged["Application state<br/>Working vault stays as-is"]
 
     Selection --> Plan --> Scope --> Mode
     Mode -->|Manual| Manual --> Online
-    Mode -->|Automatic| Prepare --> Preview --> Confirm
+    Mode -->|Automatic| Prepare --> Preview
+    Preview -->|Archive or keep active| Confirm
+    Preview -->|Remove from export| Removal --> Confirm
     Preview -->|Action or approval changes| Prepare
     Confirm -->|Yes| Commit
     Confirm -->|No| Unchanged
@@ -295,8 +315,8 @@ flowchart TD
         Original -->|"resetVault() restores original and clears history"| Working
     end
     Input --> Init
-    Original -->|Original side| Compare["CompareJsonDialog.tsx<br/>Read-only JSON diff"]
-    Working -->|Working side| Compare
+    Original -->|Comparison only| Compare["VaultJsonDialog.tsx<br/>View and compare JSON"]
+    Working -->|Current vault| Compare
     Working -->|Snapshot captured at submit| Export["ExportVaultDialog.tsx<br/>Encrypted export"]
     Export -->|Successful native save| Saved
     Saved -->|Compare against current snapshot| Close["main.tsx<br/>Confirms close when changes are unexported"]
@@ -307,7 +327,9 @@ Original and working snapshots initially share an object reference. Joins create
 
 ## JSON comparison
 
-`workingCopy()` tracks original positions for each snapshot outside the exported data. The item lists, join menus, diagrams and JSON summary use the same import numbers when labels collide, including generated passkey options. `CompareJsonDialog.tsx` matches entries by these positions, then uses `diffLines()` to compare the full serialized JSON. The original appears on the left, the working version on the right.
+**View JSON** opens the working copy from any vault tab. `VaultJsonDialog.tsx` serializes it on demand and skips the diff. Both JSON views are read-only and render up to 200 rows per page.
+
+**Compare JSON** becomes available after a join. `workingCopy()` tracks original positions for each snapshot outside the exported data. The item lists, join menus, diagrams and JSON summary use the same import numbers when labels collide, including generated passkey options. The dialog matches entries by these positions, then uses `diffLines()` to compare the full serialized JSON. The original appears on the left, the working version on the right.
 
 | Highlight | Meaning |
 | --- | --- |
@@ -315,7 +337,7 @@ Original and working snapshots initially share an object reference. Joins create
 | Amber | Modified item names, even when the name itself is unchanged. |
 | Green | Added JSON lines, such as transferred URLs. |
 
-Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. The comparison is read-only. Both the full diff and **Only changes** render up to 200 rows per page. Original and modified line numbers stay global. Switching pages or filters clears revealed values.
+Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. Original and modified line numbers stay global. Switching pages or toggling **Only changes** clears revealed values.
 
 [`useReveal`](../src/components/useReveal.ts) tracks visible fields by identifier. Each item dialog, expanded duplicate group and JSON page has its own reveal selection. **Reveal all** applies only to that selection's view. Select a value again to hide it, or press **Escape** to hide all revealed values. The app also masks them when the window loses focus or the page becomes hidden.
 

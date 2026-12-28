@@ -12,9 +12,8 @@ import {
   backupPrefix,
   passkeyWarning,
   removalReasons,
-  requiresReview,
+  urlOmission,
   getUrls,
-  getUrlKey,
   type JoinPlan,
   type JoinSelection,
   type JoinSource,
@@ -23,6 +22,11 @@ import {
 
 export type DuplicateAction = "archive" | "keep" | "remove";
 export type FieldAction = "archive" | "copy" | "skip";
+
+type FieldComparison = {
+  status: "new" | "matches" | "conflict" | "unavailable";
+  keptIndex?: number;
+};
 
 export type TotpChoice = {
   sourceIndex: number;
@@ -42,6 +46,7 @@ export type PasskeyOption = {
   activeReason?: string;
   backupReason?: string;
   fieldName?: string;
+  reusedBackup?: "existing" | "shared";
 };
 
 export type JoinResult = {
@@ -53,7 +58,8 @@ export type JoinResult = {
   totp?: { source: JoinSource; canArchiveOrRemove: boolean };
   totpBackups: { source: JoinSource; existing: boolean; selected: boolean; fieldName?: string; tooLong: boolean }[];
   passkeys: PasskeyOption[];
-  customFields: Map<JoinSource, { count: number; action: FieldAction; blocked?: string }>;
+  noteOrder: ReadonlyMap<number, number>;
+  customFields: Map<JoinSource, { count: number; action: FieldAction; blocked?: string; comparisons: FieldComparison[] }>;
   archiveChoices: Map<JoinSource, { notes: boolean; fields: number }>;
 
   omittedUrls: JoinPlan["skipped"];
@@ -92,20 +98,27 @@ function appendNotes(notes: VaultItem["notes"], extra: VaultItem["notes"]) {
 }
 
 // Stage the entire source before copying anything. One conflict keeps it active.
-function planFields(item: VaultItem, fields: Map<string, CustomField | null>) {
+function planFields(item: VaultItem, fields: Map<string, CustomField | null>, main: VaultItem) {
   const additions = new Map<string, CustomField>();
-  for (const field of item.fields ?? []) {
+  let blocked: string | undefined;
+  const comparisons = (item.fields ?? []).map<FieldComparison>(field => {
     const name = fieldName(field);
     const existing = additions.get(name) ?? fields.get(name);
     if (existing !== undefined) {
-      if (!existing || !sameCustomField(existing, field)) return "Custom fields with the same name differ";
-      continue;
+      if (existing && sameCustomField(existing, field)) return { status: "matches" };
+      blocked ??= "Custom fields with the same name differ";
+      // A collision can also come from a planned backup or another source.
+      const keptIndex = main.fields?.findIndex(kept => fieldName(kept) === name && !sameCustomField(kept, field)) ?? -1;
+      return keptIndex < 0 ? { status: "conflict" } : { status: "conflict", keptIndex };
     }
-    if (!name) return "A custom field has no name";
-    if (field.value && tooLongForField(field.value)) return "A custom field is too long to copy";
+    if (!name || (field.value && tooLongForField(field.value))) {
+      blocked ??= !name ? "A custom field has no name" : "A custom field is too long to copy";
+      return { status: "unavailable" };
+    }
     additions.set(name, field);
-  }
-  return additions;
+    return { status: "new" };
+  });
+  return { additions, comparisons, blocked };
 }
 
 // Withdrawing a source can leave another approval needing an unapproved copy.
@@ -185,10 +198,25 @@ function activePasskeyBlock(main: VaultItem, source: VaultItem, key: Record<stri
   if (required.some(name => typeof key[name] !== "string" || !key[name].trim())) return "Incomplete passkey data.";
 }
 
+function hasPasskeyData(key: Record<string, unknown>) {
+  return ["credentialId", "rpId", "keyValue"].every(name => typeof key[name] === "string" && key[name].trim());
+}
+
+// Compare the same complete records used to recognize existing backups.
+export function matchingPasskeys(main: VaultItem, source: VaultItem) {
+  const keys = source.login?.fido2Credentials;
+  const kept = main.login?.fido2Credentials;
+  return !!keys?.length && keys.length === kept?.length &&
+    keys.every((key, i) => hasPasskeyData(key) && JSON.stringify(key) === JSON.stringify(kept[i]));
+}
+
 function preparePasskeys(plan: JoinPlan, choices: ReadonlyMap<string, PasskeyChoice>) {
   const options: PasskeyOption[] = [];
   const fields: NonNullable<VaultItem["fields"]> = [];
-  const existing = new Set(plan.main.item.fields?.filter(field => field.type === hiddenFieldType).map(field => field.value));
+  const backups = new Map<string, PasskeyOption["reusedBackup"]>();
+  for (const field of plan.main.item.fields ?? []) {
+    if (field.type === hiddenFieldType && field.value) backups.set(field.value, "existing");
+  }
   const selected = [...choices].find(([, choice]) => choice.action === "active")?.[0];
   const covered = new Set<JoinSource>();
   let active: Record<string, unknown> | undefined;
@@ -201,9 +229,8 @@ function preparePasskeys(plan: JoinPlan, choices: ReadonlyMap<string, PasskeyCho
       const label = source.entry.displayName + (credentials.length > 1 ? ` · Passkey ${index + 1}` : "");
       const choice = choices.get(id);
       const value = JSON.stringify(key);
-      const missing = (name: string) => typeof key[name] !== "string" || !key[name].trim();
       const blocked = source.passkeys === "restricted" ? "Different account, access or password reprompt settings."
-        : ["credentialId", "rpId", "keyValue"].some(missing) ? "Incomplete passkey data." : undefined;
+        : !hasPasskeyData(key) ? "Incomplete passkey data." : undefined;
       const backupReason = blocked ?? (tooLongForField(value) ? "This passkey is too large for a hidden field." : undefined);
       const activeReason = blocked ?? (selected && selected !== id ? "Clear the other active passkey first."
         : activePasskeyBlock(plan.main.item, source.entry.item, key));
@@ -213,11 +240,13 @@ function preparePasskeys(plan: JoinPlan, choices: ReadonlyMap<string, PasskeyCho
         if (activeReason) throw new Error("This passkey cannot be used as the active passkey.");
         active = key;
       } else if (choice.action === "backup" && choice.id && !backupReason) {
-        if (!existing.has(value)) {
+        const reused = backups.get(value);
+        if (reused) option.reusedBackup = reused;
+        else {
           option.fieldName = backupPrefix.passkey + choice.id;
           fields.push({ name: option.fieldName, type: hiddenFieldType, value, linkedId: null });
+          backups.set(value, "shared");
         }
-        existing.add(value);
       } else throw new Error("This passkey backup selection is no longer available.");
       options.push(option);
     }
@@ -236,9 +265,10 @@ export function prepareAutomaticJoin(
   mainIndex: number,
   selections: JoinSelection[],
   verifiedUrls: ReadonlySet<string> = new Set(),
-  { action = "archive", totp: choice, backupSources = new Map(), passkeys = new Map(),
+  { action = "archive", excludedUrls, totp: choice, backupSources = new Map(), passkeys = new Map(),
     fieldActions = new Map(), archiveApprovals = new Set() }: {
     action?: DuplicateAction;
+    excludedUrls?: ReadonlySet<string>;
     totp?: TotpChoice;
     backupSources?: TotpBackups;
     passkeys?: ReadonlyMap<string, PasskeyChoice>;
@@ -288,12 +318,9 @@ export function prepareAutomaticJoin(
 
   // Transfer approved URLs without losing their original properties.
   for (const url of plan.urlsToAdd) {
-    if (requiresReview(url) && !verifiedUrls.has(getUrlKey(url))) {
-      omittedUrls.push({
-        url,
-        reason: "URL requires verification",
-      });
-
+    const reason = urlOmission(url, verifiedUrls, excludedUrls);
+    if (reason) {
+      omittedUrls.push({ url, reason });
       continue;
     }
 
@@ -316,11 +343,11 @@ export function prepareAutomaticJoin(
   const customFields: JoinResult["customFields"] = new Map();
   // Build notes in approval order. A later approval can reuse an earlier paragraph.
   let notes = main.notes;
-  const copiedNotes = new Set<number>();
+  const noteOrder = new Map<number, number>();
   for (const index of archiveApprovals) {
     const next = appendNotes(notes, vault.items[index]?.notes);
     if (next === false) throw new Error("This archive approval is no longer valid.");
-    if (next !== notes) copiedNotes.add(index);
+    if (next !== notes) noteOrder.set(index, noteOrder.size + 1);
     notes = next;
   }
 
@@ -349,15 +376,17 @@ export function prepareAutomaticJoin(
       (source === totpSource && sourceItem.login?.totp === activeKey);
     const blocker = reasons.find(reason => reason !== passkeyWarning && reason !== source.detailDifference);
     const fieldAction = fieldActions.get(index) ?? "archive";
+    const unavailable = () => (sourceItem.fields ?? []).map<FieldComparison>(() => ({ status: "unavailable" }));
     if (blocker || !passkeysCovered || !totpCovered) {
       if (source.differingFields) {
         const blocked = blocker === "Not all URL records have been preserved" ? "Verify this login’s URLs first."
           : blocker ?? "Copy this login’s keys first.";
-        customFields.set(source, { count: source.differingFields, action: fieldAction, blocked });
+        customFields.set(source, { count: source.differingFields, action: fieldAction, blocked, comparisons: unavailable() });
       }
     } else if (source.detailDifference || source.passkeys || backupSources.has(index)) {
+      const { additions, comparisons, blocked } = planFields(sourceItem, fields, main);
       if (fieldAction === "skip") {
-        customFields.set(source, { count: source.differingFields, action: fieldAction });
+        customFields.set(source, { count: source.differingFields, action: fieldAction, comparisons });
         retained.push({ source, reasons: ["Custom fields left on the original login"] });
         continue;
       }
@@ -366,14 +395,16 @@ export function prepareAutomaticJoin(
       const nextNotes = archive ? notes : appendNotes(notes, sourceItem.notes);
       // Another archive filling the notes must not cancel a valid field copy from Verify.
       const canCopyFields = nextNotes !== false || (explicitCopy && appendNotes(main.notes, sourceItem.notes) !== false);
-      const additions = canCopyFields ? planFields(sourceItem, fields) : noteLimit;
-      if (typeof additions === "string") {
-        if (source.differingFields) customFields.set(source, { count: source.differingFields, action: fieldAction, blocked: additions });
-        retained.push({ source, reasons: [additions] });
+      const reason = canCopyFields ? blocked : noteLimit;
+      if (reason) {
+        if (source.differingFields) customFields.set(source, {
+          count: source.differingFields, action: fieldAction, blocked: reason, comparisons: canCopyFields ? comparisons : unavailable(),
+        });
+        retained.push({ source, reasons: [reason] });
         continue;
       }
       const count = additions.size;
-      if (count) customFields.set(source, { count, action: fieldAction });
+      if (count) customFields.set(source, { count, action: fieldAction, comparisons });
       if (explicitCopy || archive) {
         for (const [name, field] of additions) {
           fields.set(name, field);
@@ -385,7 +416,7 @@ export function prepareAutomaticJoin(
         continue;
       }
       archiveChoices.set(source, {
-        notes: archive ? copiedNotes.has(index) : nextNotes !== notes,
+        notes: archive ? noteOrder.has(index) : nextNotes !== notes,
         fields: explicitCopy ? 0 : count,
       });
       if (archive) {
@@ -447,6 +478,7 @@ export function prepareAutomaticJoin(
     totp: totpSource && { source: totpSource, canArchiveOrRemove },
     totpBackups,
     passkeys: passkeyPlan.options,
+    noteOrder,
     customFields,
     archiveChoices,
     omittedUrls,

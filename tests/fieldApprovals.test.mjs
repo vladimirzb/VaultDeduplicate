@@ -18,6 +18,44 @@ function planner(...items) {
     { fieldActions: new Map(actions), archiveApprovals: new Set(approvals) });
 }
 
+test("field comparisons follow the copy plan without revealing field names or values", () => {
+  const existing = field("Existing");
+  const extra = field("New");
+  const join = planner({ fields: [existing] }, { fields: [extra, { ...existing }, { ...extra }] });
+  for (const action of ["archive", "copy", "skip"]) {
+    const result = join([1], [[1, action]]);
+    const choice = result.customFields.get(result.plan.sources[0]);
+    assert.equal(choice.blocked, undefined);
+    assert.deepEqual(choice.comparisons, [{ status: "new" }, { status: "matches" }, { status: "matches" }]);
+    assert.equal(result.newVault.items[0].fields.length, action === "copy" ? 2 : 1);
+  }
+});
+
+test("one conflict blocks all fields and identifies only real kept counterparts", () => {
+  const join = planner({ fields: [field("Existing"), field("Region")] }, { fields: [field("Office")] },
+    { fields: [field(" region "), field("Office", "different"), field("New"), field("Existing")] });
+  const result = join([1, 2], [[1, "copy"]]);
+  const choice = result.customFields.get(result.plan.sources[1]);
+  assert.match(choice.blocked, /same name/);
+  assert.deepEqual(choice.comparisons, [
+    { status: "conflict", keptIndex: 1 }, { status: "conflict" }, { status: "new" }, { status: "matches" },
+  ]);
+  assert.equal(result.newVault.items[0].fields.length, 3);
+  assert.equal(result.archiveChoices.has(result.plan.sources[1]), false);
+});
+
+test("blocked sources and invalid fields never offer a copy", () => {
+  const join = planner({}, { fields: [field("Extra")], reprompt: 1 },
+    { fields: [field(""), field("Too long", "x".repeat(3601))] });
+  const result = join([1, 2], [[1, "copy"], [2, "copy"]]);
+  for (const source of result.plan.sources) {
+    const choice = result.customFields.get(source);
+    assert.ok(choice.blocked);
+    assert.deepEqual(choice.comparisons, source.entry.item.fields.map(() => ({ status: "unavailable" })));
+  }
+  assert.equal(result.newVault, result.expectedVault);
+});
+
 test("leaving fields on the source prevents archive even when another login copies them", () => {
   const join = planner({}, { fields: [field("Shared")] }, { fields: [field("Shared")] });
   const skip = [[1, "skip"]];

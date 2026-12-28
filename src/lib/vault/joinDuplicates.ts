@@ -29,6 +29,7 @@ export const backupPrefix = { passkey: "Passkey backup · ", totp: "TOTP backup 
 
 export type JoinSource = {
   entry: DuplicateEntry;
+  credentialsMatch: boolean;
   unmergedFields: ReturnType<typeof unmergedFields>;
   detailDifference?: string;
   differingFields: number;
@@ -50,6 +51,12 @@ export type JoinUrl = {
 
 export function requiresReview(url: JoinUrl) {
   return url.warnings.length > 0;
+}
+
+export function urlOmission(url: JoinUrl, verified: ReadonlySet<string>, excluded?: ReadonlySet<string>) {
+  const key = getUrlKey(url);
+  if (excluded?.has(key)) return "Excluded from this join";
+  if (requiresReview(url) && !verified.has(key)) return "URL requires verification";
 }
 
 export type JoinPlan = {
@@ -255,15 +262,10 @@ function getWarnings(
   const mainPassword = main.login?.password;
   const sourcePassword = source.login?.password;
 
-  if (
-    typeof mainPassword !== "string" ||
-    typeof sourcePassword !== "string" ||
-    mainPassword === "" ||
-    sourcePassword === ""
-  ) {
-    addSecurityWarning(
-      "Password comparison unavailable"
-    );
+  const comparable = typeof mainPassword === "string" && mainPassword !== "" &&
+    typeof sourcePassword === "string" && sourcePassword !== "";
+  if (!comparable) {
+    addSecurityWarning("Password comparison unavailable");
   } else if (mainPassword !== sourcePassword) {
     addSecurityWarning("Different password");
   }
@@ -352,6 +354,7 @@ function getWarnings(
 
   return {
     entry: sourceEntry,
+    credentialsMatch: comparable && mainPassword === sourcePassword && !restrictKeys,
     unmergedFields: fields,
     detailDifference,
     differingFields: fieldsDiffer ? source.fields?.length ?? 0 : 0,
@@ -517,22 +520,25 @@ export function generateJoinPlan(
   };
 }
 
+export function matchesUrl(url: JoinUri, record: VaultUri) {
+  return record.uri === url.uri && (record.match ?? null) === url.match && compatibleRecords(record, url.record);
+}
+
 // Both join modes must account for every complete source URL before suggesting removal.
 export function removalReasons(source: JoinSource, finalUrls: VaultUri[]) {
   const reasons = [...source.warnings];
-  const preserved = getUrls(source.entry.item).every(url => finalUrls.some(final =>
-    final.uri === url.uri && (final.match ?? null) === url.match && compatibleRecords(final, url.record)
-  ));
+  const preserved = getUrls(source.entry.item).every(url => finalUrls.some(final => matchesUrl(url, final)));
   if (!preserved) reasons.push("Not all URL records have been preserved");
   return reasons;
 }
 
 // Manual instructions must never suggest removing a source with an unverified URL.
-export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string>) {
+export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string>, excluded?: ReadonlySet<string>) {
   const urls: JoinUrl[] = [];
-  const pending: JoinUrl[] = [];
+  const skipped = [...plan.skipped];
   for (const url of plan.urlsToAdd) {
-    if (requiresReview(url) && !verified.has(getUrlKey(url))) pending.push(url);
+    const reason = urlOmission(url, verified, excluded);
+    if (reason) skipped.push({ url, reason });
     else urls.push(url);
   }
   // A manual transfer only copies the address and its match rule.
@@ -540,13 +546,10 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
     ...getUrls(plan.main.item).map(url => url.record),
     ...urls.map(({ uri, match }) => ({ uri, match })),
   ];
-  const blocked = new Set(pending.flatMap(url => [...url.sources]));
   const retained: { source: JoinSource; reasons: string[] }[] = [];
   const candidates: JoinSource[] = [];
   for (const source of plan.sources) {
-    const reasons = blocked.has(source)
-      ? [...source.warnings, "A selected URL still requires verification"]
-      : removalReasons(source, finalUrls);
+    const reasons = removalReasons(source, finalUrls);
     if (!plan.main.uniqueId || !source.entry.uniqueId) {
       reasons.push("Missing or duplicate item ID. Verify the entries in Bitwarden.");
     }
@@ -554,9 +557,5 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
     if (reasons.length) retained.push({ source, reasons });
     else candidates.push(source);
   }
-  return {
-    urls,
-    skipped: [...plan.skipped, ...pending.map(url => ({ url, reason: "URL requires verification" }))],
-    retained, candidates,
-  };
+  return { urls, skipped, retained, candidates };
 }

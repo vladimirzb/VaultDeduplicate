@@ -4,8 +4,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { useReveal } from "@/components/useReveal";
 import type { CellValue } from "@/lib/vault/compareLogins";
 
-export default function FieldValues({ values, name, login, reveal }: {
-  values: CellValue[]; name: string; login: string; reveal: ReturnType<typeof useReveal>;
+export default function FieldValues({ values, name, login, reveal, entryNumber }: {
+  values: CellValue[]; name: string; login: string; reveal: ReturnType<typeof useReveal>; entryNumber?: number;
 }) {
   return values.map(({ label, detail, id }, i) => {
     if (!id) {
@@ -13,7 +13,8 @@ export default function FieldValues({ values, name, login, reveal }: {
       return <div key={i} className={protectedField ? "text-amber-800 dark:text-amber-300" : undefined}>{label}</div>;
     }
     const visible = reveal.visible.has(id);
-    const description = `${name.toLowerCase()} for ${login}${values.length > 1 ? `, entry ${i + 1}` : ""}`;
+    const number = entryNumber ?? (values.length > 1 ? i + 1 : undefined);
+    const description = `${name.toLowerCase()} for ${login}${number ? `, entry ${number}` : ""}`;
     return (
       <div className="flex items-start gap-1" key={id}>
         <span className={name === "Custom fields" && !visible ? "whitespace-nowrap py-1" : "min-w-0 whitespace-pre-wrap py-1"}>
