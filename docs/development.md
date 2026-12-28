@@ -217,7 +217,7 @@ Local joins never change Bitwarden. Manual review uses the main login’s origin
 
 The dialog has three steps.
 
-1. **Select** lets the user choose the kept login and source logins. URLs and match rules are read-only here. Changing the kept login clears the selections.
+1. **Select** shows all logins together in **Choose logins to join**. Each row starts on **Ignore**. Users can choose in any order. **Review join** requires exactly one **Keep** and at least one **Join**. Choosing a new **Keep** returns the previous one to **Ignore** and preserves all other **Join** choices. URLs and match rules are read-only here.
 2. **Verify** is the only step for choosing which URLs to transfer. `generateJoinPlan()` identifies proposed destinations and warnings. Each proposed URL and match rule pair starts selected unless it requires explicit verification. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, `prepareAutomaticJoin()` accepts an optional active TOTP source, TOTP backups, individual passkey actions and a custom field choice per source. Clearing a newly selected active TOTP clears dependent TOTP backups. Switching methods clears key and custom field choices.
 3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears source approvals. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL and key choices.
 

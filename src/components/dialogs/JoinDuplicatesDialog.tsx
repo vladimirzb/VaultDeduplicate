@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Copy, Link2, LockKeyhole, Merge, ShieldCheck, UserCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Copy, Link2, LockKeyhole, Merge, ShieldCheck, UserCheck } from "lucide-react";
 
 import VerifyLogin, { EntryDetails, type KeyAction } from "@/components/VerifyLogin";
 import { SkippedUrls, UrlDetails, VerifyUrls } from "@/components/JoinUrls";
@@ -9,24 +9,30 @@ import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetail
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
 import { prepareAutomaticJoin, withdrawArchiveApproval, type DuplicateAction, type FieldAction, type JoinResult, type PasskeyChoice, type TotpChoice } from "@/lib/vault/applyJoin";
 import { parseHttpUrl, type DuplicateEntry, type DuplicateGroup } from "@/lib/vault/findDuplicates";
 import { summarizeJoin, type JoinSummary } from "@/lib/vault/joinSummary";
-import { countVaultItems, describeItemChange } from "@/lib/vault/vaultState";
+import { compactLoginName, countVaultItems, describeItemChange } from "@/lib/vault/vaultState";
 import {
   formatRevision, generateJoinPlan, getMatchType, getRecentItems, getRevision,
   getUrlKey, getUrls, passkeyWarning, prepareManualReview, type JoinPlan, type JoinSource,
 } from "@/lib/vault/joinDuplicates";
 
 const steps = ["Select", "Verify", "Confirm"] as const;
+const loginActions = [
+  { value: "Keep", selected: "bg-primary text-primary-foreground" },
+  { value: "Join", selected: "bg-primary/15 text-primary" },
+  { value: "Ignore", selected: "bg-card text-foreground shadow-xs" },
+] as const;
+type LoginAction = typeof loginActions[number]["value"];
 type Step = typeof steps[number];
 type Mode = "manual" | "automatic";
 
@@ -96,45 +102,48 @@ function LoginUrls({ entry, collapsed }: { entry: DuplicateEntry; collapsed?: bo
   );
 }
 
-function SelectLogin({ entry, latest, choosingMain, selected, source, choose }: {
+function SelectLogin({ entry, latest, action, warning, source, choose }: {
   entry: DuplicateEntry;
   latest: boolean;
-  choosingMain: boolean;
-  selected: boolean;
+  action: LoginAction;
+  warning?: string;
   source?: JoinSource;
-  choose: (action: "Keep" | "Join" | "Ignore") => void;
+  choose: (action: LoginAction) => void;
 }) {
   const warnings = source?.warnings.filter(reason => reason !== passkeyWarning && reason !== source.detailDifference) ?? [];
   return (
     <section aria-label={entry.displayName} className="space-y-1.5 py-3.5">
-      {choosingMain ? (
-        <div className="flex items-center justify-between gap-3">
+      <div className="grid items-center gap-2 @min-[36rem]:grid-cols-[minmax(0,1fr)_auto] @min-[36rem]:gap-6">
+        <div className="min-w-0 space-y-1.5">
           <Login entry={entry} latest={latest} />
-          <Button variant="outline" size="sm" aria-label={`Keep ${entry.displayName}`} onClick={() => choose("Keep")}>
-            Keep
-          </Button>
+          <LoginUrls entry={entry} collapsed />
         </div>
-      ) : (
-        <Label className="cursor-pointer items-start leading-5 font-normal">
-          <Checkbox className="mt-0.5" checked={selected} aria-label={`Join ${entry.displayName}`}
-            onCheckedChange={checked => choose(checked === true ? "Join" : "Ignore")} />
-          <Login entry={entry} latest={latest} />
-        </Label>
-      )}
-      <div className={choosingMain ? undefined : "space-y-1 pl-6"}>
-        <LoginUrls entry={entry} collapsed={!choosingMain} />
-        {source && <>
-          {warnings.length > 0 ? (
-            <Warnings reasons={[...warnings, "This login stays active"]} source={source} />
-          ) : (source.detailDifference || source.passkeys) && (
-            <p className="text-xs text-muted-foreground">
-              {source.detailDifference && `${source.detailDifference}. `}
-              {source.passkeys ? "Stays active unless you copy all keys and approve archiving." : "Review before archiving."}
-            </p>
-          )}
-          {source.information.length > 0 && <p className="text-xs text-muted-foreground">{source.information.join(" · ")}</p>}
-        </>}
+        <RadioGroup aria-label={`Action for ${entry.displayName}`} value={action} onValueChange={choose}
+          className="grid-cols-3 gap-0.5 rounded-lg bg-muted p-1 @min-[36rem]:w-56">
+          {loginActions.map(({ value, selected }) => (
+            <Label key={value} className={`relative h-7 justify-center gap-1 rounded-md text-[13px] has-focus-visible:ring-2 has-focus-visible:ring-ring ${
+              action === value ? selected : "text-muted-foreground hover:text-foreground"
+            }`}>
+              <RadioGroupItem value={value} aria-label={`${value} ${entry.displayName}`}
+                className="absolute inset-0 size-full cursor-pointer opacity-0 after:hidden" />
+              {action === value && <Check className="size-3.5" aria-hidden="true" />}
+              {value}
+            </Label>
+          ))}
+        </RadioGroup>
       </div>
+      {warning && <Warnings reasons={[warning]} />}
+      {source && <>
+        {warnings.length > 0 ? (
+          <Warnings reasons={[...warnings, "This login stays active"]} source={source} />
+        ) : (source.detailDifference || source.passkeys) && (
+          <p className="text-xs text-muted-foreground">
+            {source.detailDifference && `${source.detailDifference}. `}
+            {source.passkeys ? "Stays active unless you copy all keys and approve archiving." : "Review before archiving."}
+          </p>
+        )}
+        {source.information.length > 0 && <p className="text-xs text-muted-foreground">{source.information.join(" · ")}</p>}
+      </>}
     </section>
   );
 }
@@ -439,13 +448,9 @@ function JoinFlow({ group, vault, close }: {
   }, [current, vault, currentCounts, group, main, selections, verified, excludedUrls, selecting, isAutomatic, action, totpChoice,
     backupSources, passkeys, fieldActions, archiveApprovals]);
 
-  function changeMain(entry?: DuplicateEntry) {
-    setMain(entry);
-    setSelections(new Set());
-  }
-
-  function choose(entry: DuplicateEntry, action: "Keep" | "Join" | "Ignore") {
-    if (action === "Keep") return changeMain(entry);
+  function choose(entry: DuplicateEntry, action: LoginAction) {
+    if (action === "Keep") setMain(entry);
+    else if (entry === main) setMain(undefined);
     setSelections(updateSet(selections, entry, action === "Join"));
   }
 
@@ -526,10 +531,13 @@ function JoinFlow({ group, vault, close }: {
     close();
   }
 
-  const title = selecting ? (main ? "Choose logins to join" : "Choose the login to keep")
+  const title = selecting ? "Choose logins to join"
     : step === "Verify" ? "Verify access"
     : isAutomatic ? "Confirm local join" : "Review manual join";
   const kept = plan?.main ?? main;
+  const keptWarning = !kept ? undefined
+    : getRevision(kept) === null ? "The main login’s modification date is unknown."
+    : latest.size > 0 && !latest.has(kept.index) ? "Another login is newer. Check which credentials to keep." : undefined;
   const backups = automatic ? [...automatic.totpBackups, ...automatic.passkeys].filter(option => option.fieldName).length : 0;
 
   return (
@@ -537,20 +545,32 @@ function JoinFlow({ group, vault, close }: {
       <StepHeader step={step} title={title} />
       <div key={title} className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [overflow-wrap:anywhere] sm:px-6">
         {error && <p role="alert" className="py-4 text-destructive">{error}</p>}
-        {current && (
+        {current && selecting && (
+          <div className="divide-y">
+            <p className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-3 text-muted-foreground">
+              <bdi>{group.username}</bdi>
+              <span className="text-[13px]">Keep one login and join at least one other.</span>
+            </p>
+            {group.entries.map(entry => (
+              <SelectLogin key={entry.index} entry={entry} latest={isLatest(entry)}
+                action={entry === main ? "Keep" : selections.has(entry) ? "Join" : "Ignore"}
+                warning={entry === main ? keptWarning : undefined} source={selectedSources?.get(entry)}
+                choose={action => choose(entry, action)} />
+            ))}
+          </div>
+        )}
+        {current && !selecting && kept && (
           <div className={confirming ? "space-y-2 pt-3 empty:hidden" : "space-y-2 border-b py-4"}>
             {!confirming && (
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 basis-48 space-y-1">
-                  {kept && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
-                        {step === "Confirm" && mode === "manual" ? "Edit in Bitwarden" : <><UserCheck className="size-3.5" /> Keeping</>}
-                      </span>
-                      <strong className="font-semibold">{kept.displayName}</strong>
-                      <LoginIndicators item={kept.item} latest={selecting && isLatest(kept)} />
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+                      {step === "Confirm" ? "Edit in Bitwarden" : <><UserCheck className="size-3.5" /> Keeping</>}
+                    </span>
+                    <strong className="font-semibold">{kept.displayName}</strong>
+                    <LoginIndicators item={kept.item} />
+                  </div>
                   {byLogin && plan ? (
                     <EntryDetails key={reviewSource} entry={plan.main} kept />
                   ) : step === "Verify" && plan ? (
@@ -571,50 +591,26 @@ function JoinFlow({ group, vault, close }: {
                       {group.username}{step === "Confirm" && !isAutomatic && " · Your local copy stays unchanged."}
                     </div>
                   )}
-                  {selecting && kept && (
-                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                      <LoginUrls entry={kept} collapsed />
-                      <span>· <span className="sr-only">Modified </span>{formatRevision(kept)}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+                  {step === "Verify" && (
+                    <div className="inline-flex gap-0.5 rounded-lg bg-muted p-1" role="group" aria-label="Join method">
+                      {(["automatic", "manual"] as const).map(value => (
+                        <Button key={value} aria-pressed={mode === value} size="sm"
+                          variant={mode === value ? "default" : "ghost"} onClick={() => changeMode(value)}>
+                          {value === "manual" ? "Manual" : "Automatic"}<span className="sr-only"> join</span>
+                        </Button>
+                      ))}
                     </div>
                   )}
+                  <OpenInBitwardenButton itemId={kept.item.id} />
                 </div>
-                {selecting && main && (
-                  <Button variant="outline" aria-label="Change login to keep" onClick={() => changeMain()}>Change</Button>
-                )}
-                {!selecting && kept && (
-                  <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
-                    {step === "Verify" && (
-                      <div className="inline-flex gap-0.5 rounded-lg bg-muted p-1" role="group" aria-label="Join method">
-                        {(["automatic", "manual"] as const).map(value => (
-                          <Button key={value} aria-pressed={mode === value} size="sm"
-                            variant={mode === value ? "default" : "ghost"} onClick={() => changeMode(value)}>
-                            {value === "manual" ? "Manual" : "Automatic"}<span className="sr-only"> join</span>
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                    <OpenInBitwardenButton itemId={kept.item.id} />
-                  </div>
-                )}
               </div>
             )}
-            {kept && getRevision(kept) === null && <Warnings reasons={["The main login’s modification date is unknown."]} />}
+            {keptWarning && <Warnings reasons={[keptWarning]} />}
             {main && plan && plan.main.item !== main.item && (
               <Warnings reasons={["Manual review uses the main login from the original export. Local changes have not been applied to Bitwarden."]} />
             )}
-            {kept && latest.size > 0 && !latest.has(kept.index) && getRevision(kept) !== null && (
-              <Warnings reasons={["Another login is newer. Check which credentials to keep."]} />
-            )}
-          </div>
-        )}
-
-        {current && selecting && (
-          <div className="divide-y">
-            {group.entries.map(entry => entry !== main && (
-              <SelectLogin key={entry.index} entry={entry} choosingMain={!main} latest={isLatest(entry)}
-                selected={selections.has(entry)} source={selectedSources?.get(entry)}
-                choose={action => choose(entry, action)} />
-            ))}
           </div>
         )}
         {step === "Verify" && plan && (
@@ -656,8 +652,11 @@ function JoinFlow({ group, vault, close }: {
 
       <footer className="join-footer">
         <div role="status" aria-atomic="true" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
-          {selecting && main && (
-            <span>{selections.size} joining · {group.entries.length - selections.size - 1} ignored</span>
+          {selecting && (
+            <span className="[overflow-wrap:anywhere]">
+              {main && <>Keeping <strong><bdi>{compactLoginName(main.displayName)}</bdi></strong> · </>}
+              {selections.size} joining · {group.entries.length - selections.size - (main ? 1 : 0)} ignored
+            </span>
           )}
           {step === "Verify" && review && (
             <span className="sr-only">

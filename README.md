@@ -63,9 +63,9 @@ All four passwords match, but **Key 1** and **Key 2** identify different two-fac
 <details>
 <summary><strong>Join duplicates, archive one login and undo</strong></summary>
 
-**1. Choose the login to keep**
+**1. Choose logins to join**
 
-Select **Join** and choose **Keep** beside *Demo main login*. Check *Demo same-domain login* and *Demo protected login*. Leave *Demo similar-domain login* unchecked. The websites help you identify each login.
+Select **Join**. Choose **Keep** for *Demo main login* and **Join** for *Demo same-domain login* and *Demo protected login*. Leave *Demo similar-domain login* on **Ignore**. The websites help you identify each login.
 
 Hover over the ⓘ beside **Extra fields won’t transfer** or focus it with **Tab**. The demo shows that the kept login lacks `item.syntheticMetadata`. The tooltip lists field names and hides their values.
 
@@ -118,7 +118,7 @@ To try archiving a backup source, start a fresh join. Keep *Demo protected login
 <details>
 <summary><strong>Preview a manual join without changing the vault</strong></summary>
 
-Keep *Demo main login* and check both logins marked **TOTP**. Choose **Review join** → **Manual**. Verify both sample websites and choose **Review changes**. The app lists each URL and match rule. Both sources must stay active because they hold two-factor keys.
+Choose **Keep** for *Demo main login* and **Join** for both logins marked **TOTP**. Choose **Review join** → **Manual**. Verify both sample websites and choose **Review changes**. The app lists each URL and match rule. Both sources must stay active because they hold two-factor keys.
 
 ![Manual review with two URLs ready to copy, no archive candidates and two logins to keep for review](docs/screenshots/manual-join.png)
 
@@ -133,7 +133,7 @@ This second sample has **five passkeys across four logins**. The goal is to keep
 
 **1. Select the sources**
 
-Choose **Try the demo vault** → **Multiple passkeys** → **Unlock vault**. In **Duplicates**, expand the group and select **Join**. Keep *Main account* and check *Work laptop*, *Personal phone* and *Travel tablet*. The tablet shows **2 custom fields** beside its passkey without revealing names or values.
+Choose **Try the demo vault** → **Multiple passkeys** → **Unlock vault**. In **Duplicates**, expand the group and select **Join**. Choose **Keep** for *Main account* and **Join** for *Work laptop*, *Personal phone* and *Travel tablet*. The tablet shows **2 custom fields** beside its passkey without revealing names or values.
 
 ![Join selection showing two custom fields and a passkey beside Travel tablet](docs/screenshots/passkey-selection.png)
 
@@ -245,7 +245,7 @@ The app processes the entire file in memory, so large vaults may need more time 
 
 Open **Duplicates** to search and sort potential matches. The [scanner](docs/development.md#duplicate-detection) groups active logins by **exact username** (including case) and **identical or similar domains**. It compares passwords afterward. Archived and deleted logins stay in the file and are excluded from joins.
 
-1. **Select** · Choose **Join**, then **Keep** beside one login. Check the other logins to include. The URLs here are read-only. **Change** clears the selection so you can pick a different main login.
+1. **Select** · Open **Join**. Every login starts on **Ignore**. In any order, choose **Keep** for one login and **Join** for at least one other. If you change which login to keep, the previous one returns to **Ignore** and your other **Join** choices stay in place. URLs are read-only here.
 2. **Verify** · Choose **Review join**. In **Verify access**, select a method and choose which URLs to transfer. Review each full address and autofill rule, even when passwords match. URLs that need verification start unchecked and stay skipped until you select them. For automatic joins, also choose what to do with TOTP keys, passkeys and custom fields.
 3. **Confirm** · Choose **Review changes**. Check what each login contributes, which transfers were skipped and what happens to the originals. In the automatic join diagram, approve each protected login you want to archive.
 

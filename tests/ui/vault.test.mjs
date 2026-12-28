@@ -76,9 +76,7 @@ async function launch(t) {
   const dialog = page.getByRole("dialog");
   const preview = dialog.getByRole("region", { name: "Join preview" });
   const sourceCard = name => preview.getByRole("group", { name, exact: true });
-  const choose = (login, action) => action === "Keep"
-    ? button(`Keep ${login}`, dialog).click()
-    : box(`Join ${login}`).click();
+  const choose = (login, action) => dialog.getByRole("radio", { name: `${action} ${login}`, exact: true }).click();
   const expand = () => page.locator('[data-slot="accordion-trigger"]').first().click();
   await button("Try the demo vault").waitFor();
   assert.equal(page.url(), "vault://app/index.html");
@@ -190,15 +188,24 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   assert.equal(await hidden.count(), 0);
 
   await button("Join").click();
-  await page.getByRole("dialog", { name: "Choose the login to keep" }).waitFor();
-  await choose("Demo similar-domain login", "Keep");
-  await choose("Demo main login", "Join");
-  await button("Change login to keep").click();
-  await choose("Demo main login", "Keep");
   await page.getByRole("dialog", { name: "Choose logins to join" }).waitFor();
+  assert.equal(await dialog.getByRole("radio", { name: /^Ignore /, checked: true }).count(), 4);
+  const similar = dialog.getByRole("radio", { name: "Join Demo similar-domain login", exact: true });
+  await similar.press("Space");
+  assert.ok(await similar.isChecked());
   assert.ok(await button("Review join").isDisabled());
-  assert.equal(await box(/^Join /).count(), 3);
+  await similar.press("ArrowLeft");
+  assert.ok(await dialog.getByRole("radio", { name: "Keep Demo similar-domain login" }).isChecked());
+  assert.ok(await button("Review join").isDisabled());
   await choose("Demo similar-domain login", "Join");
+  assert.equal(await dialog.getByRole("radio", { name: /^Keep /, checked: true }).count(), 0);
+  await choose("Demo protected login", "Keep");
+  await dialog.getByRole("region", { name: "Demo protected login" }).getByText(/Another login is newer/).waitFor();
+  assert.ok(await button("Review join").isEnabled());
+  await choose("Demo main login", "Keep");
+  assert.equal(await dialog.getByText(/Another login is newer/).count(), 0);
+  assert.ok(await dialog.getByRole("radio", { name: "Ignore Demo protected login", exact: true }).isChecked());
+  assert.ok(await similar.isChecked());
   await button("Review join").click();
   await dialog.getByRole("status").getByText("0 URLs to add. 2 skipped.").waitFor();
   assert.equal(await dialog.getByText("Skipped", { exact: true }).count(), 2);
@@ -206,10 +213,11 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   assert.equal(await dialog.getByText(/Expands where this login can autofill/).count(), 0);
   await button("Back").click();
   await choose("Demo similar-domain login", "Ignore");
+  assert.ok(await button("Review join").isDisabled());
   await choose("Demo same-domain login", "Join");
   await choose("Demo protected login", "Join");
   await dialog.getByText(/https:\/\/account\.example\.com/).waitFor();
-  assert.equal(await dialog.getByRole("checkbox").count(), 3);
+  assert.equal(await dialog.getByRole("checkbox").count(), 0);
   await dialog.getByText("TOTP · Passkey").waitFor();
   const fieldInfo = button(/Which fields won’t transfer from Demo protected login/);
   await fieldInfo.hover();
