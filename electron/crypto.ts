@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { PureCrypto, type Kdf } from "@bitwarden/sdk-internal";
 import {
-  isEncryptedBitwardenVault, vaultStructureError,
+  isEncryptedBitwardenVault, missingExportFields, vaultStructureError,
   type BitwardenVault, type DecryptedVault, type Result,
 } from "./vault.ts";
 
@@ -87,7 +87,7 @@ function encrypt(value: unknown, password: string): Result<string> {
   if (error) return { ok: false, error };
   const vault = value as DecryptedVault;
   const salt = randomBytes(16).toString("base64");
-  const plaintext = JSON.stringify({ ...vault, encrypted: false, folders: vault.folders ?? [] });
+  const plaintext = JSON.stringify({ ...vault, ...missingExportFields(vault) });
   const envelope = withKey<BitwardenVault>(password, salt, { argon2id: exportParams }, (key) => ({
     encrypted: true,
     passwordProtected: true,

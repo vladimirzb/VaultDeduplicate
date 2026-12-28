@@ -11,12 +11,14 @@ import {
 } from "@/lib/openInBitwarden";
 import demoJson from "@/lib/vault/demo.json?raw";
 import passkeyDemoJson from "@/lib/vault/demo-passkeys.json?raw";
+import edgeDemoJson from "@/lib/vault/demo-edge-cases.json?raw";
 import "./App.css";
 
 const VaultPage = lazy(() => import("@/pages/VaultPage"));
 const demos = [
   { name: "demo.json", title: "Everyday duplicates", data: demoJson },
   { name: "demo-passkeys.json", title: "Multiple passkeys", data: passkeyDemoJson },
+  { name: "demo-edge-cases.json", title: "Edge cases · 120 items", data: edgeDemoJson },
 ];
 
 function ImportVault() {
@@ -94,7 +96,7 @@ function ImportVault() {
             <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
               {file.isDemo ? (
                 <RadioGroup aria-label="Demo vault" value={file.name} disabled={busy}
-                  className="flex flex-wrap gap-x-5 gap-y-2"
+                  className="gap-2"
                   onValueChange={name => {
                     const demo = demos.find(item => item.name === name);
                     if (demo) selectDemo(demo);

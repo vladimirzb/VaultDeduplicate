@@ -21,6 +21,7 @@ export default function ProgressPage() {
   const { join } = history[index];
   const active = join.sources.length - join.archived - join.removed;
   const outcomes = [
+    join.urlCount && `${join.urlCount} URL${join.urlCount === 1 ? "" : "s"} added`,
     join.archived && `${join.archived} archived`,
     join.removed && `${join.removed} removed from export`,
     active && `${active} remained active`,

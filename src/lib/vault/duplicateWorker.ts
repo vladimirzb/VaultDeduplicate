@@ -1,5 +1,7 @@
-import { scanDuplicates } from "./findDuplicates.ts";
+import { scanDuplicates, type DetectionMode } from "./findDuplicates.ts";
 
-self.onmessage = (event: MessageEvent<Parameters<typeof scanDuplicates>[0]>) => {
-  self.postMessage(scanDuplicates(event.data));
+type ScanRequest = { buckets: Parameters<typeof scanDuplicates>[0]; mode: DetectionMode };
+
+self.onmessage = ({ data }: MessageEvent<ScanRequest>) => {
+  self.postMessage(scanDuplicates(data.buckets, data.mode));
 };

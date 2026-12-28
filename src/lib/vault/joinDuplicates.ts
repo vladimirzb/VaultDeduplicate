@@ -1,6 +1,6 @@
 import { parseItemDate, type VaultItem, type VaultUri } from "../openInBitwarden.ts";
 
-import { compatibleRecords, unmergedFields } from "./additionalData.ts";
+import { compatibleRecords, recordIdentity, unmergedFields } from "./additionalData.ts";
 import {
   getNormalizedDomain,
   getTotpStatus,
@@ -44,6 +44,7 @@ export type JoinSource = {
 export type JoinUrl = {
   uri: string;
   match: number | null;
+  sharedNumber?: number;
   sources: Set<JoinSource>;
   records: [VaultUri, ...VaultUri[]];
   warnings: string[];
@@ -254,9 +255,10 @@ function getWarnings(
     urlWarnings.push(message);
   }
 
-  const differentUsername = areDifferent(main.login?.username, source.login?.username);
+  const missingUsername = !main.login?.username?.trim() || !source.login?.username?.trim();
+  const differentUsername = missingUsername || main.login?.username !== source.login?.username;
   if (differentUsername) {
-    addSecurityWarning("Different username");
+    addSecurityWarning(missingUsername ? "Username comparison unavailable" : "Different username");
   }
 
   const mainPassword = main.login?.password;
@@ -276,6 +278,7 @@ function getWarnings(
 
   // Website approval never authorizes moving keys across access boundaries.
   const differentReprompt = areDifferent(main.reprompt, source.reprompt);
+  if (differentReprompt) addSecurityWarning("Different password reprompt settings");
   const restrictKeys = differentAccess || differentReprompt || differentUsername;
   let totp: JoinSource["totp"] = null;
   const sourceTotp = getTotpStatus(source.login?.totp);
@@ -295,7 +298,7 @@ function getWarnings(
 
   // These differences affect removal, not URL transfer.
   const notesDiffer = areDifferent(main.notes, source.notes);
-  const fieldsDiffer = areDifferent(main.fields, source.fields);
+  const fieldsDiffer = recordIdentity(main.fields ?? []) !== recordIdentity(source.fields ?? []);
   const detailDifference = notesDiffer && fieldsDiffer ? "Notes and custom fields differ"
     : notesDiffer ? "Notes differ" : fieldsDiffer ? "Custom fields differ" : undefined;
   if (detailDifference) warnings.push(detailDifference);
@@ -307,12 +310,6 @@ function getWarnings(
     )
   ) {
     warnings.push("Different password history");
-  }
-
-  if (differentReprompt) {
-    warnings.push(
-      "Different password reprompt settings"
-    );
   }
 
   if (differentAccess) {
@@ -387,6 +384,7 @@ export function generateJoinPlan(
   // A local join never updates the main login in Bitwarden.
   const mainEntry = mode === "manual" && kept.original !== kept.item
     ? { ...kept, item: kept.original, totpStatus: getTotpStatus(kept.original.login?.totp),
+        totpLabel: kept.original.login?.totp ? kept.totpLabel : "None",
         hasPasskey: !!kept.original.login?.fido2Credentials?.length }
     : kept;
 
@@ -406,6 +404,7 @@ export function generateJoinPlan(
 
   const existingKeys = new Set(mainUrls.map(getUrlKey));
   const sources: JoinSource[] = [];
+  const skipped: JoinPlan["skipped"] = [];
 
   const proposals: {
     url: JoinUri;
@@ -431,6 +430,7 @@ export function generateJoinPlan(
 
     const source = getWarnings(mainEntry, sourceEntry);
     if (areDifferent(mainEntry.item.login?.httpAuthenticationEnabled, sourceEntry.item.login?.httpAuthenticationEnabled)) {
+      source.credentialsMatch = false;
       source.transferBlock = "Different HTTP authentication settings. Keep the URL rules separate.";
     } else if (mode === "manual" && sourceEntry.original !== sourceEntry.item) {
       source.transferBlock = "This source has local changes. Undo them or open a fresh Bitwarden export.";
@@ -447,6 +447,14 @@ export function generateJoinPlan(
     // Protect items containing unsupported URL records.
     if (originalUris != null && (!Array.isArray(originalUris) || originalUris.length !== sourceUrls.length)) {
       source.warnings.push("Contains unsupported URL records");
+      const supported = new Set(sourceUrls.map(url => url.index));
+      if (Array.isArray(originalUris)) originalUris.forEach((record, index) => {
+        if (supported.has(index)) return;
+        skipped.push({
+          url: { uri: record?.uri ?? "", match: record?.match ?? null, records: [record], sources: new Set([source]), warnings: [] },
+          reason: "Unsupported URL record",
+        });
+      });
     }
 
     sources.push(source);
@@ -469,6 +477,15 @@ export function generateJoinPlan(
 
   for (const { url, source } of proposals) {
     const key = getUrlKey(url);
+    if (existingKeys.has(key) && rulesByUrl.get(url.uri)?.size === 1) {
+      if (!mainUrls.some(kept => matchesUrl(url, kept.record))) {
+        skipped.push({
+          url: { uri: url.uri, match: url.match, records: [url.record], sources: new Set([source]), warnings: [] },
+          reason: "URL properties differ. This login stays active.",
+        });
+      }
+      continue;
+    }
     const existing = byUrlAndRule.get(key);
 
     if (existing) {
@@ -486,8 +503,7 @@ export function generateJoinPlan(
   }
 
   const urlsToAdd: JoinUrl[] = [];
-  const skipped: JoinPlan["skipped"] = [];
-  for (const [key, url] of byUrlAndRule) {
+  for (const url of byUrlAndRule.values()) {
     const contributors = [...url.sources];
     if ((rulesByUrl.get(url.uri)?.size ?? 0) > 1) {
       const reason = "Conflicting URL match detection rules";
@@ -497,10 +513,13 @@ export function generateJoinPlan(
       skipped.push({ url, reason });
       continue;
     }
-    if (existingKeys.has(key)) continue;
     const reason = contributors.find(source => source.transferBlock)?.transferBlock;
     if (reason) {
       skipped.push({ url, reason });
+      continue;
+    }
+    if (mode === "automatic" && !url.records.every(record => compatibleRecords(url.records[0], record))) {
+      skipped.push({ url, reason: "Conflicting additional URL properties" });
       continue;
     }
     const warnings = new Set(contributors.flatMap(source => source.urlWarnings));
@@ -551,7 +570,7 @@ export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string
   for (const source of plan.sources) {
     const reasons = removalReasons(source, finalUrls);
     if (!plan.main.uniqueId || !source.entry.uniqueId) {
-      reasons.push("Missing or duplicate item ID. Verify the entries in Bitwarden.");
+      reasons.push("Missing, invalid or duplicate item ID. Verify the entries in Bitwarden.");
     }
     if (source.totp) reasons.push("Contains TOTP");
     if (reasons.length) retained.push({ source, reasons });

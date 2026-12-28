@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LoginIcons } from "./LoginDetails";
+import JoinFieldDetails from "./JoinFieldDetails";
 import { Button } from "@/components/ui/button";
 import type { JoinSummary } from "@/lib/vault/joinSummary";
 
@@ -39,6 +40,7 @@ export default function JoinDiagram({ join }: { join: JoinSummary }) {
       <div role="region" aria-label="Applied join" tabIndex={0}
         className="join-diagram [overflow-wrap:anywhere]">
         <div ref={host} className="whitespace-pre-line" />
+        <JoinFieldDetails key={start} sources={sources} applied />
         {sources.map(({ name, removal }, index) => removal && (removal.omitted.length > 0 || removal.matched.length > 0) && (
           <div key={index} className="mt-2 flex flex-wrap gap-x-3 text-xs leading-5">
             <bdi className="font-semibold">{name}</bdi>

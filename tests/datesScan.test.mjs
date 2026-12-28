@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { parseItemDate } from "../src/lib/openInBitwarden.ts";
 import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 import { comparisonRows } from "../src/lib/vault/compareLogins.ts";
-import { findDuplicates, scanDuplicates } from "../src/lib/vault/findDuplicates.ts";
+import { findDuplicates, scanDuplicates, scanInput } from "../src/lib/vault/findDuplicates.ts";
 import { itemDetails } from "../src/lib/vault/itemDetails.ts";
 import { formatItemDate, generateJoinPlan, prepareManualReview } from "../src/lib/vault/joinDuplicates.ts";
 
@@ -39,7 +39,7 @@ test("archive ordering and display keep 100-nanosecond differences across offset
 
 test("fuzzy matches need five characters and 35% of the shorter name in either order", () => {
   function scan(...names) {
-    return scanDuplicates([names.map((name, index) => ({ index, uris: ["https://" + name + ".com"] }))]);
+    return scanDuplicates([names.map((name, index) => ({ index, uris: ["https://" + name + ".com"] }))], "broad");
   }
   const long = "cloud-" + "a".repeat(20);
   assert.deepEqual(scan(long, "cloud-" + "b".repeat(20)), []);
@@ -50,4 +50,53 @@ test("fuzzy matches need five characters and 35% of the shorter name in either o
   }
   const [exactThreshold] = scan(long, "cloud-a" + "b".repeat(13));
   assert.equal(exactThreshold.matches[0].domain.commonText, "cloud-a");
+});
+
+test("detection modes rebuild connections and explain only the matched host, base domain or shared text", () => {
+  const items = [
+    "https://www.vaultalpha.com:8443/private", "http://WWW.VAULTALPHA.COM./?query=secret",
+    "vaultalpha.com", "app.vaultbeta.net", "vaultbeta.net",
+  ].map(uri => ({ type: 1, name: "Synthetic", login: { username: "demo", uris: [{ uri }] } }));
+  const buckets = scanInput({ items });
+  assert.deepEqual(scanDuplicates(buckets, "strict"), [{
+    indexes: [0, 1], sharesDomain: true,
+    matches: [{ a: 0, b: 1, domain: { type: "same-domain", site: "www.vaultalpha.com" } }],
+  }]);
+  const balanced = scanDuplicates(buckets, "balanced");
+  assert.deepEqual(scanDuplicates(buckets), balanced);
+  assert.deepEqual(balanced.map(g => g.indexes), [[0, 1, 2], [3, 4]]);
+  assert.ok(balanced.every(g => g.sharesDomain));
+  assert.deepEqual(balanced.flatMap(g => g.matches.map(m => m.domain.site)),
+    ["vaultalpha.com", "vaultalpha.com", "vaultbeta.net"]);
+  const [broad] = scanDuplicates(buckets, "broad");
+  assert.deepEqual(broad.indexes, [0, 1, 2, 3, 4]);
+  assert.equal(broad.sharesDomain, false);
+  assert.deepEqual(broad.matches.at(-1).domain, { type: "similar-domain", commonText: "vault" });
+});
+
+test("nonliteral or unknown URL rules cannot link logins but stay on the item for join review", () => {
+  const records = [4, 5, -1, 9].map(match => ({ uri: "https://example.com", match }));
+  const vault = { items: ["A", "B"].map(name => ({
+    type: 1, name, login: { username: "demo", uris: [...records] },
+  })) };
+  assert.deepEqual(scanInput(vault), []);
+  for (const item of vault.items) item.login.uris.push({ uri: "https://other.net", match: 3 });
+  for (const mode of ["strict", "balanced", "broad"]) {
+    const [group] = findDuplicates(vault, mode);
+    assert.equal(group.matches[0].domain.site, "other.net");
+    assert.deepEqual(group.entries[1].item.login.uris.slice(0, 4), records);
+  }
+});
+
+test("all modes respect private suffixes and exclude embedded credentials, IPs and app-only addresses", () => {
+  const buckets = [[
+    "team.github.io", "help.team.github.io", "other.github.io", "https://user@team.github.io",
+    "192.0.2.1", "192.0.2.1", "androidapp://team.github.io", "androidapp://team.github.io",
+  ].map((uri, index) => ({ index, uris: [uri] }))];
+  assert.deepEqual(scanDuplicates(buckets, "strict"), []);
+  for (const mode of ["balanced", "broad"]) {
+    const groups = scanDuplicates(buckets, mode);
+    assert.deepEqual(groups.map(group => group.indexes), [[0, 1]]);
+    assert.equal(groups[0].matches[0].domain.site, "team.github.io");
+  }
 });

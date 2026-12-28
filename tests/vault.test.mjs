@@ -12,7 +12,7 @@ import { matchesSearch } from "../src/lib/vault/searchVault.ts";
 import {
   generateJoinPlan, getUrlKey, prepareManualReview, getRecentItems, getRevision, requiresReview,
 } from "../src/lib/vault/joinDuplicates.ts";
-import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
+import { getFieldKey, prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 import { summarizeJoin } from "../src/lib/vault/joinSummary.ts";
 import { compactLoginName, countVaultItems, describeItemChange, hasUnexportedVaultChanges, indexOriginalItems, isArchivedItem, recordVaultExport } from "../src/lib/vault/vaultState.ts";
 import { importLimitWarnings } from "../src/lib/vault/importLimits.ts";
@@ -66,7 +66,9 @@ test("the demo requires its password and opens with the expected sample items", 
   const vault = createDemoVault();
   assert.equal(vault.items.length, 5);
   assert.equal(vault.items[4].type, 2);
-  assert.equal(findDuplicates(vault).length, 1);
+  assert.equal(findDuplicates(vault, "strict").length, 0);
+  assert.deepEqual(findDuplicates(vault).map(group => group.entries.length), [3]);
+  assert.deepEqual(findDuplicates(vault, "broad").map(group => group.entries.length), [4]);
 });
 
 test("the passkey demo backs up four passkeys and one TOTP and archives only approved logins", async () => {
@@ -87,22 +89,23 @@ test("the passkey demo backs up four passkeys and one TOTP and archives only app
   const [kept, laptop, mobile, travel] = result.newVault.items;
   assert.ok(kept.login.totp && kept.login.totp === main.login.totp && kept.login.fido2Credentials === keys[0]);
   assert.equal(kept.login.uris.length, 4);
-  assert.equal(kept.fields.length, 5);
+  assert.equal(kept.fields.length, 7);
+  assert.deepEqual(kept.fields.slice(5), tablet.fields);
   const values = keys.slice(1).flat().map(key => JSON.stringify(key)).concat(phone.login.totp);
   assert.ok(values.every(value => kept.fields.some(field => field.type === 1 && field.value === value)));
   assert.deepEqual([...result.archiveChoices.keys()].map(source => source.entry.index), [1, 2, 3]);
-  assert.deepEqual(result.archiveChoices.get(result.plan.sources[2]), { notes: true, fields: 2 });
+  assert.deepEqual(result.archiveChoices.get(result.plan.sources[2]), { notes: true });
   assert.deepEqual(summarizeJoin(result), {
-    main: "Main account", archived: 2, removed: 0,
+    main: "Main account", urlCount: 3, archived: 2, removed: 0,
     sources: [
       { name: "Work laptop", outcome: "archived", transfers: [
-        { kind: "url", label: "URL" }, { kind: "passkey", label: "Passkeys 1, 2 backed up" },
+        { kind: "url", label: "URL" }, { kind: "passkey", label: "Passkeys 2, 3 backed up" },
       ] },
       { name: "Personal phone", outcome: "archived", transfers: [
-        { kind: "url", label: "URL" }, { kind: "totp", label: "TOTP backup" }, { kind: "passkey", label: "Passkey backup" },
+        { kind: "url", label: "URL" }, { kind: "totp", label: "TOTP backup" }, { kind: "passkey", label: "Passkey 4 backup" },
       ] },
-      { name: "Travel tablet", outcome: "active", transfers: [
-        { kind: "url", label: "URL" }, { kind: "passkey", label: "Passkey backup" },
+      { name: "Travel tablet", outcome: "active", fieldActions: ["new", "new"], transfers: [
+        { kind: "url", label: "URL" }, { kind: "passkey", label: "Passkey 5 backup" }, { kind: "fields", label: "2 custom fields" },
       ] },
     ],
   });
@@ -176,7 +179,7 @@ test("validates nested fields while accepting unknown fields and future match va
 test("counts each protected login once and reports the actual reviewed vault size", () => {
   const vault = createDemoVault();
   vault.items[0].login.fido2Credentials = [{ credentialId: "first" }, { credentialId: "second" }];
-  const groups = findDuplicates(vault);
+  const groups = findDuplicates(vault, "broad");
   assert.deepEqual(countLogins(groups), { related: 4, protectedCount: 3 });
   assert.deepEqual(countLogins([]), { related: 0, protectedCount: 0 });
 });
@@ -204,6 +207,27 @@ test("blank names and literal item numbers cannot hide another login in the diag
   assert.ok(!matchesSearch(items[4], "Account · Item 2", "Account · Item 20"));
 });
 
+test("Unicode labels remain distinct after abbreviation without changing the original names", () => {
+  const names = ["Café", "Cafe\u0301", "1234567890123hiddenAΣ123456789", "1234567890123hidden1Σ123456789"];
+  const items = names.map(name => ({ type: 1, name }));
+  const { displayNames } = indexOriginalItems({ items });
+  for (const [i, displayName] of displayNames.entries()) {
+    assert.ok(compactLoginName(displayName).endsWith(" · Item " + (i + 1)));
+    assert.equal(items[i].name, names[i]);
+  }
+});
+
+test("pasting a numbered label cannot select another item with different capitalization", () => {
+  for (const name of ["Work", "A very long company account"]) {
+    const items = [name, name, name.toLowerCase() + " · item 2"].map(name => ({ type: 1, name }));
+    const { displayNames } = indexOriginalItems({ items });
+    assert.equal(displayNames[1], name + " · Item 2");
+    const found = items.filter((item, i) => matchesSearch(item, displayNames[1], displayNames[i]));
+    assert.deepEqual(found, [items[1]]);
+    assert.equal(new Set(displayNames.map(label => compactLoginName(label).toLowerCase())).size, 3);
+  }
+});
+
 test("numbered labels stay searchable across removals, earlier snapshots and manual review", () => {
   for (const ids of [[null, null, null, null], ["Case", "case", "CASE", "case"]]) {
     const vault = createUrlTestVault();
@@ -224,7 +248,7 @@ test("numbered labels stay searchable across removals, earlier snapshots and man
     const manual = prepareManualReview(generateJoinPlan(group, 0, [{ entryIndex: 1, uriIndexes: [0] }]), new Set());
     assert.equal(manual.urls.length, 1);
     assert.equal(manual.candidates.length, 0);
-    assert.match(manual.retained[0].reasons.join(" "), /Missing or duplicate/);
+    assert.match(manual.retained[0].reasons.join(" "), /item ID/);
     const reverse = generateJoinPlan(group, 1, [{ entryIndex: 0, uriIndexes: [0, 1] }]);
     assert.equal(reverse.urlsToAdd.length, 0);
     assert.equal(findDuplicates(first.newVault)[0].entries[1].displayName, "Work login · Item 3");
@@ -349,7 +373,7 @@ test("extra TOTP keys require individual approval and preserve the active key, f
   assert.equal(saved.length, 2);
   assert.ok(saved.every(option => option.existing && !option.selected && !option.fieldName));
   second.login.totp = first.login.totp;
-  assert.equal(join(vault, []).totpBackups.length, 1);
+  assert.equal(join(vault, []).totpBackups.length, 2);
   first.organizationId = "other";
   second.collectionIds = ["private"];
   assert.equal(join(vault, []).totpBackups.length, 0);
@@ -363,7 +387,7 @@ test("extra TOTP keys require individual approval and preserve the active key, f
 
 test("filters on actual login values while keeping secrets out of visible comparison labels", () => {
   const vault = createDemoVault();
-  const [initial] = findDuplicates(vault);
+  const [initial] = findDuplicates(vault, "broad");
   const differences = comparisonRows(initial, true);
   assert.deepEqual(differences.map(row => row.name), ["Websites", "TOTP", "Passkeys", "Additional data", "Last modified"]);
   assert.deepEqual(differences.find(row => row.name === "Passkeys").cells[3], [{ label: "1" }]);
@@ -423,7 +447,7 @@ test("item details mask credentials and give every key and backup its own reveal
 });
 
 test("manual review excludes unverified URLs and protects their sources until every URL is verified", () => {
-  const [group] = findDuplicates(createDemoVault());
+  const [group] = findDuplicates(createDemoVault(), "broad");
   const plan = generateJoinPlan(group, 0, [{ entryIndex: 2, uriIndexes: [0, 1] }]);
   const [first, second] = plan.urlsToAdd.map(getUrlKey);
   const pending = prepareManualReview(plan, new Set([first]));
@@ -567,6 +591,7 @@ test("HTTP authentication differences block URL transfers and removal even with 
     assert.ok(comparisonRows(group, true).some(row => row.name === "HTTP authentication"));
     const manual = prepareManualReview(generateJoinPlan(group, 0, selected), verified);
     const automatic = checkArchiveAndRemoval(vault, group, selected, [], verified);
+    assert.equal(automatic.plan.sources[0].credentialsMatch, false);
     assert.equal(automatic.newVault, vault);
     assert.equal(manual.urls.length + manual.candidates.length, 0);
     for (const skipped of [manual.skipped, automatic.omittedUrls]) {
@@ -577,7 +602,7 @@ test("HTTP authentication differences block URL transfers and removal even with 
   checkArchiveAndRemoval(vault, findDuplicates(vault)[0], selected, [1]);
 });
 
-test("missing or duplicate IDs elsewhere in the export prevent manual removal advice", () => {
+test("missing, malformed or duplicate IDs anywhere in the export prevent unsafe manual archive advice", () => {
   for (const index of [0, 1]) {
     const vault = createUrlTestVault();
     const check = () => {
@@ -591,13 +616,17 @@ test("missing or duplicate IDs elsewhere in the export prevent manual removal ad
     check();
     delete vault.items[index].id;
     check();
+    for (const id of ["   ", "abcd"]) {
+      vault.items[index].id = id;
+      check();
+    }
   }
 });
 
 test("scope review is per URL and keeps each match rule and the original vault", () => {
   const vault = createUrlTestVault();
   const original = structuredClone(vault);
-  const [group] = findDuplicates(vault);
+  const [group] = findDuplicates(vault, "broad");
   assert.deepEqual(group.entries.map(({ index }) => index).sort(), [0, 1, 2, 3]);
 
   const selection = [
@@ -630,6 +659,34 @@ test("scope review is per URL and keeps each match rule and the original vault",
   assert.throws(() => prepareAutomaticJoin(complete.newVault, group, 0, selection), /changed|no longer/i);
 });
 
+test("schemeless websites with redirect URLs match only on their own host", () => {
+  const items = createUrlTestVault().items.slice(0, 2);
+  const source = items[1].login.uris[0];
+  source.uri = "account.example.com/sign-in?next=https://demo.net/portal";
+  const [group] = findDuplicates({ items });
+  assert.equal(group.sharesDomain, true);
+  const [proposal] = generateJoinPlan(group, 0, [{ entryIndex: 1, uriIndexes: [0] }]).urlsToAdd;
+  assert.equal(requiresReview(proposal), true);
+  for (const address of ["demo.net/?next=https://example.com", "ftp://example.com", "androidapp://example.com"]) {
+    source.uri = address;
+    assert.deepEqual(findDuplicates({ items }), []);
+  }
+});
+
+test("exact domain links can form a group without a domain shared by every login", () => {
+  const items = createUrlTestVault().items.slice(0, 3);
+  const urls = ["https://example.com", "https://www.example.com", "https://demo.net"];
+  items[0].login.uris = [{ uri: urls[0] }, { uri: urls[1] }];
+  items[1].login.uris = [{ uri: urls[1] }, { uri: urls[2] }];
+  items[2].login.uris = [{ uri: urls[2] }];
+  const [chain] = findDuplicates({ items });
+  assert.equal(chain.entries.length, 3);
+  assert.ok(chain.matches.every(link => link.domain.type === "same-domain"));
+  assert.equal(chain.sharesDomain, false);
+  items[2].login.uris.push({ uri: urls[0] });
+  assert.equal(findDuplicates({ items })[0].sharesDomain, true);
+});
+
 test("transitive grouping does not establish scope at an indirectly matched URL", () => {
   const entries = createUrlTestVault().items.slice(0, 3);
   const urls = ["https://example.com", "https://example-through.net", "https://through.org"];
@@ -638,7 +695,7 @@ test("transitive grouping does not establish scope at an indirectly matched URL"
   });
 
   const vault = { items: entries };
-  const [group] = findDuplicates(vault);
+  const [group] = findDuplicates(vault, "broad");
   assert.equal(group.entries.length, 3);
   assert.deepEqual(group.matches.map(({ a, b }) => [a, b]).sort(), [[0, 1], [1, 2]]);
 
@@ -741,10 +798,12 @@ test("hidden backups preserve full passkeys and TOTP while archive approval stay
   const preview = join();
   assert.deepEqual(preview.passkeys.filter(key => key.fieldName).map(key => key.id), ["1:0", "1:1"]);
   const [firstSummary, secondSummary] = summarizeJoin(preview).sources;
-  assert.deepEqual(firstSummary.reused, ["Passkey 3 uses existing backup"]);
-  assert.deepEqual(secondSummary.reused, ["Passkey shares new backup"]);
+  assert.deepEqual(preview.keptPasskeyNumbers, [1]);
+  assert.deepEqual(preview.passkeys.map(key => key.number), [2, 3, 4, 2]);
+  assert.deepEqual(firstSummary.reused, ["Passkey 4 uses existing backup"]);
+  assert.deepEqual(secondSummary.reused, ["Passkey 2 shares new backup"]);
   assert.deepEqual(firstSummary.transfers.filter(t => t.kind === "passkey"), [
-    { kind: "passkey", label: "Passkeys 1, 2 backed up" },
+    { kind: "passkey", label: "Passkeys 2, 3 backed up" },
   ]);
   assert.ok(!secondSummary.transfers.some(t => t.kind === "passkey"));
   assert.deepEqual([...preview.archiveChoices.keys()].map(s => s.entry.index), [1, 3]);
@@ -1021,13 +1080,48 @@ test("both previews count the skipped conflict alongside the added URL and prese
   assert.equal(result.addedUrls.length, 1);
   assert.equal(manual.urls.length, 1);
   for (const skipped of [manual.skipped, result.omittedUrls]) {
-    assert.equal(skipped.length, 1);
-    assert.equal(skipped[0].url.uri, uri);
-    assert.equal(skipped[0].reason, "Conflicting URL match detection rules");
+    assert.equal(skipped.length, 2);
+    assert.equal(skipped.find(s => s.url.uri === uri).reason, "Conflicting URL match detection rules");
+    assert.equal(skipped.find(s => s.url.match === 99).reason, "Unsupported URL record");
   }
   assert.equal(result.newVault.items[1], source);
   assert.ok(result.retained[0].reasons.includes("Conflicting URL match detection rules"));
   assert.ok(result.retained[0].reasons.includes("Contains unsupported URL records"));
+});
+
+test("URL property conflicts count only the source whose record differs", () => {
+  const vault = createUrlTestVault();
+  const [main, source, other] = vault.items;
+  const [address] = main.login.uris;
+  source.login.uris.push({ ...address, metadata: 2 });
+  other.login.uris = [{ ...address }];
+  const selected = [{ entryIndex: 1, uriIndexes: [0, 1] }, { entryIndex: 2, uriIndexes: [0] }];
+  const [group] = findDuplicates(vault);
+  const result = checkArchiveAndRemoval(vault, group, selected, [2]);
+  const manual = prepareManualReview(generateJoinPlan(group, 0, selected), new Set());
+  for (const skipped of [manual.skipped, result.omittedUrls]) {
+    assert.equal(skipped.length, 1);
+    assert.match(skipped[0].reason, /URL properties differ/);
+    assert.deepEqual([...skipped[0].url.sources].map(s => s.entry.index), [1]);
+  }
+});
+
+test("shared URL numbers identify each distinct addition across all sources", () => {
+  const groupSummary = paths => {
+    const template = createUrlTestVault().items[0];
+    const vault = { items: ["main", ...paths].map((path, i) => ({
+      ...template, name: "Login " + i,
+      login: { ...template.login, uris: [{ uri: "https://example.com/" + path, match: 0 }] },
+    })) };
+    const join = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
+      paths.map((_, i) => ({ entryIndex: i + 1, uriIndexes: [0] })));
+    const summary = summarizeJoin(join);
+    assert.equal(summary.urlCount, join.newVault.items[0].login.uris.length - 1);
+    assert.doesNotMatch(JSON.stringify(summary), /https:/);
+    return summary.sources.map(s => s.transfers[0].label);
+  };
+  assert.deepEqual(groupSummary(["a", "a", "a", "a"]), Array(4).fill("Shared URL 1"));
+  assert.deepEqual(groupSummary(["a", "b", "a", "b"]), ["Shared URL 1", "Shared URL 2", "Shared URL 1", "Shared URL 2"]);
 });
 
 test("both join modes block an address with an unsupported rule on the kept login", () => {
@@ -1087,6 +1181,23 @@ test("successful export records the captured snapshot, even after later edits or
   assert.equal(hasUnexportedVaultChanges({ ...state, current: original }), false);
 });
 
+test("undo and repeat a saved removal only warns when the resulting JSON differs", () => {
+  const original = createUrlTestVault();
+  const [group] = findDuplicates(original);
+  const remove = () => prepareAutomaticJoin(original, group, 0,
+    [{ entryIndex: 1, uriIndexes: [0] }], new Set(), { action: "remove" }).newVault;
+  const lastExportedVault = remove();
+  assert.equal(lastExportedVault.items.length, original.items.length - 1);
+  assert.equal(hasUnexportedVaultChanges({ original, lastExportedVault, current: original }), true);
+  const current = remove();
+  assert.ok(current.items[0] !== lastExportedVault.items[0]);
+  assert.equal(hasUnexportedVaultChanges({ original, lastExportedVault, current }), false);
+  const edited = { ...current, items: current.items.with(0, { ...current.items[0], notes: "A different note" }) };
+  assert.equal(hasUnexportedVaultChanges({ original, lastExportedVault, current: edited }), true);
+  const changedFolders = { ...current, folders: [{ name: "A different folder" }] };
+  assert.equal(hasUnexportedVaultChanges({ original, lastExportedVault, current: changedFolders }), true);
+});
+
 test("manual review, archive and removal account for additional item, login and URL properties", () => {
   const selected = [{ entryIndex: 1, uriIndexes: [0] }];
   for (const location of ["item", "login", "existing URL", "new URL", "matching URL"]) {
@@ -1130,7 +1241,7 @@ test("source data that would be lost blocks manual advice, archive and removal",
   }
 });
 
-test("by default only approved archives append distinct notes and complete custom fields", () => {
+test("complete custom fields copy by default while only approved archives append distinct notes", () => {
   const vault = createUrlTestVault();
   const [main, first, second] = vault.items;
   main.notes = "Original";
@@ -1149,15 +1260,16 @@ test("by default only approved archives append distinct notes and complete custo
     archiveApprovals: new Set(indexes), action,
   });
   const preview = join([]);
-  assert.equal(preview.newVault, vault);
-  assert.deepEqual([...preview.archiveChoices.values()], [{ notes: true, fields: 1 }, { notes: true, fields: 2 }]);
+  assert.deepEqual(preview.newVault.items[0], { ...main, fields: [existing, hidden, linked] });
+  assert.deepEqual([...preview.archiveChoices.values()], [{ notes: true }, { notes: true }]);
+  assert.deepEqual([...preview.customFields.values()].map(choice => [choice.count, choice.skipped]), [[1, 0], [1, 0]]);
   for (const action of ["remove", "keep"]) {
-    assert.equal(join([], action).newVault, vault);
+    assert.deepEqual(join([], action).newVault, preview.newVault);
     assert.throws(() => join([1], action), /archive approval/i);
   }
   const partial = join([2]);
   assert.equal(partial.newVault.items[1], first);
-  assert.deepEqual(partial.archiveChoices.get(partial.plan.sources[0]), { notes: false, fields: 0 });
+  assert.deepEqual(partial.archiveChoices.get(partial.plan.sources[0]), { notes: false });
   const next = prepareAutomaticJoin(partial.newVault, findDuplicates(partial.newVault)[0], 0, [selected[0]],
     new Set(), { archiveApprovals: new Set([1]) });
   assert.equal(next.newVault.items[0], partial.newVault.items[0], "A later join should reuse the same note and fields");
@@ -1172,7 +1284,7 @@ test("by default only approved archives append distinct notes and complete custo
   assert.deepEqual(vault, original);
 });
 
-test("the summary follows the order notes are appended even when explicit field copies go first", () => {
+test("the summary follows note approval order independently of field copies", () => {
   const vault = createUrlTestVault();
   const [main, first, second] = vault.items;
   first.login.uris = second.login.uris = main.login.uris;
@@ -1182,7 +1294,7 @@ test("the summary follows the order notes are appended even when explicit field 
   const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
   for (const order of [[1, 2], [2, 1]]) {
     const result = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(), {
-      fieldActions: new Map([[1, "copy"]]), archiveApprovals: new Set(order),
+      archiveApprovals: new Set(order),
     });
     const appended = order.map(index => vault.items[index].notes).join("\n\n");
     assert.ok(result.newVault.items[0].notes.endsWith(appended));
@@ -1191,37 +1303,49 @@ test("the summary follows the order notes are appended even when explicit field 
   }
 });
 
-test("explicit field copies preserve the original, still require archive approval and never authorize removal", () => {
+test("partial field copies preserve the original through export and block both archiving and removal", async () => {
   const vault = createUrlTestVault();
   const [main, source] = vault.items;
   source.login.uris = main.login.uris;
   source.notes = "Source note";
   main.fields = [{ name: "Existing", type: 0, value: "unchanged" }];
-  source.fields = [...main.fields, { name: "Extra", type: 1, value: "synthetic", linkedId: null }];
+  const extra = { name: "Extra", type: 1, value: "synthetic", linkedId: null };
+  source.fields = [...main.fields, extra, { name: "Another", type: 0, value: "other" }];
   const original = structuredClone(vault);
   const [group] = findDuplicates(vault);
-  const join = (choice, action = "archive", approve = false) => prepareAutomaticJoin(vault, group, 0,
+  const join = (excluded, action = "archive", approve = false) => prepareAutomaticJoin(vault, group, 0,
     [{ entryIndex: 1, uriIndexes: [] }], new Set(), {
-      action, fieldActions: new Map([[1, choice]]), archiveApprovals: new Set(approve ? [1] : []),
+      action, excludedFields: new Set(excluded), archiveApprovals: new Set(approve ? [1] : []),
     });
 
+  const partial = [getFieldKey(1, 2)];
   for (const action of ["archive", "keep", "remove"]) {
-    const result = join("copy", action);
-    assert.deepEqual(result.newVault.items[0], { ...main, fields: source.fields });
+    const result = join(partial, action);
+    assert.deepEqual(result.newVault.items[0], { ...main, fields: [...main.fields, extra] });
     assert.equal(result.newVault.items[1], source);
     assert.equal(result.removed.length + result.archived.length, 0);
+    assert.equal(result.archiveChoices.size, 0);
+    assert.match(result.retained[0].reasons.join(" "), /1 custom field skipped/i);
     assert.deepEqual(summarizeJoin(result).sources[0].transfers, [{ kind: "fields", label: "1 custom field" }]);
-    assert.equal(join("skip", action).newVault, vault);
+    const skipped = join([getFieldKey(1, 1), getFieldKey(1, 2)], action);
+    assert.equal(skipped.newVault, vault);
+    assert.match(skipped.retained[0].reasons.join(" "), /2 custom fields skipped/i);
+    assert.deepEqual(summarizeJoin(skipped).sources[0].transfers, []);
   }
-  assert.throws(() => join("skip", "archive", true), /archive approval/i);
-  const archived = join("copy", "archive", true);
+  assert.throws(() => join(partial, "archive", true), /archive approval/i);
+  const json = JSON.stringify(join(partial).newVault);
+  const exported = await runCryptoInWorker({ mode: "encrypt", json, password: DEMO_PASSWORD });
+  assert.ok(exported.ok);
+  const reopened = await runCryptoInWorker({ mode: "decrypt", json: exported.value, password: DEMO_PASSWORD });
+  assert.ok(reopened.ok && reopened.value === json);
+  const archived = join([], "archive", true);
   assert.deepEqual(archived.newVault.items[0].fields, source.fields);
   assert.ok(archived.newVault.items[0].notes.endsWith(source.notes));
   assert.deepEqual(summarizeJoin(archived).sources[0].transfers.map(t => t.kind), ["notes", "fields"]);
   assert.deepEqual(vault, original);
 });
 
-test("conflicting fields and oversized combined notes keep the whole source active", () => {
+test("same-name fields copy in source order while oversized combined notes still block archiving", () => {
   const vault = createUrlTestVault();
   const [main, first, second] = vault.items;
   first.login.uris = second.login.uris = main.login.uris;
@@ -1233,21 +1357,23 @@ test("conflicting fields and oversized combined notes keep the whole source acti
   const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
   const join = (...indexes) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(),
     { archiveApprovals: new Set(indexes) });
+  const fields = [...first.fields, second.fields[0], { ...second.fields[1], name: "pin (2)" }];
+  assert.deepEqual(join().newVault.items[0].fields, fields);
   for (const index of [1, 2]) {
     const result = join(index);
-    assert.deepEqual(result.newVault.items[0].fields, vault.items[index].fields);
+    assert.deepEqual(result.newVault.items[0].fields, fields);
     assert.equal(result.newVault.items[0].notes, main.notes + "\n\n" + vault.items[index].notes);
-    assert.match(result.retained[0].reasons.join(" "), /same name/);
-    assert.equal(result.archiveChoices.size, 1);
+    assert.equal(result.archiveChoices.size, 2);
+    assert.equal(result.retained.length, 1);
   }
-  assert.throws(() => join(1, 2), /archive approval/i);
-  const explicit = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(),
-    { fieldActions: new Map([[2, "copy"]]) });
-  assert.deepEqual(explicit.newVault.items[0].fields, second.fields);
-  assert.match(explicit.customFields.get(explicit.plan.sources[0]).blocked, /same name/);
-  assert.equal(explicit.archiveChoices.has(explicit.plan.sources[0]), false);
+  assert.deepEqual(join(1, 2).newVault.items[0].fields, fields);
+  assert.deepEqual(join(2, 1).newVault.items[0].fields, fields);
+  const skipped = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(),
+    { excludedFields: new Set([getFieldKey(1, 0)]) });
+  assert.deepEqual(skipped.newVault.items[0].fields, second.fields);
+  assert.equal(skipped.archiveChoices.has(skipped.plan.sources[0]), false);
   main.fields = first.fields;
-  assert.equal(join().archiveChoices.size, 1);
+  assert.equal(join().archiveChoices.size, 2);
   second.fields = [];
   second.notes = "é".repeat(3600);
   assert.equal(join().newVault, vault);
@@ -1286,7 +1412,7 @@ test("copying details still requires matching access, preserved URLs, covered ke
     };
     const join = (...indexes) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
       [{ entryIndex: 1, uriIndexes: [] }], new Set(), {
-        archiveApprovals: new Set(indexes), fieldActions: new Map([[1, "copy"]]),
+        archiveApprovals: new Set(indexes),
       });
     assert.equal(join().archiveChoices.size, 0);
     assert.equal(join().newVault, vault);
@@ -1400,7 +1526,7 @@ test("indexed scans preserve direct, fuzzy and transitive matches without mergin
   items[11].login.username = "Case";
   items[12].deletedDate = "2026-01-01";
   items[13].type = 2;
-  const groups = findDuplicates({ items });
+  const groups = findDuplicates({ items }, "broad");
   assert.deepEqual(groups.map(group => group.entries.map(entry => entry.index)), [[0, 1, 2], [3, 5], [8, 9]]);
   assert.deepEqual(groups[0].matches.map(match => match.domain.type), ["same-domain", "similar-domain"]);
 });

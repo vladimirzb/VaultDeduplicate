@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Mounted } from "@mermaid-js/mermaid-base";
 import { Archive, Check, FileText, Link2, ShieldCheck, Trash2, UserCheck } from "lucide-react";
 import { LoginIcons } from "@/components/LoginDetails";
+import JoinFieldDetails from "./JoinFieldDetails";
 import Warnings from "@/components/JoinWarnings";
 import { Button } from "@/components/ui/button";
 import type { JoinResult } from "@/lib/vault/applyJoin";
@@ -11,10 +12,11 @@ import type { JoinSummary } from "@/lib/vault/joinSummary";
 const groupSize = 4;
 const icons = { ...LoginIcons, url: Link2, notes: FileText };
 
-function JoinMap({ start, main, sources, children }: {
+function JoinMap({ start, main, sources, urlCount, children }: {
   start: number;
   main: JoinResult["plan"]["main"];
   sources: JoinSummary["sources"];
+  urlCount: number;
   children: ReactNode;
 }) {
   const graph = useRef<HTMLDivElement>(null);
@@ -80,6 +82,7 @@ function JoinMap({ start, main, sources, children }: {
         <p className="text-xs font-medium text-primary">Kept login</p>
         <bdi className="block py-0.5 text-sm font-semibold">{main.displayName}</bdi>
         <bdi className="text-xs text-muted-foreground">{main.item.login?.username}</bdi>
+        {urlCount > 0 && <p className="mt-1 text-xs text-primary">{urlCount} URL{urlCount === 1 ? "" : "s"} to add</p>}
         {main.totpStatus === "invalid" && <p className="text-xs text-amber-800 dark:text-amber-300">Invalid TOTP</p>}
       </div>
       {moved.length > 0 && (
@@ -112,10 +115,6 @@ export default function JoinPreview({ result, summary, onApprove }: {
     const details = action === "archive" ? result.archiveChoices.get(source) : undefined;
     const choice = details || (action !== "keep" && totp?.canArchiveOrRemove && totp.source === source);
     const approved = outcome !== "active";
-    const archiveCopies = details && [
-      details.notes && "notes",
-      details.fields > 0 && `${details.fields} custom field${details.fields === 1 ? "" : "s"}`,
-    ].filter(Boolean).join(" and ");
     const reasons = choice ? [] : (retained.get(source) ?? []).filter(reason => {
       if (reason === passkeyWarning) return removing || untouchedPasskeys.has(source);
       if (reason === "Contains TOTP") return removing || !backedUp.has(source);
@@ -151,9 +150,9 @@ export default function JoinPreview({ result, summary, onApprove }: {
             <Warnings inline reasons={reasons} source={source} />
           </div>
         )}
-        {archiveCopies && <p>{approved
-          ? `The archive keeps the original ${archiveCopies}.`
-          : `If archived, copy ${archiveCopies} to ${summary.main}.`}</p>}
+        {details?.notes && <p>{approved
+          ? "The archive keeps the original notes."
+          : `If archived, copy notes to ${summary.main}.`}</p>}
         {totp?.source === source && source.totp === "identical" && !removal &&
           <p>The kept login already has this TOTP key.</p>}
         {removing && choice && <p className="text-destructive">Removal deletes this login’s copy of the TOTP key from the export.</p>}
@@ -185,14 +184,16 @@ export default function JoinPreview({ result, summary, onApprove }: {
       {Array.from({ length: Math.ceil(cards.length / groupSize) }, (_, group) => {
         const start = group * groupSize;
         const end = Math.min(start + groupSize, cards.length);
+        const sources = summary.sources.slice(start, end);
         return (
           <div key={start} className="py-5">
             {cards.length > groupSize && (
               <p className="mb-3 text-xs font-medium text-muted-foreground">Logins {start + 1}–{end} of {cards.length}</p>
             )}
-            <JoinMap start={start} main={plan.main} sources={summary.sources.slice(start, end)}>
+            <JoinMap start={start} main={plan.main} sources={sources} urlCount={summary.urlCount}>
               {cards.slice(start, end)}
             </JoinMap>
+            <JoinFieldDetails sources={sources} />
           </div>
         );
       })}

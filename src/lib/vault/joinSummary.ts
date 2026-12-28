@@ -1,4 +1,4 @@
-import type { JoinResult, PasskeyOption } from "./applyJoin";
+import type { FieldComparison, JoinResult, PasskeyOption } from "./applyJoin";
 import type { JoinSource } from "./joinDuplicates";
 import type { VaultItem } from "@/lib/openInBitwarden";
 
@@ -9,6 +9,7 @@ type Transfer = {
 
 export type JoinSummary = {
   main: string;
+  urlCount: number;
   archived: number;
   removed: number;
   sources: {
@@ -16,6 +17,7 @@ export type JoinSummary = {
     outcome: "archived" | "removed" | "active";
     transfers: Transfer[];
     reused?: string[];
+    fieldActions?: FieldComparison["status"][];
     removal?: { omitted: string[]; matched: string[] };
   }[];
 };
@@ -48,12 +50,12 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
   const removed = new Set(result.removed);
   const totpBackups = new Map(result.totpBackups.filter(key => key.selected).map(key => [key.source, key]));
   const bySource = new Map(result.plan.sources.map(source => [
-    source, { unique: 0, shared: 0, keys: [] as PasskeyOption[] },
+    source, { unique: 0, shared: [] as number[], keys: [] as PasskeyOption[] },
   ]));
   for (const url of result.addedUrls) {
     for (const source of url.sources) {
       const counts = bySource.get(source)!;
-      if (url.sources.size > 1) counts.shared++;
+      if (url.sharedNumber) counts.shared.push(url.sharedNumber);
       else counts.unique++;
     }
   }
@@ -61,6 +63,7 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
 
   return {
     main: result.plan.main.displayName,
+    urlCount: result.addedUrls.length,
     archived: archived.size,
     removed: removed.size,
     sources: result.plan.sources.map(source => {
@@ -69,32 +72,43 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
       const transfers: Transfer[] = [];
       const add = (kind: Transfer["kind"], label: string) => transfers.push({ kind, label });
       if (unique) add("url", unique === 1 ? "URL" : `${unique} URLs`);
-      if (shared) add("url", shared === 1 ? "Shared URL" : `${shared} shared URLs`);
+      if (shared.length) add("url", `Shared URL${shared.length === 1 ? "" : "s"} ${shared.join(", ")}`);
       if (result.totp?.source === source && source.totp === "copy") add("totp", "Active TOTP");
-      const active = keys.findIndex(key => key.action === "active");
-      if (active >= 0) add("passkey", keys.length === 1 ? "Active passkey" : `Passkey ${active + 1} active`);
+      const active = keys.find(key => key.action === "active");
+      if (active) add("passkey", `Passkey ${active.number} active`);
       const reused: string[] = [];
       const totp = totpBackups.get(source);
       if (totp?.fieldName) add("totp", "TOTP backup");
       if (totp?.existing) reused.push("TOTP uses existing backup");
+      if (totp?.shared) reused.push("TOTP shares new backup");
       const backups: number[] = [];
-      for (const [i, key] of keys.entries()) {
-        if (key.fieldName) backups.push(i + 1);
-        if (!key.reusedBackup) continue;
-        const name = keys.length === 1 ? "Passkey" : `Passkey ${i + 1}`;
+      for (const key of keys) {
+        if (key.fieldName) backups.push(key.number);
+        if (key.action !== "backup" || !key.reusedBackup) continue;
+        const name = `Passkey ${key.number}`;
         reused.push(name + (key.reusedBackup === "shared" ? " shares new backup" : " uses existing backup"));
       }
       if (backups.length > 1) add("passkey", `Passkeys ${backups.join(", ")} backed up`);
-      else if (backups.length) add("passkey", keys.length === 1 ? "Passkey backup" : `Passkey ${backups[0]} backup`);
+      else if (backups.length) add("passkey", `Passkey ${backups[0]} backup`);
       const order = result.noteOrder.get(source.entry.index);
       if (order) add("notes", result.noteOrder.size > 1 ? `Notes ${order} of ${result.noteOrder.size}` : "Notes");
+      else if (outcome === "archived" && source.entry.item.notes && result.archiveChoices.has(source)) {
+        reused.push("Notes already included");
+      }
       const fields = result.customFields.get(source);
-      if (fields && !fields.blocked && (fields.action === "copy" || archived.has(source))) {
-        add("fields", fields.count === 1 ? "1 custom field" : `${fields.count} custom fields`);
+      const fieldActions = fields?.comparisons.map(({ status }) =>
+        fields.blocked && status !== "matches" ? "unavailable" : status);
+      const sharedFields = fieldActions?.filter(status => status === "shared").length;
+      if (sharedFields) reused.push(`Shares ${sharedFields} custom field${sharedFields === 1 ? "" : "s"}`);
+      if (fields?.count) {
+        const renamed = fieldActions?.filter(status => status === "rename").length;
+        const label = fields.count === 1 ? "1 custom field" : `${fields.count} custom fields`;
+        add("fields", renamed ? `${label} · ${renamed} renamed` : label);
       }
       return {
         name: source.entry.displayName, outcome, transfers,
-        ...(reused.length > 0 && { reused }),
+        ...(fieldActions?.length && { fieldActions }),
+        ...(reused.length > 0 && { reused: [...new Set(reused)] }),
         ...(outcome === "removed" && { removal: removalDetails(result.plan.main.item, source) }),
       };
     }),

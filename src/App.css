@@ -289,10 +289,15 @@
   vertical-align: top;
   padding-block: 0.5rem;
 }
+.join-compare .join-password :is(td, th),
+.join-fields tbody :is(td, th) {
+  vertical-align: middle;
+  padding-block: 0.25rem;
+}
+.join-fields td > div > span { min-width: 0; white-space: pre-wrap; }
 .join-compare :is(td, th):not(:last-child) { padding-right: 0.75rem; }
 .join-compare th { font-weight: 500; }
-.join-compare thead th:first-child { width: 16%; }
-.join-compare thead th:last-child { width: 47%; }
+.join-compare thead th:first-child { width: 5rem; }
 .join-compare thead th { padding-top: 0; }
 .join-compare :is(td, th):first-child:not([colspan]) { color: var(--muted-foreground); }
 .join-compare tr:has(th[scope="row"]) { border-top: 1px solid var(--border); }
@@ -306,7 +311,8 @@
   .join-sources nav button { padding: 0.5rem; }
 }
 @container (width < 28rem) {
-  .join-compare thead th:first-child { width: 22%; }
+  .join-compare thead th:first-child { width: 4.375rem; }
+  .join-compare thead th:last-child { width: 40%; }
   .join-compare :is(td, th):not(:last-child) { padding-right: 0.375rem; }
 }
 @container (width >= 37rem) {

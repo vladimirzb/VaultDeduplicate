@@ -1,18 +1,16 @@
 import { parse } from "tldts";
+import { isValidId, type DecryptedVault, type VaultItem } from "../openInBitwarden.ts";
 import { indexOriginalItems, originalIndex } from "./vaultState.ts";
-
-import type {
-  DecryptedVault,
-  VaultItem,
-} from "@/lib/openInBitwarden";
 
 type NormalizedDomain = {
   domain: string;
   name: string;
 };
 
+export type DetectionMode = "strict" | "balanced" | "broad";
+
 type DomainMatch =
-  | { type: "same-domain" }
+  | { type: "same-domain"; site: string }
   | { type: "similar-domain"; commonText: string };
 
 export type DuplicateEntry = {
@@ -22,6 +20,7 @@ export type DuplicateEntry = {
   original: VaultItem;
   uniqueId: boolean;
   totpStatus: "absent" | "invalid" | "configured";
+  totpLabel: string;
   hasPasskey: boolean;
 };
 
@@ -36,9 +35,11 @@ export function isProtectedLogin(entry: DuplicateEntry) {
 
 export type DuplicateGroup = {
   id: number;
+  selected?: true;
   username: string;
   entries: DuplicateEntry[];
   matches: ScanMatch[];
+  sharesDomain: boolean;
   passwordStatus: "match" | "different" | "unknown";
   protectedCount: number;
 };
@@ -58,7 +59,7 @@ export function parseHttpUrl(uri: unknown): URL | null {
 
   try {
     const url = new URL(
-      text.includes("://") ? text : `https://${text}`
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`
     );
 
     return url.protocol === "http:" || url.protocol === "https:"
@@ -145,10 +146,10 @@ function comparePasswords(
 
 type ScanEntry = { index: number; uris: string[] };
 type ScanMatch = { a: number; b: number; domain: DomainMatch };
-export type ScanGroup = { indexes: number[]; matches: ScanMatch[] };
+export type ScanGroup = { indexes: number[]; matches: ScanMatch[]; sharesDomain: boolean };
 
 export function isActiveLogin(item: VaultItem) {
-  return item.type === 1 && !item.deletedDate && item.archivedDate == null;
+  return item.type === 1 && !!item.login && !item.deletedDate && item.archivedDate == null;
 }
 
 // Only send indexes and URLs to the worker. Each bucket has one exact, case-sensitive username.
@@ -157,7 +158,9 @@ export function scanInput(vault: DecryptedVault): ScanEntry[][] {
   vault.items.forEach((item, index) => {
     const username = item.login?.username;
     if (!isActiveLogin(item) || !username?.trim()) return;
-    const uris = item.login?.uris?.flatMap(record => record?.uri ? [record.uri] : []);
+    // Regular expressions, Never and unknown rules cannot establish a website match.
+    const uris = item.login?.uris?.flatMap(record =>
+      record?.uri && (record.match == null || [0, 1, 2, 3].includes(record.match)) ? [record.uri] : []);
     if (!uris?.length) return;
     const bucket = buckets.get(username) ?? [];
     bucket.push({ index, uris });
@@ -166,7 +169,7 @@ export function scanInput(vault: DecryptedVault): ScanEntry[][] {
   return [...buckets.values()].filter(bucket => bucket.length > 1);
 }
 
-function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | null>): ScanGroup[] {
+function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | null>, mode: DetectionMode): ScanGroup[] {
   const parent = new Map<number, number>();
   const links: ScanMatch[] = [];
 
@@ -190,27 +193,32 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
     const second = root(b);
     if (first === second) return;
     const domain: DomainMatch = left.domain === right.domain
-      ? { type: "same-domain" }
+      ? { type: "same-domain", site: left.domain }
       : { type: "similar-domain", commonText: getCommonText(left.name, right.name) };
     parent.set(second, first);
     links.push({ a, b, domain });
   }
 
   // Connect exact matches first. Only one representative per domain needs fuzzy matching.
-  const domains = new Map<string, Representative>();
+  const domains = new Map<string, Representative & { count: number; lastIndex: number }>();
   for (const { index, uris } of entries) {
     for (const uri of uris) {
       let domain = cache.get(uri);
       if (domain === undefined) {
         const url = parseHttpUrl(uri);
         domain = url ? getNormalizedDomain(url) : null;
+        if (domain && url && mode === "strict") domain.domain = url.hostname.replace(/\.$/, "");
         cache.set(uri, domain);
       }
       if (!domain) continue;
       const first = domains.get(domain.domain);
       const current = { index, ...domain };
-      if (first) connect(first, current);
-      else domains.set(domain.domain, current);
+      if (!first) domains.set(domain.domain, { ...current, count: 1, lastIndex: index });
+      else if (first.lastIndex !== index) {
+        first.lastIndex = index;
+        first.count++;
+        connect(first, current);
+      }
     }
   }
 
@@ -219,9 +227,9 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
   function minimumLength({ name }: Representative) {
     return Math.max(MINIMUM_COMMON_CHARACTERS, Math.ceil(name.length * MINIMUM_SIMILARITY));
   }
-  const fuzzy = [...domains.values()].filter(({ name }) =>
+  const fuzzy = mode === "broad" ? [...domains.values()].filter(({ name }) =>
     !name.startsWith("xn--") && name.length >= MINIMUM_COMMON_CHARACTERS
-  );
+  ) : [];
   fuzzy.sort((a, b) => minimumLength(a) - minimumLength(b));
   const byLength = new Map<number, Map<string, Representative>>();
   for (const current of fuzzy) {
@@ -242,45 +250,76 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
   const groups = new Map<number, ScanGroup>();
   for (const { index } of entries) {
     const id = root(index);
-    const group = groups.get(id) ?? { indexes: [], matches: [] };
+    const group = groups.get(id) ?? { indexes: [], matches: [], sharesDomain: false };
     group.indexes.push(index);
     groups.set(id, group);
   }
   for (const link of links) groups.get(root(link.a))!.matches.push(link);
+  // Exact links can form a chain without one domain shared by every login.
+  for (const { index, count } of domains.values()) {
+    if (count < 2) continue;
+    const group = groups.get(root(index))!;
+    if (count === group.indexes.length) group.sharesDomain = true;
+  }
   return [...groups.values()].filter(group => group.indexes.length > 1);
 }
 
-export function scanDuplicates(buckets: ScanEntry[][]): ScanGroup[] {
+export function scanDuplicates(buckets: ScanEntry[][], mode: DetectionMode = "balanced"): ScanGroup[] {
   const cache = new Map<string, NormalizedDomain | null>();
-  return buckets.flatMap(entries => scanBucket(entries, cache));
+  return buckets.flatMap(entries => scanBucket(entries, cache, mode));
 }
 
 // Bind results to the exact snapshot checked by the join dialog.
 export function duplicateGroups(vault: DecryptedVault, groups: ScanGroup[], originals = indexOriginalItems(vault)): DuplicateGroup[] {
-  return groups.map(({ indexes, matches }) => {
+  return groups.map(({ indexes, matches, sharesDomain }) => {
+    // Number keys once in group order, before choosing a main login or ignoring sources.
+    const totpLabels = new Map<string, string>();
     const entries = indexes.map(index => {
       const item = vault.items[index];
       const position = originalIndex(vault, index);
+      const key = item.login?.totp;
+      const totpStatus = getTotpStatus(key);
+      if (key && totpStatus === "configured" && !totpLabels.has(key)) totpLabels.set(key, `Key ${totpLabels.size + 1}`);
       return {
         index, item,
         displayName: originals.displayNames[position],
         original: originals.items[position],
-        uniqueId: !!item.id && !!originals.byId.get(item.id.toLowerCase()),
-        totpStatus: getTotpStatus(item.login?.totp),
+        uniqueId: isValidId(item.id) && !!originals.byId.get(item.id.toLowerCase()),
+        totpStatus,
+        totpLabel: key ? totpLabels.get(key) ?? "Invalid" : "None",
         hasPasskey: !!item.login?.fido2Credentials?.length,
       };
     });
     return {
       id: indexes[0],
-      username: entries[0].item.login!.username!,
+      username: entries[0].item.login?.username ?? "",
       entries,
       matches,
+      sharesDomain,
       passwordStatus: comparePasswords(entries),
       protectedCount: entries.filter(isProtectedLogin).length,
     };
   });
 }
 
-export function findDuplicates(vault: DecryptedVault): DuplicateGroup[] {
-  return duplicateGroups(vault, scanDuplicates(scanInput(vault)));
+export function selectedLoginGroup(
+  vault: DecryptedVault,
+  indexes: readonly number[],
+  originals = indexOriginalItems(vault)
+): DuplicateGroup {
+  if (indexes.length < 2 || new Set(indexes).size !== indexes.length) {
+    throw new Error("Select at least two distinct logins.");
+  }
+  for (const index of indexes) {
+    if (!Number.isInteger(index) || !vault.items[index] || !isActiveLogin(vault.items[index])) {
+      throw new Error("Only active logins can be joined.");
+    }
+  }
+  const [group] = duplicateGroups(vault, [{ indexes: [...indexes], matches: [], sharesDomain: false }], originals);
+  const sameUser = group.username.trim() && group.entries.every(entry => entry.item.login?.username === group.username);
+  return { ...group, selected: true, username: sameUser ? group.username : "" };
+}
+
+export function findDuplicates(vault: DecryptedVault, mode: DetectionMode = "balanced"): DuplicateGroup[] {
+  return duplicateGroups(vault, scanDuplicates(scanInput(vault), mode));
 }

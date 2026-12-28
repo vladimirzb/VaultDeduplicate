@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { argon2Sync, createDecipheriv, createHash, createHmac } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
+import fs, { mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import test from "node:test";
 import { runCryptoInWorker } from "../electron/cryptoWorker.ts";
 import { bitwardenURL, csp, entryURL, localAsset } from "../electron/windowSecurity.ts";
 import { saveEncrypted } from "../electron/save.ts";
-import { isDecryptedVault } from "../electron/vault.ts";
+import { isDecryptedVault, missingExportFields } from "../electron/vault.ts";
 import { findDuplicates } from "../src/lib/vault/findDuplicates.ts";
 import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 
@@ -152,6 +152,15 @@ function readExport(envelope, password) {
   return JSON.parse(read(envelope.data));
 }
 
+test("the export notice lists only missing defaults and never includes folder data", () => {
+  const vault = { items: [] };
+  const folders = [{ name: "Synthetic" }];
+  assert.deepEqual(missingExportFields(vault), { encrypted: false, folders: [] });
+  assert.deepEqual(missingExportFields({ ...vault, folders }), { encrypted: false });
+  assert.deepEqual(missingExportFields({ ...vault, encrypted: false }), { folders: [] });
+  assert.deepEqual(missingExportFields({ ...vault, encrypted: false, folders }), {});
+});
+
 test("exports authenticated Argon2id envelopes with fresh salts and preserves unknown fields", async () => {
   const vault = { items: [{ name: "Private test", type: 1, x: { nested: true } }], extra: "Ω" };
   const expected = { ...vault, folders: [], encrypted: false };
@@ -184,6 +193,48 @@ test("saves one complete private file and never overwrites another destination",
     assert.equal((await saveEncrypted(link, "other")).ok, false);
   }
   assert.equal(await readFile(path, "utf8"), output);
+});
+
+test("a failed portal export only cleans up the file it created", { skip: process.platform !== "linux" }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "vault-portal-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const portal = "/run/user/1000/doc/synthetic/vault.json";
+  const path = join(dir, "vault.json");
+  const { open, lstat, unlink } = fs;
+  let failure = "write";
+  t.mock.method(fs, "open", async (name, flags, mode) => {
+    if (name !== portal) return open(name, flags, mode);
+    const file = await open(path, flags, mode);
+    if (failure === "write") {
+      t.mock.method(file, "writeFile", async () => {
+        await file.write("partial");
+        throw new Error("Disk full");
+      });
+    } else if (failure) {
+      t.mock.method(file, "sync", async () => {
+        if (failure === "replaced") {
+          await unlink(path);
+          await fs.writeFile(path, "replacement");
+        }
+        throw new Error("Sync failed");
+      });
+    }
+    return file;
+  });
+  t.mock.method(fs, "lstat", (name, options) => lstat(name === portal ? path : name, options));
+  t.mock.method(fs, "unlink", name => unlink(name === portal ? path : name));
+  for (failure of ["write", "sync"]) {
+    assert.equal((await saveEncrypted(portal, "data")).ok, false);
+    assert.deepEqual(await readdir(dir), []);
+  }
+  failure = "replaced";
+  assert.match((await saveEncrypted(portal, "data")).error, /incomplete/);
+  assert.match((await saveEncrypted(portal, "data")).error, /already exists/);
+  assert.equal(await readFile(path, "utf8"), "replacement");
+  await unlink(path);
+  failure = "";
+  assert.equal((await saveEncrypted(portal, "data")).ok, true);
+  assert.equal(await readFile(path, "utf8"), "data");
 });
 
 test("allowlists local UI assets and exact Bitwarden item IDs only", () => {

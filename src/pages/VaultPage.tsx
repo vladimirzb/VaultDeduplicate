@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   Archive,
@@ -10,7 +10,9 @@ import {
 
 import { useJsonImported } from "@/context/jsonImportedContext";
 
-import { duplicateGroups, scanInput, type DuplicateGroup, type ScanGroup } from "@/lib/vault/findDuplicates";
+import {
+  duplicateGroups, isActiveLogin, scanInput, selectedLoginGroup, type DetectionMode, type DuplicateGroup, type ScanGroup,
+} from "@/lib/vault/findDuplicates";
 import { parseItemDate, type DecryptedVault, type VaultItem } from "@/lib/openInBitwarden";
 import { formatItemDate } from "@/lib/vault/joinDuplicates";
 import { matchesSearch } from "@/lib/vault/searchVault";
@@ -44,7 +46,9 @@ import {
 import VaultJsonDialog from "@/components/dialogs/VaultJsonDialog";
 import ExportVaultDialog from "@/components/dialogs/ExportVaultDialog";
 import ItemDetailsDialog from "@/components/dialogs/ItemDetailsDialog";
+import JoinDuplicatesDialog from "@/components/dialogs/JoinDuplicatesDialog";
 import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
+import { PageControls, pageRange } from "@/components/PageControls";
 
 const DuplicatesPage = lazy(() => import("@/pages/DuplicatesPage"));
 
@@ -54,7 +58,6 @@ type Props = {
 
 type Tab = "all" | "duplicates" | "archived" | "progress";
 type Confirmation = "reset" | "back" | null;
-const pageSize = 200;
 
 const itemTypes: Record<number, string> = {
   1: "Login",
@@ -70,7 +73,10 @@ function getItemType(type: number): string {
 
 function useDuplicateScan(vault: DecryptedVault | null) {
   const { originals } = useJsonImported();
-  const [result, setResult] = useState<{ vault: DecryptedVault; groups: DuplicateGroup[] | null }>();
+  const [mode, setMode] = useState<DetectionMode>("balanced");
+  const [result, setResult] = useState<{
+    vault: DecryptedVault; mode: DetectionMode; groups: DuplicateGroup[] | null; edited?: DuplicateGroup[];
+  }>();
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -78,30 +84,45 @@ function useDuplicateScan(vault: DecryptedVault | null) {
     let worker: Worker | undefined;
     const failed = () => {
       worker?.terminate();
-      setResult({ vault, groups: null });
+      setResult({ vault, mode, groups: null });
     };
     try {
       worker = new Worker(new URL("../lib/vault/duplicateWorker.ts", import.meta.url), { type: "module" });
       worker.onmessage = ({ data }: MessageEvent<ScanGroup[]>) => {
         worker?.terminate();
-        setResult({ vault, groups: duplicateGroups(vault, data, originals) });
+        setResult({ vault, mode, groups: duplicateGroups(vault, data, originals) });
       };
       worker.onerror = failed;
       worker.onmessageerror = failed;
-      worker.postMessage(scanInput(vault));
+      worker.postMessage({ buckets: scanInput(vault), mode });
     } catch {
       failed();
     }
-    // Discard late messages from a prior snapshot after a join, Undo, Reset or close.
+    // A late message must never replace results for a different vault or mode.
     return () => {
       if (!worker) return;
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
     };
-  }, [vault, attempt, originals]);
+  }, [vault, mode, attempt, originals]);
 
+  const scan = result?.vault === vault && result.mode === mode ? result : undefined;
+  const groups = scan?.edited ?? scan?.groups;
   return {
-    groups: result?.vault === vault ? result.groups : undefined,
+    mode,
+    changeMode(next: DetectionMode) {
+      setResult(undefined);
+      setMode(next);
+    },
+    groups,
+    editGroup(group: DuplicateGroup, indexes: number[]) {
+      if (!vault || !scan || !groups?.includes(group)) return;
+      // Keep the accordion identity even if the first login now belongs to another group too.
+      const edited = indexes.length < 2 ? groups.filter(g => g !== group) : groups.map(g =>
+        g === group ? { ...selectedLoginGroup(vault, indexes, originals), id: group.id } : g);
+      setResult({ ...scan, edited });
+    },
+    restoreGroups: scan?.edited ? () => setResult({ ...scan, edited: undefined }) : undefined,
     retry: () => {
       setResult(undefined);
       setAttempt(attempt + 1);
@@ -130,6 +151,12 @@ export default function VaultPage({ goBack }: Props) {
   const [hasOpenedDuplicates, setHasOpenedDuplicates] = useState(false);
   const [differences, setDifferences] = useState(false);
   const [selected, setSelected] = useState<{ item: VaultItem; name: string } | null>(null);
+  const [joinIndexes, setJoinIndexes] = useState(() => new Set<number>());
+
+  // A removal can shift every subsequent index in the working copy.
+  useLayoutEffect(() => {
+    setJoinIndexes(previous => previous.size ? new Set() : previous);
+  }, [decryptedVault]);
 
   const archivedOnly = tab === "archived";
   const allView = useState({ search: "", page: 1 });
@@ -157,21 +184,32 @@ export default function VaultPage({ goBack }: Props) {
       const position = originalIndex(decryptedVault, index);
       const name = originals.displayNames[position];
       if (!matchesSearch(item, search, name)) continue;
-      rows.push({ item, index: position, name, archivedAt: archivedOnly ? parseItemDate(item.archivedDate)! : "" });
+      rows.push({ item, index, position, name, archivedAt: archivedOnly ? parseItemDate(item.archivedDate)! : "" });
     }
     if (archivedOnly) rows.sort((a, b) => a.archivedAt < b.archivedAt ? 1 : a.archivedAt > b.archivedAt ? -1 : 0);
     return rows;
   }, [tab, archivedOnly, decryptedVault, originals, search]);
 
   const showActions = filteredItems.some(({ item }) => canOpenItem(item.id));
-  const pages = Math.ceil(filteredItems.length / pageSize);
-  const currentPage = Math.min(page, Math.max(1, pages));
-  const start = (currentPage - 1) * pageSize;
+  const { pages, currentPage, start, end } = pageRange(page, filteredItems.length);
 
   // Opening item details should leave the visible table untouched.
   const visibleRows = useMemo(() =>
-    filteredItems.slice(start, start + pageSize).map(({ item, index, archivedAt, name }) => (
-      <TableRow key={index}>
+    filteredItems.slice(start, end).map(({ item, index, position, archivedAt, name }) => (
+      <TableRow key={position} data-state={!archivedOnly && joinIndexes.has(index) ? "selected" : undefined}>
+        {!archivedOnly && (
+          <TableCell className="pl-3">
+            {isActiveLogin(item) && (
+              <Checkbox aria-label={`Select ${name} for join`} checked={joinIndexes.has(index)}
+                onCheckedChange={checked => setJoinIndexes(previous => {
+                  const next = new Set(previous);
+                  if (checked) next.add(index);
+                  else next.delete(index);
+                  return next;
+                })} />
+            )}
+          </TableCell>
+        )}
         <TableCell className="min-w-44 font-medium">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Button variant="link" size="sm" className="-my-1 h-7 px-0 text-sm"
@@ -179,15 +217,18 @@ export default function VaultPage({ goBack }: Props) {
               {name}
               <ChevronRight aria-hidden="true" className="size-3.5" />
             </Button>
-            {item.deletedDate ? <span className="text-xs text-muted-foreground">In trash</span>
-              : !archivedOnly && isArchivedItem(item) && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
-                  <Archive aria-hidden="true" className="size-3.5" /> Archived
-                </span>
-              )}
             <LoginIndicators item={item} />
           </div>
         </TableCell>
+        {!archivedOnly && (
+          <TableCell className="text-muted-foreground">
+            {isArchivedItem(item) ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+                <Archive aria-hidden="true" className="size-3.5" /> Archived
+              </span>
+            ) : item.deletedDate ? "In trash" : "Active"}
+          </TableCell>
+        )}
         <TableCell className="text-muted-foreground">{getItemType(item.type)}</TableCell>
         <TableCell className="text-muted-foreground">{item.login?.username || "—"}</TableCell>
         {archivedOnly && (
@@ -201,11 +242,11 @@ export default function VaultPage({ goBack }: Props) {
           </TableCell>
         )}
       </TableRow>
-    )), [filteredItems, start, archivedOnly, showActions]);
+    )), [filteredItems, start, end, archivedOnly, showActions, joinIndexes]);
 
   const totalItems = archivedOnly ? currentCounts.archived : currentCounts.total;
 
-  const { groups, retry } = useDuplicateScan(hasOpenedDuplicates ? decryptedVault : null);
+  const scan = useDuplicateScan(hasOpenedDuplicates ? decryptedVault : null);
 
   function showAll() {
     setTab("all");
@@ -295,7 +336,7 @@ export default function VaultPage({ goBack }: Props) {
             All items <span>{currentCounts.total}</span>
           </button>
           <button className="vault-tab" aria-pressed={tab === "duplicates"} onClick={showDuplicates}>
-            Duplicates {groups && <span>{groups.length}</span>}
+            Duplicates {scan.groups && <span>{scan.groups.length}</span>}
           </button>
           <button className="vault-tab" aria-pressed={archivedOnly} onClick={() => setTab("archived")}>
             Archived <span>{currentCounts.archived}</span>
@@ -304,7 +345,7 @@ export default function VaultPage({ goBack }: Props) {
             Progress {hasChanges && <span>{changeCount}</span>}
           </button>
         </nav>
-        {tab === "duplicates" && groups && (
+        {tab === "duplicates" && (
           <Label className="cursor-pointer py-2 font-normal">
             <Checkbox checked={differences} onCheckedChange={value => setDifferences(value === true)} />
             Only differences
@@ -327,14 +368,15 @@ export default function VaultPage({ goBack }: Props) {
               value={search}
               onChange={setSearch}
             />
-            {pages > 1 && (
-              <nav aria-label="Item pages" className="flex items-center gap-3 text-sm">
-                <Button variant="outline" size="sm" disabled={currentPage === 1}
-                  onClick={() => setView({ search, page: currentPage - 1 })}>Previous</Button>
-                <span role="status" className="text-muted-foreground tabular-nums">Page {currentPage} of {pages}</span>
-                <Button variant="outline" size="sm" disabled={currentPage === pages}
-                  onClick={() => setView({ search, page: currentPage + 1 })}>Next</Button>
-              </nav>
+            <PageControls label="Item pages" page={currentPage} pages={pages} onChange={page => setView({ search, page })} />
+            {!archivedOnly && (
+              <div className="flex items-center gap-2">
+                {joinIndexes.size > 0 && <>
+                  <span role="status" className="text-sm tabular-nums">{joinIndexes.size} selected</span>
+                  <Button variant="ghost" size="sm" onClick={() => setJoinIndexes(new Set())}>Clear selection</Button>
+                </>}
+                <JoinDuplicatesDialog indexes={joinIndexes} />
+              </div>
             )}
           </div>
 
@@ -348,7 +390,9 @@ export default function VaultPage({ goBack }: Props) {
             <Table ref={rememberTableScroll}>
               <TableHeader>
                 <TableRow>
+                  {!archivedOnly && <TableHead scope="col" className="w-10"><span className="sr-only">Select logins to join</span></TableHead>}
                   <TableHead scope="col">Name</TableHead>
+                  {!archivedOnly && <TableHead scope="col">Status</TableHead>}
                   <TableHead scope="col">Type</TableHead>
                   <TableHead scope="col">Username</TableHead>
                   {archivedOnly && <TableHead scope="col">Archived on</TableHead>}
@@ -359,7 +403,7 @@ export default function VaultPage({ goBack }: Props) {
                 {visibleRows}
                 {filteredItems.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={archivedOnly ? 4 : 3}>
+                    <TableCell colSpan={archivedOnly ? 4 : 5}>
                       <div className="flex flex-col items-center gap-3 py-8">
                         <p className="text-muted-foreground">
                           {search.trim() ? "No matching items." : "No items found."}
@@ -387,7 +431,7 @@ export default function VaultPage({ goBack }: Props) {
       {hasOpenedDuplicates && (
         <div hidden={tab !== "duplicates"}>
           <Suspense fallback={<p role="status">Scanning for duplicates…</p>}>
-            <DuplicatesPage groups={groups} active={tab === "duplicates"} retry={retry} differences={differences} />
+            <DuplicatesPage {...scan} active={tab === "duplicates"} differences={differences} />
           </Suspense>
         </div>
       )}

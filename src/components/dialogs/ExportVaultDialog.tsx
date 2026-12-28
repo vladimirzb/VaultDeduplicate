@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 
 import { useJsonImported } from "@/context/jsonImportedContext";
-import { exportBitwarden, MIN_EXPORT_PASSWORD_LENGTH, MAX_PASSWORD_BYTES } from "@/lib/openInBitwarden";
+import { exportBitwarden, missingExportFields, MIN_EXPORT_PASSWORD_LENGTH, MAX_PASSWORD_BYTES } from "@/lib/openInBitwarden";
 import { importLimitWarnings } from "@/lib/vault/importLimits";
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
@@ -112,16 +112,11 @@ export default function ExportVaultDialog() {
 
     exporting.current = true;
     setExportInProgress(true);
-    setError("");
-    setExportedCount(null);
+    reset();
 
     try {
       // The native command encrypts the vault and saves it via the system dialog.
-      const operation = exportBitwarden(snapshot, password);
-      setPassword("");
-      setConfirmation("");
-
-      if (await operation) {
+      if (await exportBitwarden(snapshot, password)) {
         markVaultExported(originalVault, snapshot);
         setExportedCount(snapshot.items.length);
       }
@@ -130,12 +125,12 @@ export default function ExportVaultDialog() {
     } finally {
       exporting.current = false;
       setExportInProgress(false);
-      setPassword("");
-      setConfirmation("");
     }
   }
 
   const exportText = busy ? "Exporting encrypted JSON..." : "Export encrypted JSON";
+  const defaults = decryptedVault && Object.entries(missingExportFields(decryptedVault))
+    .map(([name, value]) => `"${name}": ${JSON.stringify(value)}`).join(" and ");
 
   return (
     <Dialog
@@ -170,6 +165,11 @@ export default function ExportVaultDialog() {
                 {" · "}<span className={removedItemCount ? "text-destructive" : undefined}>{removedItemCount} removed</span>
               </span>
               All folders included. Your original file stays unchanged.
+              {defaults && (
+                <span className="mt-1 block">
+                  The export adds <code>{defaults}</code> to the vault JSON before encrypting it.
+                </span>
+              )}
             </DialogDescription>
           )}
         </DialogHeader>

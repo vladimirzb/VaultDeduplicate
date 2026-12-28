@@ -25,8 +25,12 @@ function matchesField(record: Record<string, unknown>, [name, value]: [string, u
   return Object.hasOwn(record, name) && JSON.stringify(value) === JSON.stringify(record[name]);
 }
 
-export function sameCustomField(a: Record<string, unknown>, b: Record<string, unknown>) {
-  return Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(field => matchesField(b, field));
+// Only the comparison uses sorted property names. Preserve array order and the full original record on export.
+export function recordIdentity(value: unknown): string {
+  return JSON.stringify(value, (_, part) => {
+    if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+    return Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]]));
+  });
 }
 
 export function unmergedFields(main: VaultItem, source: VaultItem) {

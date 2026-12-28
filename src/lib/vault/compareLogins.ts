@@ -1,14 +1,25 @@
 import { parseItemDate } from "../openInBitwarden.ts";
-import { additionalData } from "./additionalData.ts";
-import { parseHttpUrl, type DuplicateGroup } from "./findDuplicates.ts";
+import { additionalData, recordIdentity } from "./additionalData.ts";
+import { isProtectedLogin, parseHttpUrl, type DuplicateGroup } from "./findDuplicates.ts";
 import { backupPrefix, formatItemDate, normalizeValue } from "./joinDuplicates.ts";
 
 export function countLogins(groups: DuplicateGroup[]) {
+  // Only edited groups can overlap.
+  const seen = groups.some(group => group.selected) ? new Set<number>() : null;
   let related = 0;
   let protectedCount = 0;
   for (const group of groups) {
-    related += group.entries.length;
-    protectedCount += group.protectedCount;
+    if (!seen) {
+      related += group.entries.length;
+      protectedCount += group.protectedCount;
+      continue;
+    }
+    for (const entry of group.entries) {
+      if (seen.has(entry.index)) continue;
+      seen.add(entry.index);
+      related++;
+      if (isProtectedLogin(entry)) protectedCount++;
+    }
   }
   return { related, protectedCount };
 }
@@ -41,7 +52,9 @@ function row(
 ): ComparisonRow | null {
   const normalized = values.map(normalizeValue);
   if (normalized.every(value => value === null)) return null;
-  const keys = normalized.map(value => JSON.stringify(value));
+  const keys = name === "Passkeys" || name === "Custom fields"
+    ? normalized.map(recordIdentity)
+    : normalized.map(value => JSON.stringify(value));
   const variants = new Map<string, number>();
   keys.forEach((key, i) => {
     if (normalized[i] !== null && !variants.has(key)) variants.set(key, variants.size + 1);
@@ -72,14 +85,14 @@ function dateRow(name: string, values: unknown[]) {
   return row(name, dates.map((date, i) => date ?? values[i]), (_, i) => formatItemDate(dates[i]));
 }
 
-export function comparisonRows({ entries }: DuplicateGroup, onlyDifferences: boolean) {
+export function comparisonRows({ entries, username }: DuplicateGroup, onlyDifferences: boolean) {
   const items = entries.map(entry => entry.item);
   const rows = [
+    username ? null : row("Username", items.map(({ login }) => login?.username?.trim() ? login.username : null), String),
     row("Websites", items.map(item => item.login?.uris),
       url => parseHttpUrl((url as { uri?: unknown })?.uri)?.hostname ?? "Other URL", { reveal: true }),
     row("Password", items.map(item => item.login?.password), () => "••••••••", { reveal: true, variants: true }),
-    row("TOTP", items.map(item => item.login?.totp),
-      (_, i, key) => entries[i].totpStatus === "invalid" ? "Invalid" : key ? `Key ${key}` : "Configured"),
+    row("TOTP", items.map(item => item.login?.totp), (_, i) => entries[i].totpLabel),
     row("Passkeys", items.map(item => item.login?.fido2Credentials),
       (keys, _, variant) => variant ? `${count(keys)} · Set ${variant}` : count(keys)),
     row("Notes", items.map(item => item.notes), () => "Present", { reveal: true, variants: true }),

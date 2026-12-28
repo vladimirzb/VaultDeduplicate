@@ -1,16 +1,53 @@
 import { parseItemDate, type VaultItem } from "../openInBitwarden.ts";
-import { additionalData } from "./additionalData.ts";
+import { additionalData, recordIdentity } from "./additionalData.ts";
+import type { FieldComparison } from "./applyJoin.ts";
 import { backupLabel, type CellValue } from "./compareLogins.ts";
 import { parseHttpUrl } from "./findDuplicates.ts";
 import { formatItemDate, getMatchType } from "./joinDuplicates.ts";
 
 const fieldTypes = ["Text", "Hidden", "Boolean", "Linked"];
 
+type FieldRow = { keptIndex?: number; sourceIndex?: number; status: FieldComparison["status"] | "kept" };
+
+export function customFieldRows(main: VaultItem, source: VaultItem, comparisons?: FieldComparison[]) {
+  const kept = (main.fields ?? []).map(recordIdentity);
+  const remaining = new Set(kept.keys());
+  const rows: FieldRow[] = [];
+  for (const [sourceIndex, field] of (source.fields ?? []).entries()) {
+    const status = comparisons?.[sourceIndex]?.status ?? "matches";
+    let keptIndex;
+    if (status === "matches" || status === "unavailable") {
+      const identity = recordIdentity(field);
+      for (const index of remaining) {
+        if (kept[index] === identity) {
+          keptIndex = index;
+          remaining.delete(index);
+          break;
+        }
+      }
+    }
+    rows.push({ keptIndex, sourceIndex, status });
+  }
+  // Reserve exact matches before pairing a conflict with the same name or an earlier numbered copy.
+  for (const [i, row] of rows.entries()) {
+    if (row.keptIndex !== undefined) continue;
+    const owner = comparisons?.[i]?.keptIndex;
+    if (owner !== undefined && remaining.delete(owner)) row.keptIndex = owner;
+    else if (row.status === "matches") row.status = "shared";
+  }
+  for (const keptIndex of remaining) rows.push({ keptIndex, status: "kept" });
+  return rows;
+}
+
 export function customFieldValues(item: VaultItem): CellValue[] {
   return (item.fields ?? []).map((field, i) => {
     const type = backupLabel(field) ?? fieldTypes[field.type ?? -1] ?? "Unknown";
-    const detail = [field.name, field.value].filter(Boolean).join(" · ");
-    return { label: `Field ${i + 1} · ${type}`, id: detail ? `field-${i}` : undefined, detail };
+    const link = field.linkedId;
+    const target = link === 100 ? "Username" : link === 101 ? "Password" : `ID ${link}`;
+    const named = field.name?.trim();
+    const label = `${named ? "Field" : "Unnamed field"} ${i + 1} · ${type}`;
+    const detail = [named && field.name, field.value, link != null && `Linked to ${target}`].filter(Boolean).join(" · ");
+    return { label, id: detail ? `field-${i}` : undefined, detail };
   });
 }
 

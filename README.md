@@ -34,7 +34,8 @@
 Explore a sample vault without opening your own export. The app fills in the demo password.
 
 1. Choose **Try the demo vault** → **Everyday duplicates** → **Unlock vault**.
-2. Open **Duplicates** and expand **Demo main login** to compare four logins side by side.
+2. Open **Duplicates**. The default **Balanced** mode groups three logins.
+3. Set **Detection** to **Broad** and expand **Demo main login** to compare all four. Open **Why grouped?** to see the matching sites and shared text.
 
 <p align="center">
   <picture>
@@ -52,11 +53,15 @@ All four passwords match, but **Key 1** and **Key 2** identify different two-fac
 
 | Choose the built-in demo | Unlock the sample file |
 | :---: | :---: |
-| [![Opening screen with Try the demo vault below the file picker](docs/screenshots/open-vault.png)](docs/screenshots/open-vault.png) | [![Unlock screen with Everyday duplicates selected, Multiple passkeys available and the password masked](docs/screenshots/unlock-demo.png)](docs/screenshots/unlock-demo.png) |
+| [![Opening screen with Try the demo vault below the file picker](docs/screenshots/open-vault.png)](docs/screenshots/open-vault.png) | [![Unlock screen showing all three demo vaults and the masked password](docs/screenshots/unlock-demo.png)](docs/screenshots/unlock-demo.png) |
 
-**All items** contains four logins and a secure note. In **Duplicates**, turn on **Only differences** to hide matching columns. **Additional data** shows why *Demo protected login* needs review without revealing the extra information.
+**All items** contains four logins and a secure note. In **Duplicates**, choose **Broad** and turn on **Only differences** to hide matching columns. **Additional data** shows why *Demo protected login* needs review without revealing the extra information.
 
 ![Filtered comparison showing websites, TOTP keys, passkey counts, additional data and modification dates](docs/screenshots/duplicate-overview.png)
+
+Choose **Edit group** and uncheck *Demo similar-domain login* to compare only the other three. Save the group, then choose **Restore detected groups** to bring back the original four.
+
+![Edit group with three logins checked and Demo similar-domain login unchecked](docs/screenshots/edit-group.png)
 
 </details>
 
@@ -65,7 +70,7 @@ All four passwords match, but **Key 1** and **Key 2** identify different two-fac
 
 **1. Choose logins to join**
 
-Select **Join**. Choose **Keep** for *Demo main login* and **Join** for *Demo same-domain login* and *Demo protected login*. Leave *Demo similar-domain login* on **Ignore**. The websites help you identify each login.
+In **Broad** mode, select **Join**. Choose **Keep** for *Demo main login* and **Join** for *Demo same-domain login* and *Demo protected login*. Leave *Demo similar-domain login* on **Ignore**. The websites help you identify each login.
 
 Hover over the ⓘ beside **Extra fields won’t transfer** or focus it with **Tab**. The demo shows that the kept login lacks `item.syntheticMetadata`. The tooltip lists field names and hides their values.
 
@@ -86,7 +91,7 @@ Choose **Join and archive 1 login** and open **All items**. The same-domain logi
 
 | Before · 5 active | After · 4 active and 1 archived |
 | :---: | :---: |
-| [![Original demo vault with four logins and one secure note](docs/screenshots/all-items.png)](docs/screenshots/all-items.png) | [![All five items with the same-domain login marked Archived and the protected login still active](docs/screenshots/modified-vault.png)](docs/screenshots/modified-vault.png) |
+| [![All items with three active logins checked and Join selected available](docs/screenshots/all-items.png)](docs/screenshots/all-items.png) | [![All five items with the same-domain login marked Archived and the protected login still active](docs/screenshots/modified-vault.png)](docs/screenshots/modified-vault.png) |
 
 **4. Inspect the changes and undo**
 
@@ -102,16 +107,16 @@ Close the comparison and choose **Undo** to reverse the join. The same-domain lo
 <summary><strong>Choose an active passkey or save a hidden backup</strong></summary>
 
 1. In **Everyday duplicates**, keep *Demo main login*. Join *Demo same-domain login* and *Demo protected login*. Choose **Review join** and verify both URLs.
-2. Select *Demo same-domain login* and choose **Use as active TOTP**. Switch to *Demo protected login* and choose **Save as hidden field** for its TOTP.
-3. On *Demo protected login*, choose **Use as active passkey**, then **Review changes**. The preview shows one active passkey and one hidden TOTP field. The extra metadata on *Demo protected login* keeps it active.
+2. Select *Demo same-domain login* and choose **Use as active TOTP**. Switch to *Demo protected login* and choose **Copy backup to Demo main login (Hidden custom field)** for its TOTP.
+3. On *Demo protected login*, choose **Copy for sign-in**, then **Review changes**. The preview shows one active passkey and one hidden TOTP field. The extra metadata on *Demo protected login* keeps it active.
 
-![Passkey menu with Leave unchanged, Use as active passkey and Save as hidden field available for Demo protected login](docs/screenshots/passkey-actions.png)
+![Passkey menu showing the option to copy a backup to Demo main login as a hidden custom field](docs/screenshots/passkey-actions.png)
 
-Choose **Back** and change the passkey to **Save as hidden field**. Review again. The kept login now gets two hidden fields and no active passkey. **Details** shows the field names.
+Choose **Back** and change the passkey to **Copy backup to Demo main login**. Review again. The kept login now gets two hidden custom fields and no active passkey. **Details** shows the field names.
 
 ![Verify access with a TOTP backup and a passkey backup selected for Demo protected login, with all key values hidden](docs/screenshots/key-backups.png)
 
-To try archiving a backup source, start a fresh join. Keep *Demo protected login*, join *Demo same-domain login* and verify its website. Select **Save as hidden field** → **Review changes**. Choose **Archive** on *Demo same-domain login*, then **Join and archive 1 login**. The archived login keeps its original TOTP key. The protected login keeps its active key and gets a hidden copy of the other key.
+To try archiving a backup source, start a fresh join. Keep *Demo protected login*, join *Demo same-domain login* and verify its website. Select **Copy backup to Demo protected login** → **Review changes**. Choose **Archive** on *Demo same-domain login*, then **Join and archive 1 login**. The archived login keeps its original TOTP key. The protected login keeps its active key and gets a hidden copy of the other key.
 
 </details>
 
@@ -141,21 +146,27 @@ Choose **Try the demo vault** → **Multiple passkeys** → **Unlock vault**. In
 
 Select **Review join**. Select each source in turn. Under **Compare logins**, check the address and match rule, then click either one to verify it.
 
-- **Work laptop** · Choose **Save as hidden field** for both passkeys. **Use as active passkey** is disabled because *Main account* already has one.
-- **Personal phone** · Choose **Save as hidden field** for its TOTP and passkey.
-- **Travel tablet** · Choose **Save as hidden field** for its passkey. Under **Custom fields**, leave **Copy only if archived** selected. The green **Recommended** label marks this default.
+- **Work laptop** · Choose **Copy backup to Main account (Hidden custom field)** for **Passkey 2**. *Main account* keeps **Passkey 1** for sign-in. *Work laptop* keeps both originals and stays active. Back up **Passkey 3** to make archiving available in the next step.
 
-![Travel tablet selected in Verify access, with two masked custom fields and Copy only if archived marked Recommended](docs/screenshots/custom-field-options.png)
+  ![Main account keeps Passkey 1 and gets a hidden backup of Passkey 2 from Work laptop. Passkey 3 is set to Don’t copy.](docs/screenshots/passkey-comparison.png)
+
+- **Personal phone** · The yellow **TOTP skipped** warning means the phone’s key will stay on the phone login. Choose **Copy backup to Main account** for both its TOTP and its passkey.
+
+  ![Personal phone with a passkey backup selected and a warning that its TOTP will not be copied](docs/screenshots/totp-skipped.png)
+
+- **Travel tablet** · Choose **Copy backup to Main account** for its passkey. Under **Custom fields**, leave both fields checked. The green **Recommended** label marks this default.
+
+![Both masked custom fields are checked in the Travel tablet column. Dashes under Main account show it has neither field.](docs/screenshots/custom-field-options.png)
 
 **3. Preview the archive**
 
-Choose **Review changes**. Open **Checks** to see that *Main account* will receive five hidden fields. Its existing passkey and active TOTP stay unchanged.
+Choose **Review changes**. Open **Checks** to see that *Main account* will receive five hidden key backups and two custom fields from *Travel tablet*. Its existing passkey and active TOTP stay unchanged.
 
-Choose **Archive** on *Work laptop* and *Personal phone* in the diagram. Leave *Travel tablet* set to **Keep active**. Its arrow shows that *Main account* will receive the tablet’s website and a passkey backup.
+Choose **Archive** on *Work laptop* and *Personal phone* in the diagram. Leave *Travel tablet* set to **Keep active**. Its arrow shows that *Main account* will receive the tablet’s website, a passkey backup and two custom fields.
 
 ![Join preview showing both Work laptop passkeys being backed up, Work laptop and Personal phone marked for archiving, and Travel tablet staying active](docs/screenshots/join-diagram.png)
 
-Choose **Archive** on *Travel tablet*. Its arrow to *Main account* now includes notes and two custom fields. The archived tablet keeps the originals.
+Choose **Archive** on *Travel tablet*. Its arrow to *Main account* now also includes notes. The archived tablet keeps the originals.
 
 ![Confirmation with passkey and TOTP backups, the tablet’s note and custom fields, and all three originals listed under Archive](docs/screenshots/passkey-review.png)
 
@@ -176,6 +187,24 @@ Select *Travel tablet* to inspect the archived original. Close the dialog and op
 | ![Archived Travel tablet with its archive date, passkey, masked notes and two custom fields](docs/screenshots/archived-details.png) | ![Main account showing four websites, two copied fields, a TOTP backup and four passkey backups with sensitive values masked](docs/screenshots/joined-details.png) |
 
 Close the dialog and choose **Undo** to restore the original logins and counts.
+
+</details>
+
+<details>
+<summary><strong>Try all three detectors with 120 synthetic items</strong></summary>
+
+Choose **Try the demo vault** → **Edge cases · 120 items** → **Unlock vault**. This [encrypted sample](src/lib/vault/demo-edge-cases.json) contains 110 active logins, four other active items, three archived logins and three in the trash. It includes deliberately incomplete credentials and unsupported records to test warnings. Use it only in the demo.
+
+| Search in Duplicates | What to try |
+| --- | --- |
+| **Umbra** | Switch between Strict, Balanced and Broad. The group goes from absent to two logins to three. |
+| **Kite** | Compare two separate pairs in Balanced with a single group of four in Broad. |
+| **Lake** | In Broad, open **Why grouped?** to see which login connects two different sites. |
+| **Beacon** | Compare shared passkeys, conflicting TOTP keys and hidden fields. Leave the keys unchanged and verify that both sources stay active. |
+| **Indigo** | Check matching, conflicting, unnamed and linked custom fields. |
+| **Atlas** | Keep *Atlas main* and join *Atlas spare*. Check that the archive count rises from three to four, then use **Undo**. |
+
+![Why grouped shows the two direct matches connecting the three Lake logins in Broad mode](docs/screenshots/detection-links.png)
 
 </details>
 
@@ -243,9 +272,21 @@ The app processes the entire file in memory, so large vaults may need more time 
 
 ### Compare and join logins
 
-Open **Duplicates** to search and sort potential matches. The [scanner](docs/development.md#duplicate-detection) groups active logins by **exact username** (including case) and **identical or similar domains**. It compares passwords afterward. Archived and deleted logins stay in the file and are excluded from joins.
+- **Choose logins yourself.** In **All items**, check two or more active logins and choose **Join selected**. You can search again or change pages without losing your selection. The count includes hidden rows. Only the checked logins appear in the review, even if the scanner found no matches.
+- **Use suggested matches.** In **Duplicates**, choose a detection mode, expand a group and choose **Join**. All three modes require an exact, case-sensitive username. The [scanner](docs/development.md#duplicate-detection) compares passwords after forming groups.
+- **Correct a group.** Choose **Edit group** beside **Join**. Search for a missed login and check it, or uncheck a false match. **Save group** updates the comparison and join review. If fewer than two logins remain, **Hide group** dismisses the suggestion. All vault entries stay intact.
 
-1. **Select** · Open **Join**. Every login starts on **Ignore**. In any order, choose **Keep** for one login and **Join** for at least one other. If you change which login to keep, the previous one returns to **Ignore** and your other **Join** choices stay in place. URLs are read-only here.
+| Detection | What connects two logins | Groups in the 120-item demo |
+| --- | --- | ---: |
+| **Strict** | Same hostname, including subdomains. Paths and ports may differ. | 31 |
+| **Balanced** (default) | Same base domain, such as `app.example.com` and `shop.example.com`. | 34 |
+| **Broad** | Same base domain or similar names, such as `example.com` and `example.net`. | 35 |
+
+Every vault opens in **Balanced** mode. Switching modes rebuilds the groups and asks before discarding group edits. **Restore detected groups** resets all group edits immediately. Applying a join, using **Undo** or resetting the vault starts a new scan in the current mode.
+
+**Why grouped?** shows the direct matches that connect a detected group. One login can link two different sites, so check each site before joining. Search and sort apply to all groups, with up to 200 groups per page.
+
+1. **Select** · Logins checked in **All items** or **Edit group** start on **Join**. Untouched suggestions start on **Ignore**. Choose **Keep** for one login and set at least one other to **Join**. If you change which login to keep, the previous one returns to **Ignore** and your other **Join** choices stay in place. URLs are read-only here.
 2. **Verify** · Choose **Review join**. In **Verify access**, select a method and choose which URLs to transfer. Review each full address and autofill rule, even when passwords match. URLs that need verification start unchecked and stay skipped until you select them. For automatic joins, also choose what to do with TOTP keys, passkeys and custom fields.
 3. **Confirm** · Choose **Review changes**. Check what each login contributes, which transfers were skipped and what happens to the originals. In the automatic join diagram, approve each protected login you want to archive.
 
@@ -253,6 +294,8 @@ Open **Duplicates** to search and sort potential matches. The [scanner](docs/dev
 | --- | --- |
 | **Automatic** (default) | Follow the arrows to the kept login. Review each original’s status and any warnings on its card. Check the counts before confirming the local join. |
 | **Manual** | Use the checklist to edit your login in Bitwarden. Copy each approved URL, set its match rule and review **Archive candidates** yourself. |
+
+Embedded credentials in a URL stay masked until you use the eye beside the address. Manual copying includes those credentials, so reveal the protected addresses you want to copy first. Clipboard history may retain them.
 
 In the automatic preview, expand the URL count for full addresses and match rules. Open **Checks** to see whether usernames, passwords and access settings match in the export and to review active keys and backups. **Details** shows modification dates, ignored logins and backup field names.
 
@@ -284,7 +327,8 @@ The preview distinguishes newly archived items from the total archived. When the
 
 The confirmation diagram updates as you change a choice. Large joins appear in groups of up to four originals, all in one scroll. Each group points to the same kept login. The footer counts the whole join.
 
-- **Solid arrows** show what the kept login will receive. In narrow windows, the list moves inside the source card under **To kept login**. A **Shared URL** appears on each contributing login, but the kept login receives it once.
+- **Solid arrows** show what the kept login will receive. In narrow windows, the list moves inside the source card under **To kept login**. Each **Shared URL** has the same number on all its contributors. The total counts each new URL once across the entire join. Expand the URL list to check the addresses and match rules.
+- **Custom field details** shows which field numbers will be copied, renamed, shared, skipped or blocked. Field numbers refer to the original order on each source. The same breakdown appears in **Progress** after the join.
 - **Passkey numbers** match **Verify access**. A source that shares a new backup or uses an existing one says so on its card. It adds no extra hidden field for that key.
 - **Notes 1 of 2** and **Notes 2 of 2** show the order in which the app will append the notes, even if you approved the lower card first.
 - **Dashed arrows** lead to **Archive** or **Remove from export**. The destination lists the affected originals in that group. Archiving keeps the entire login, including its keys. Removal excludes it from the new export.
@@ -310,10 +354,12 @@ Both join previews explain why a login stays active. When names are blank or loo
 | What the app finds | What happens |
 | --- | --- |
 | Unverified URL | The app skips it until you check the destination and match rule. |
+| Different or missing usernames | The source stays active. Its keys stay on the original login. Check each new URL before adding it to the kept login. |
 | Conflicting match rules for one URL or different [HTTP authentication settings](https://bitwarden.com/help/basic-auth-autofill/) | The app blocks the transfer and keeps the source. Verifying the URL cannot override the conflict. |
 | Newer source, missing or invalid date, or missing time zone | The source stays active so you can check which login is current. |
-| Missing or repeated ID on either login | **Open in Bitwarden** is unavailable for the affected login. Manual review excludes the source from **Archive candidates**. |
+| Missing, invalid or repeated ID on either login | **Open in Bitwarden** is unavailable for the affected login. Manual review excludes the source from **Archive candidates**. |
 | Local edits to a source | Manual review skips its transfers. Use **Undo** or open a fresh export. |
+| Different password reprompt settings | Verify each new URL separately. Keys stay on their original logins and the source stays active. |
 | TOTP key | Removal requires an exact match with the final active key, approval for that login and all other safety checks. A backup alone never allows removal. |
 | Passkeys | Copy every passkey as active or as a backup, then approve archiving separately. The app never removes a login with passkeys. |
 | Different notes or custom fields | The app blocks removal. Choose how to copy fields in **Verify access**. Notes copy only when you approve archiving. |
@@ -321,35 +367,46 @@ Both join previews explain why a login stays active. When names are blank or loo
 
 ### Copy fields and keys
 
-In **Verify access**, select a source login to compare it with the kept login. Green checks mark matching values. For URLs, the full address, autofill rule and additional properties must match. Two passkeys can belong to the same site and have different records.
+In **Verify access**, select a source to compare both usernames and passwords side by side. Use the eye beside either password to reveal it independently. Press **Esc** or switch sources to hide both passwords.
+
+Green checks mark matching values. A password match can appear alongside a warning about different access settings. For URLs, the full address, autofill rule and additional properties must match.
+
+TOTP numbers stay the same within a duplicate group when you change the kept login or ignore a source. Matching numbers mean the exported configurations are identical.
+
+Passkeys are numbered across the join, starting with the kept login. The same number means every exported field matches. The order of object properties makes no difference. Two passkeys for the same site can have different numbers. Use the eye beside a passkey to reveal its full record, including private key material. Press **Esc**, switch sources or leave the window to hide it again.
 
 Open **Entry details** to inspect individual values. Sensitive values start masked. Switching sources preserves your choices. When sources share a proposed URL and rule, checking or unchecking it applies to all the contributors.
 
-Automatic joins leave keys unchanged by default. Choose backups on each TOTP or passkey separately. The kept login’s existing active keys are never overwritten. The export can’t tell you which keys still work.
+Automatic joins leave keys unchanged by default. Choose backups on each TOTP or passkey separately. Each backup option names the kept login and shows **(Hidden custom field)**. The kept login’s existing active keys are never overwritten. The export can’t tell you which keys still work.
 
 <details>
 <summary><strong>Notes and custom fields</strong></summary>
 
-Verify the source’s URLs and account for its TOTP and passkeys first. Expand **Custom fields** to see which fields are new, match or conflict. You can reveal each field separately. One choice applies to all new fields on this source. The original keeps its fields in every case.
+Verify the source’s URLs and account for its TOTP and passkeys first. Expand **Custom fields** to see each login’s fields under its name. Matching fields and conflicts appear side by side. A dash means that login has no field on that row. You can reveal each field separately.
 
-| Choice | Result |
-| --- | --- |
-| **Copy only if archived** (default) | Copy the fields to the kept login only when you approve archiving the source. |
-| **Copy even if kept active** | Copy the fields to the kept login. You can leave the source active or separately approve archiving it. |
-| **Leave on source only** | Skip the copy and keep the source active. |
+Eligible fields start checked. Uncheck any field to skip it. A yellow **Skipped** label appears beside the field, and the source stays active. The other checked fields still copy. The source keeps all its originals.
 
-The app skips duplicate notes and identical fields, preserves field types and appends new notes after a blank line. A single field conflict blocks the whole set of fields from that source and keeps it active. Oversized notes also keep the source active.
+![One field checked and one skipped on Travel tablet. The yellow warning explains why the tablet stays active.](docs/screenshots/custom-field-skipped.png)
 
-If two notes fit individually but exceed the limit together, archive one source and use **Copy even if kept active** for the other’s fields. Switching a source back to **Keep active** clears approvals that depended on its notes or fields.
+Choices apply to each source separately. If another source has an identical field checked, the kept login still receives one copy.
+
+The app skips identical fields. If two fields share a name but differ, it leaves the kept field untouched and adds a numbered copy, such as **Plan (2)**. Reveal the incoming field to see the proposed name. The copy keeps its type and value.
+
+**Unnamed fields** copy as they are. Different unnamed fields stay separate, and identical copies are reused. An oversized new field blocks the whole set of fields from that source and keeps it active.
+
+The app skips duplicate notes and appends new notes after a blank line. Oversized notes keep the source active.
+
+If two notes fit individually but exceed the limit together, you can archive one source and still copy fields from both. Switching a source back to **Keep active** clears approvals that depended on its notes. Field choices stay the same.
 
 </details>
 
 <details>
 <summary><strong>Active and backup TOTP keys</strong></summary>
 
-- **Use as active TOTP** · First check that both logins belong to the same account. Each source starts at **Leave unchanged**.
-- **Save as hidden field** · Back up another eligible key once the kept login has an active key or you select one. Clearing a newly selected active key clears any backups that depend on it.
-- **Use existing backup** · Reuse a key saved in an earlier join without adding another field. Approve archiving the source separately.
+- **Use as active TOTP** · First check that both logins belong to the same account. Each source starts at **Leave unchanged**. When you select a key, the kept login shows the planned change and its source, even when you switch to another login.
+- **Copy backup to…** · Back up another eligible key once the kept login has an active key or you select one. Clearing a newly selected active key clears any backups that depend on it.
+- **Share backup on…** · Reuse a matching key selected in this join. Each source needs its own selection and archive approval.
+- **Use existing backup on…** · Reuse a key saved in an earlier join without adding another field. Approve archiving the source separately.
 
 **Invalid TOTP** means the setup field contains only whitespace. The app keeps that login for review and leaves the field unchanged.
 
@@ -358,17 +415,20 @@ If two notes fit individually but exceed the limit together, archive one source 
 <details>
 <summary><strong>Active and backup passkeys</strong></summary>
 
-Each passkey has its own dropdown. The original stays on its source login in every case.
+In **Verify access**, choose an action for each passkey and check which passkey the kept login will use for sign-in. The source keeps its original passkeys and stays active unless it qualifies for archiving and you approve it in the next step.
 
 | Action | What happens on the kept login |
 | --- | --- |
-| **Leave unchanged** | The default. Nothing is copied. |
-| **Use as active passkey** | Copies one complete credential for sign-in. [Bitwarden supports one passkey per login](https://bitwarden.com/help/storing-passkeys/). The app never replaces an existing passkey. The passkey’s site must match an existing HTTPS website on both logins. |
-| **Save as hidden field** | Stores the exported record as JSON in a [hidden custom field](https://bitwarden.com/help/custom-fields/). Identical backups are skipped. The field cannot sign in. |
+| **Don’t copy** | The default. Nothing is copied. |
+| **Copy for sign-in** | Copies one complete credential for sign-in. [Bitwarden supports one passkey per login](https://bitwarden.com/help/storing-passkeys/). The app never replaces an existing passkey. The passkey’s site must match an HTTPS website on both logins in the original export. Websites added during this session cannot qualify a key. |
+| **Copy backup to…** | Stores the exported record as JSON in a [hidden custom field](https://bitwarden.com/help/custom-fields/). A hidden backup can’t sign in. |
+| **Use existing backup on…** or **Share backup on…** | Uses a matching backup already on the kept login or one selected in this join. No extra field is added. |
 
-To switch active passkeys, first set the current choice to **Leave unchanged** or **Save as hidden field**. Verify that the passkey belongs to the same account and test sign-in after import before relying on the copy.
+To switch active passkeys, first set the current choice to **Don’t copy** or choose a backup option. Verify that the passkey belongs to the same account and test sign-in after import before relying on the copy.
 
 </details>
+
+The first source you select for a shared TOTP or passkey backup supplies the hidden field. If you clear its selection, another selected source supplies the copy.
 
 **Before archiving a source**, account for every key and verify its websites. Choose **Archive** on each card that needs your approval. Changing the action or going back clears archive approvals. A hidden backup never authorizes permanent removal.
 
@@ -383,7 +443,7 @@ To switch active passkeys, first set the current choice to **Leave unchanged** o
 | --- | --- |
 | **Progress** | Select an automatic join to see what it copied, archived, removed or left active. The tab counts joins applied this session. |
 | **Archived** | Review originals, newest first, including items archived before you opened the vault. Trash and removed items are excluded. |
-| **All items** | Inspect the working copy. A group can still appear in **Duplicates** when two or more matching logins remain active. |
+| **All items** | Check the **Status** column for **Active**, **Archived** or **In trash**. Only active logins can be selected for a join. |
 | **View JSON** | Inspect the current vault from any tab, even before the first join. Sensitive values start masked. |
 | **Compare JSON** | After a join, compare local edits with the original export. Clear **Only changes** to see both versions in full. |
 
@@ -403,6 +463,8 @@ Use the eye icons for individual values. **Reveal all** shows every masked field
 1. Choose **Export vault** and check the item counts.
 2. Enter a strong export password of at least 15 characters twice.
 3. Select **Export encrypted JSON** and save a new file. Your original stays unchanged.
+
+If the working JSON lacks `encrypted` or `folders`, the export dialog shows the defaults added before encryption. The app preserves any existing folders.
 
 If the vault exceeds [Bitwarden’s import limits](https://bitwarden.com/help/import-data/#file-limits), **Export vault** shows the counts and limits for affected items, folders or folder assignments. You can still save the entire working copy, even if it’s too large for a single import.
 

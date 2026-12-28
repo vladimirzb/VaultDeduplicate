@@ -33,7 +33,7 @@ export function compactLoginName(name: string) {
   if (name.length <= 24) return name;
   const chars = Array.from(name);
   if (chars.length <= 24) return name;
-  const suffix = name.match(/ · Item \d{1,10}$/)?.[0];
+  const suffix = name.match(/ · Item \d{1,10}$/i)?.[0];
   if (suffix) return chars.slice(0, 23 - suffix.length).join("").trimEnd() + "…" + suffix;
   return chars.slice(0, 13).join("") + "…" + chars.slice(-10).join("");
 }
@@ -70,29 +70,30 @@ export function indexOriginalItems(vault: DecryptedVault | null) {
   const items = vault ? (origins.get(vault)?.original ?? vault).items : [];
   const byId = new Map<string, VaultItem | null>();
   const labels = new Map<string, number>();
-  const multiKeyNames = new Map<string, number>();
-  const names = items.map(item => item.name.trim().replace(/\s+/g, " "));
+  const multiKeyNames = new Set<string>();
+  const names = items.map(item => item.name.trim().replace(/\s+/g, " ").normalize());
+  const labelKey = (name: string) => compactLoginName(name).toLowerCase();
   for (const [index, item] of items.entries()) {
     const id = item.id?.toLowerCase();
     if (id) byId.set(id, byId.has(id) ? null : item);
     const keys = item.login?.fido2Credentials?.length ?? 0;
     // Reserve literal and generated labels, including ones shortened in the diagram.
     for (const label of [names[index], numberedName(names[index], index)]) {
-      if (keys > 1) multiKeyNames.set(label, Math.max(keys, multiKeyNames.get(label) ?? 0));
-      const short = compactLoginName(label);
+      if (keys > 1) multiKeyNames.add(label.toLowerCase());
+      const short = labelKey(label);
       labels.set(short, (labels.get(short) ?? 0) + 1);
     }
   }
   // A literal name can also equal another login's generated passkey option.
   for (const name of names) {
-    const key = name.match(/^(.*) · Passkey ([1-9]\d*)$/);
-    if (key && (multiKeyNames.get(key[1]) ?? 0) >= Number(key[2])) {
-      labels.delete(compactLoginName(key[1]));
-      labels.delete(compactLoginName(name));
+    const key = name.match(/^(.*) · Passkey [1-9]\d*$/i);
+    if (key && multiKeyNames.has(key[1].toLowerCase())) {
+      labels.delete(labelKey(key[1]));
+      labels.delete(labelKey(name));
     }
   }
   const displayNames = names.map((name, i) =>
-    name && labels.get(compactLoginName(name)) === 1 ? name : numberedName(name, i));
+    name && labels.get(labelKey(name)) === 1 ? name : numberedName(name, i));
   return { items, byId, displayNames };
 }
 
@@ -106,7 +107,18 @@ export type VaultState = {
 };
 
 export function hasUnexportedVaultChanges(state: VaultState | null): boolean {
-  return state !== null && state.current !== (state.lastExportedVault ?? state.original);
+  if (!state) return false;
+  const { current } = state;
+  const saved = state.lastExportedVault ?? state.original;
+  if (current === saved) return false;
+  if (current.items.length !== saved.items.length) return true;
+  // Undo followed by the same join can recreate a saved record. Skip shared data.
+  const differs = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
+  const keys = Object.keys(current);
+  const savedKeys = Object.keys(saved);
+  return keys.length !== savedKeys.length ||
+    keys.some((key, i) => key !== savedKeys[i] || (key !== "items" && differs(current[key], saved[key]))) ||
+    current.items.some((item, i) => differs(item, saved.items[i]));
 }
 
 export function recordVaultExport(

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import {
+  Archive,
   Braces,
   GitCompare,
   ShieldAlert,
@@ -8,11 +9,9 @@ import {
   FilePen,
 } from "lucide-react";
 
-import { diffLines } from "diff";
-
 import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
-import { originalIndex } from "@/lib/vault/vaultState";
+import { buildJsonView, type ItemChanges, type JsonLine } from "@/lib/vault/jsonView";
 
 import RevealAllButton from "@/components/RevealAllButton";
 import { useReveal } from "@/components/useReveal";
@@ -30,43 +29,10 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 
-type LineType = "unchanged" | "removed" | "added";
+type LineType = JsonLine["type"];
 type JsonSide = "original" | "modified" | "vault";
 
-type ItemState =
-  | "unchanged"
-  | "removed"
-  | "modified"
-  | "unknown";
-
-type JsonLine = {
-  number: number;
-  text: string;
-  type: LineType;
-};
-
-type DiffRow = {
-  original: JsonLine | null;
-  modified: JsonLine | null;
-  different: boolean;
-};
-
-type DiffResult = {
-  rows: DiffRow[];
-  added: number;
-  removed: number;
-};
-
-type ItemChanges = {
-  removed: string[];
-  modified: string[];
-  originalStates: Map<number, ItemState>;
-  modifiedStates: Map<number, ItemState>;
-};
-
-const contextLineCount = 3;
 const rowsPerPage = 200;
-const hiddenValue = "••••••••";
 
 const lineStyles: Record<LineType, string> = {
   unchanged: "text-foreground",
@@ -79,253 +45,6 @@ const lineSymbols: Record<LineType, string> = {
   removed: "-",
   added: "+",
 };
-
-// Use the same import positions as Progress, even with missing or repeated Bitwarden IDs.
-function getItemChanges(original: DecryptedVault, modified: DecryptedVault, names: string[]): ItemChanges {
-  const removed: string[] = [];
-  const changed: string[] = [];
-  const originalStates = new Map<number, ItemState>();
-  const modifiedStates = new Map<number, ItemState>();
-  const positions = new Map(modified.items.map((_, i) => [originalIndex(modified, i), i]));
-
-  original.items.forEach((item, index) => {
-    const currentIndex = positions.get(index);
-    if (currentIndex === undefined) {
-      removed.push(names[index]);
-      originalStates.set(index, "removed");
-      return;
-    }
-    const current = modified.items[currentIndex];
-    const state = current === item ? "unchanged" : "modified";
-    if (state === "modified") changed.push(names[index] + (current.archivedDate ? " · Archived" : ""));
-    originalStates.set(index, state);
-    modifiedStates.set(currentIndex, state);
-  });
-
-  return { removed, modified: changed, originalStates, modifiedStates };
-}
-
-function serializeVault(vault: DecryptedVault) {
-  const json = JSON.stringify(vault, null, 2);
-  const maskedJson = JSON.stringify(
-    vault,
-    (_, value: unknown) => {
-      if (
-        typeof value === "string" ||
-        typeof value === "number" ||
-        typeof value === "boolean"
-      ) {
-        return hiddenValue;
-      }
-
-      return value;
-    },
-    2
-  );
-
-  return { json, hiddenLines: maskedJson.split("\n") };
-}
-
-// Identify the name lines of top-level vault items.
-function getNameLines(
-  lines: string[],
-  states?: Map<number, ItemState>
-): Map<number, ItemState> {
-  const names = new Map<number, ItemState>();
-
-  let insideItems = false;
-  let itemIndex = -1;
-
-  lines.forEach((line, index) => {
-    if (line === '  "items": [') {
-      insideItems = true;
-      itemIndex = -1;
-
-      return;
-    }
-
-    if (!insideItems) {
-      return;
-    }
-
-    if (line === "  ]" || line === "  ],") {
-      insideItems = false;
-
-      return;
-    }
-
-    // Beginning of an item in the root items array.
-    if (line === "    {") {
-      itemIndex++;
-
-      return;
-    }
-
-    // Only match direct item names, not custom field names.
-    if (
-      itemIndex >= 0 &&
-      line.startsWith('      "name": ')
-    ) {
-      names.set(
-        index + 1,
-        states?.get(itemIndex) ?? "unknown"
-      );
-    }
-  });
-
-  return names;
-}
-
-// Calculate differences using the actual JSON values.
-function generateDiff(
-  originalJson: string,
-  modifiedJson: string
-): DiffResult | null {
-  const differences = diffLines(
-    originalJson + "\n",
-    modifiedJson + "\n",
-    {
-      timeout: 2000,
-    }
-  );
-
-  if (!differences) {
-    return null;
-  }
-
-  const rows: DiffRow[] = [];
-
-  let originalNumber = 1;
-  let modifiedNumber = 1;
-
-  let added = 0;
-  let removed = 0;
-
-  let pendingOriginal: JsonLine[] = [];
-  let pendingModified: JsonLine[] = [];
-
-  // Align adjacent removed and added lines.
-  function appendPendingLines() {
-    const count = Math.max(
-      pendingOriginal.length,
-      pendingModified.length
-    );
-
-    for (let index = 0; index < count; index++) {
-      rows.push({
-        original: pendingOriginal[index] ?? null,
-        modified: pendingModified[index] ?? null,
-        different: true,
-      });
-    }
-
-    pendingOriginal = [];
-    pendingModified = [];
-  }
-
-  for (const difference of differences) {
-    const lines = difference.value.split("\n");
-
-    if (lines.at(-1) === "") {
-      lines.pop();
-    }
-
-    if (difference.removed) {
-      for (const text of lines) {
-        pendingOriginal.push({
-          number: originalNumber++,
-          text,
-          type: "removed",
-        });
-
-        removed++;
-      }
-
-      continue;
-    }
-
-    if (difference.added) {
-      for (const text of lines) {
-        pendingModified.push({
-          number: modifiedNumber++,
-          text,
-          type: "added",
-        });
-
-        added++;
-      }
-
-      continue;
-    }
-
-    appendPendingLines();
-
-    for (const text of lines) {
-      rows.push({
-        original: {
-          number: originalNumber++,
-          text,
-          type: "unchanged",
-        },
-
-        modified: {
-          number: modifiedNumber++,
-          text,
-          type: "unchanged",
-        },
-
-        different: false,
-      });
-    }
-  }
-
-  appendPendingLines();
-
-  return {
-    rows,
-    added,
-    removed,
-  };
-}
-
-// Check whether a line belongs to an affected item's name.
-function isAffectedName(
-  line: JsonLine | null,
-  names: Map<number, ItemState>
-): boolean {
-  if (!line) {
-    return false;
-  }
-
-  const state = names.get(line.number);
-
-  return state === "removed" || state === "modified";
-}
-
-// Keep changed lines, affected item names and surrounding context.
-function getVisibleRows(
-  rows: DiffRow[],
-  onlyChanges: boolean,
-  originalNames: Map<number, ItemState>,
-  modifiedNames: Map<number, ItemState>
-): (DiffRow | null)[] {
-  if (!onlyChanges) return rows;
-
-  const result: (DiffRow | null)[] = [];
-  let next = 0;
-  rows.forEach((row, index) => {
-    if (!row.different && !isAffectedName(row.original, originalNames) &&
-        !isAffectedName(row.modified, modifiedNames)) return;
-
-    // Append only new context, with one gap marker between disjoint ranges.
-    const start = Math.max(next, index - contextLineCount);
-    if (start > next) result.push(null);
-    next = Math.min(rows.length, index + contextLineCount + 1);
-    for (let i = start; i < next; i++) result.push(rows[i]);
-  });
-  if (next < rows.length) result.push(null);
-  return result;
-}
 
 const changedItemStyles = {
   removed: {
@@ -351,7 +70,7 @@ function ChangedItems({
   items,
 }: {
   change: keyof typeof changedItemStyles;
-  items: string[];
+  items: ItemChanges[keyof ItemChanges];
 }) {
   if (!items.length) return null;
   const style = changedItemStyles[change];
@@ -368,9 +87,14 @@ function ChangedItems({
       </div>
 
       <div className="max-h-32 space-y-1 overflow-y-auto">
-        {items.map((item, index) => (
-          <p key={index} className={`break-all text-sm font-medium ${style.item}`}>
-            {`${style.marker} `}{item}
+        {items.map(({ name, archived }, index) => (
+          <p key={index} className={`flex items-start gap-2 text-sm font-medium ${style.item}`}>
+            <span className="min-w-0 flex-1 break-all">{style.marker} <bdi>{name}</bdi></span>
+            {archived ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 text-xs leading-5 text-primary">
+                <Archive aria-hidden="true" className="size-3.5" /> Archived
+              </span>
+            ) : archived === false && <span className="text-xs leading-5 text-muted-foreground">Active</span>}
           </p>
         ))}
       </div>
@@ -387,40 +111,18 @@ function ChangesSummary({ changes }: { changes: ItemChanges }) {
   );
 }
 
-function revealId(
-  side: JsonSide,
-  line: JsonLine | null,
-  names: Map<number, ItemState>,
-  hiddenLines: string[],
-) {
-  if (line && !names.has(line.number) && hiddenLines[line.number - 1] !== line.text) {
-    return `${side}-${line.number}`;
-  }
+function revealId(side: JsonSide, line: JsonLine | null) {
+  if (line?.masked !== undefined) return `${side}-${line.number}`;
 }
 
-function JsonCell({
-  line,
-  hiddenLines,
-  reveal,
-  side,
-  names,
-}: {
+function JsonCell({ line, reveal, side }: {
   line: JsonLine | null;
-  hiddenLines: string[];
   reveal: ReturnType<typeof useReveal>;
   side: JsonSide;
-  names: Map<number, ItemState>;
 }) {
-  if (!line) {
-    return (
-      <td className="border-r bg-muted/20" />
-    );
-  }
+  if (!line) return <td className="border-r bg-muted/20" />;
 
-  const nameState = names.get(line.number);
-
-  const isItemName = nameState !== undefined;
-
+  const { nameState } = line;
   let style = lineStyles[line.type];
 
   // Give affected item names stronger visual emphasis.
@@ -434,9 +136,8 @@ function JsonCell({
       "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300";
   }
 
-  const id = revealId(side, line, names, hiddenLines);
+  const id = revealId(side, line);
   const visible = id !== undefined && reveal.visible.has(id);
-  const masked = hiddenLines[line.number - 1] ?? hiddenValue;
 
   return (
     <td className={`align-top not-last:border-r ${style}`}>
@@ -458,7 +159,7 @@ function JsonCell({
         {/* JSON content */}
         <pre
           className={`min-w-0 flex-1 whitespace-pre-wrap break-all px-1 py-1 font-mono text-xs leading-5 ${
-            isItemName ? "font-semibold" : ""
+            nameState ? "font-semibold" : ""
           }`}
         >
           {id ? (
@@ -467,32 +168,13 @@ function JsonCell({
               title={visible ? "Hide value" : "Reveal value"}
               aria-label={`${visible ? "Hide" : "Reveal"} ${side} value on line ${line.number}`}
               onClick={() => reveal.toggle(id)}>
-              {visible ? line.text : masked}
+              {visible ? line.text : line.masked}
             </button>
           ) : line.text}
         </pre>
       </div>
     </td>
   );
-}
-
-function buildJsonView(original: DecryptedVault | null, modified: DecryptedVault, names: string[]) {
-  const after = serializeVault(modified);
-  const lines = after.json.split("\n");
-  if (!original) {
-    return { lines, modifiedNames: getNameLines(lines), hiddenModifiedLines: after.hiddenLines };
-  }
-
-  const changes = getItemChanges(original, modified, names);
-  const before = serializeVault(original);
-  return {
-    changes,
-    result: generateDiff(before.json, after.json),
-    originalNames: getNameLines(before.json.split("\n"), changes.originalStates),
-    modifiedNames: getNameLines(lines, changes.modifiedStates),
-    hiddenOriginalLines: before.hiddenLines,
-    hiddenModifiedLines: after.hiddenLines,
-  };
 }
 
 // Serialize the vault only while the dialog is open.
@@ -517,42 +199,28 @@ function JsonViewer({
   }
 
   const view = useMemo(() => buildJsonView(original, modified, originals.displayNames), [original, modified, originals]);
-  const { lines, changes, result, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines } = view;
   const side = original ? "modified" : "vault";
   const label = original ? "JSON comparison" : "Vault JSON";
-
-  const visibleRows = useMemo(
-    () => result ? getVisibleRows(result.rows, onlyChanges, originalNames, modifiedNames) : [],
-    [result, onlyChanges, originalNames, modifiedNames]
-  );
-
   const start = page * rowsPerPage;
-  const pageCount = Math.ceil((lines ?? visibleRows).length / rowsPerPage);
-  const pageRows = useMemo((): (DiffRow | null)[] => {
-    if (!lines) return visibleRows.slice(start, start + rowsPerPage);
-    return lines.slice(start, start + rowsPerPage).map((text, index) => ({
-      original: null,
-      modified: { number: start + index + 1, text, type: "unchanged" },
-      different: false,
-    }));
-  }, [lines, visibleRows, start]);
+  const pageCount = Math.ceil((original && onlyChanges ? view.visibleLength : view.length) / rowsPerPage);
+  const pageRows = useMemo(() => view.page(onlyChanges, start, rowsPerPage), [view, onlyChanges, start]);
 
   const ids = useMemo(() => {
     const fields: string[] = [];
     for (const row of pageRows) {
       if (!row) continue;
-      const left = originalNames && revealId("original", row.original, originalNames, hiddenOriginalLines);
-      const right = revealId(side, row.modified, modifiedNames, hiddenModifiedLines);
+      const left = revealId("original", row.original);
+      const right = revealId(side, row.modified);
       if (left) fields.push(left);
       if (right) fields.push(right);
     }
     return fields;
-  }, [pageRows, side, originalNames, modifiedNames, hiddenOriginalLines, hiddenModifiedLines]);
+  }, [pageRows, side]);
 
-  if (changes && !result) {
+  if (view.timedOut) {
     return (
       <div className="min-h-0 space-y-3 overflow-y-auto">
-        <ChangesSummary changes={changes} />
+        <ChangesSummary changes={view.changes} />
 
         <div
           role="alert"
@@ -565,7 +233,7 @@ function JsonViewer({
     );
   }
 
-  const identical = result && result.added === 0 && result.removed === 0;
+  const identical = original && view.added === 0 && view.removed === 0;
   const visibilityNotice = (
     <div className="flex items-start gap-2 text-xs text-muted-foreground">
       <ShieldAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-300" />
@@ -580,14 +248,14 @@ function JsonViewer({
   return (
     <div className="json-comparison flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        {result ? (
+        {original ? (
           <div className="flex items-center gap-3 text-xs font-medium tabular-nums">
-            <span className="text-emerald-700 dark:text-emerald-300">+{result.added} lines</span>
-            <span className="text-destructive">−{result.removed} lines</span>
+            <span className="text-emerald-700 dark:text-emerald-300">+{view.added} lines</span>
+            <span className="text-destructive">−{view.removed} lines</span>
           </div>
         ) : visibilityNotice}
         <div className="flex flex-wrap items-center gap-3">
-          {result && (
+          {original && (
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <Checkbox checked={onlyChanges} onCheckedChange={checked => {
                 goToPage(0);
@@ -599,7 +267,7 @@ function JsonViewer({
           {!identical && <RevealAllButton ids={ids} reveal={reveal} paged={pageCount > 1} />}
         </div>
       </div>
-      {result && visibilityNotice}
+      {original && visibilityNotice}
 
       {pageCount > 1 && (
         <nav aria-label={`${label} pages`} className="flex shrink-0 items-center justify-center gap-3">
@@ -616,8 +284,8 @@ function JsonViewer({
       {/* Scrolling the summary and diff together keeps the table accessible on short displays. */}
       <div className="min-h-0 flex-1 overflow-auto rounded-lg border" tabIndex={0}
         ref={region} role="region" aria-label={label}>
-        {changes && <div className="p-2.5">
-          <ChangesSummary changes={changes} />
+        {original && <div className="p-2.5">
+          <ChangesSummary changes={view.changes} />
         </div>}
         {identical ? (
           <p className="p-5 text-center text-muted-foreground">Both JSON documents are identical.</p>
@@ -667,19 +335,8 @@ function JsonViewer({
                     key={`line-${start + index}`}
                     className="border-b border-border/30"
                   >
-                    {originalNames && <JsonCell
-                      line={row.original}
-                      hiddenLines={hiddenOriginalLines}
-                      side="original" reveal={reveal}
-                      names={originalNames}
-                    />}
-
-                    <JsonCell
-                      line={row.modified}
-                      hiddenLines={hiddenModifiedLines}
-                      side={side} reveal={reveal}
-                      names={modifiedNames}
-                    />
+                    {original && <JsonCell line={row.original} side="original" reveal={reveal} />}
+                    <JsonCell line={row.modified} side={side} reveal={reveal} />
                   </tr>
                 );
               })}

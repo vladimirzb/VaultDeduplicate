@@ -157,6 +157,14 @@ export function isDecryptedVault(value: unknown): value is DecryptedVault {
   return vaultStructureError(value) === undefined;
 }
 
+// The export dialog lists exactly the defaults inserted into the encrypted file.
+export function missingExportFields(vault: DecryptedVault) {
+  return {
+    ...(vault.encrypted === undefined && { encrypted: false }),
+    ...(vault.folders === undefined && { folders: [] }),
+  };
+}
+
 export function isValidId(id: unknown): id is string {
   return (
     typeof id === "string" &&

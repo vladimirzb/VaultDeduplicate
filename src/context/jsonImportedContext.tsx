@@ -44,6 +44,7 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
   const decryptedVault = vaultState?.current ?? null;
   const changeCount = vaultState?.history.length ?? 0;
   const hasChanges = changeCount > 0;
+  const hasUnexportedChanges = useMemo(() => hasUnexportedVaultChanges(vaultState), [vaultState]);
 
   const originalCounts = useMemo(() => countVaultItems(originalVault), [originalVault]);
   const currentCounts = useMemo(() => decryptedVault === originalVault
@@ -129,7 +130,7 @@ export function JsonImportedProvider({ children }: { children: ReactNode }) {
         markVaultExported,
 
         hasChanges,
-        hasUnexportedChanges: hasUnexportedVaultChanges(vaultState),
+        hasUnexportedChanges,
         isDemo: vaultState?.isDemo ?? false,
         exportInProgress,
         setExportInProgress,
