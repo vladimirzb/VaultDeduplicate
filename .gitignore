@@ -37,6 +37,7 @@ id_ed25519
 node_modules/
 dist/
 dist-ssr/
+storybook-static/
 release/
 logs/
 npm-debug.log*
