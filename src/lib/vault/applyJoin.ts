@@ -9,6 +9,7 @@ import { getNormalizedDomain, getTotpStatus, parseHttpUrl, type DuplicateEntry, 
 
 import {
   generateJoinPlan,
+  backupKind,
   backupPrefix,
   passkeyWarning,
   removalReasons,
@@ -100,15 +101,50 @@ function appendNotes(notes: VaultItem["notes"], extra: VaultItem["notes"]) {
   return new TextEncoder().encode(combined).length > 7200 ? false : combined;
 }
 
-function indexFields(fields: CustomField[]) {
-  const byName = new Map<string, CustomField[]>();
-  for (const field of fields) {
-    const key = fieldKey(field);
-    const existing = byName.get(key);
-    if (existing) existing.push(field);
-    else byName.set(key, [field]);
+function savedPasskey(value: string) {
+  if (!value.startsWith("{") || tooLongForField(value)) return;
+  try {
+    const record = JSON.parse(value);
+    // Reject ambiguous input such as duplicate properties or lossy numbers in arbitrary hidden fields.
+    if (JSON.stringify(record) === value && hasPasskeyData(record)) return recordIdentity(record);
+  } catch {
+    // Other hidden fields can contain any text.
   }
-  return byName;
+}
+
+function backupIdentity({ name, type, value, linkedId, ...extra }: CustomField) {
+  // Only generated backups have interchangeable names. Preserve any extra field data.
+  if (!value || linkedId != null || Object.keys(extra).length) return;
+  const kind = backupKind({ name, type });
+  if (kind === "totp" && value.trim()) return "totp:" + value;
+  if (kind === "passkey") {
+    const identity = savedPasskey(value);
+    if (identity) return "passkey:" + identity;
+  }
+}
+
+function indexFields() {
+  const names = new Map<string, number>();
+  const records = new Map<string, number>();
+  const numbered = new Map<string, { number: number; index: number }[]>();
+  const next = new Map<string, number>();
+
+  // Nonnegative indexes refer to the kept login. Pending copies have no owner there yet.
+  function add(field: CustomField, index = -1) {
+    const key = fieldKey(field);
+    if (!names.has(key)) names.set(key, index);
+    const identity = backupIdentity(field) ?? recordIdentity(field);
+    if (!records.has(identity)) records.set(identity, index);
+
+    const suffix = field.name?.match(/ \(([1-9]\d*)\)$/);
+    if (!field.name || !suffix || Number(suffix[1]) < 2) return;
+    const original = recordIdentity({ ...field, name: field.name.slice(0, suffix.index) });
+    const copies = numbered.get(original) ?? [];
+    copies.push({ number: Number(suffix[1]), index });
+    numbered.set(original, copies);
+  }
+
+  return { names, records, numbered, next, add };
 }
 
 export function getFieldKey(entryIndex: number, fieldIndex: number) {
@@ -120,41 +156,53 @@ export function skippedFieldsLabel(count: number) {
 }
 
 // Stage the selected fields before copying anything. A blocked field cancels the batch.
-function planFields(entry: DuplicateEntry, fields: Map<string, CustomField[]>, main: VaultItem, excluded: ReadonlySet<string>) {
-  const { item } = entry;
-  const additions = new Map<string, CustomField>();
-  const sourceKeys = new Set(item.fields?.map(fieldKey));
+function planFields(entry: DuplicateEntry, fields: ReturnType<typeof indexFields>, excluded: ReadonlySet<string>) {
+  const incoming = entry.item.fields ?? [];
+  const additions: CustomField[] = [];
+  const staged = indexFields();
+  const sourceKeys = new Set(incoming.map(fieldKey));
   let blocked: string | undefined;
-  const comparisons = (item.fields ?? []).map<FieldComparison>((field, index) => {
+  const comparisons = incoming.map<FieldComparison>((field, index) => {
     const skip = excluded.has(getFieldKey(entry.index, index));
-    const originalKey = fieldKey(field);
+    const key = fieldKey(field);
+    const backup = backupIdentity(field);
+    const identity = backup ?? recordIdentity(field);
+    let match = fields.records.get(identity) ?? staged.records.get(identity);
     let copy = field;
-    let key = originalKey;
-    let number = 2;
-    // Check numbered copies too, so repeating a join can reuse a previous copy.
-    while (fields.has(key) || additions.has(key)) {
-      const staged = additions.get(key);
-      const identity = recordIdentity(copy);
-      const match = fields.get(key)?.find(candidate => recordIdentity(candidate) === identity);
-      if (match || (staged && recordIdentity(staged) === identity)) {
-        const keptIndex = match ? main.fields?.indexOf(match) ?? -1 : -1;
-        if (keptIndex < 0) return { status: skip ? "skipped" : "shared" };
-        return copy === field ? { status: "matches" } : { status: "matches", keptIndex };
+    const name = field.name?.trim();
+    if (match === undefined && name && (fields.names.has(key) || staged.names.has(key))) {
+      // Cache occupied slots across sources, but reserve sibling names only for this batch.
+      let number = staged.next.get(key);
+      if (number === undefined) {
+        number = fields.next.get(key) ?? 2;
+        while (fields.names.has(`${key} (${number})`)) number++;
+        fields.next.set(key, number);
       }
-      if (!field.name?.trim()) break;
-      // A numbered copy must not take a sibling field's original name.
-      do {
-        copy = { ...field, name: `${field.name.trim()} (${number++})` };
-        key = fieldKey(copy);
-      } while (sourceKeys.has(key));
+      const occupied = (candidate: string) => fields.names.has(candidate) || staged.names.has(candidate) || sourceKeys.has(candidate);
+      while (occupied(`${key} (${number})`)) number++;
+      staged.next.set(key, number);
+      const original = recordIdentity({ ...field, name });
+      const copies = [...(fields.numbered.get(original) ?? []), ...(staged.numbered.get(original) ?? [])];
+      const prior = copies.filter(c => c.number < number && !sourceKeys.has(`${key} (${c.number})`))
+        .sort((a, b) => a.number - b.number)[0];
+      match = prior?.index;
+      copy = { ...field, name: `${name} (${number})` };
+    }
+    if (match !== undefined) {
+      if (skip && copy !== field) return { status: "skipped" };
+      if (match < 0) return { status: skip ? "skipped" : "shared" };
+      return backup || copy !== field ? { status: "matches", keptIndex: match } : { status: "matches" };
     }
     if ((copy.name && tooLongForField(copy.name)) || (field.value && tooLongForField(field.value))) {
       blocked = "A custom field is too long to copy";
       return { status: "unavailable" };
     }
-    if (!skip) additions.set(key, copy);
+    if (!skip) {
+      additions.push(copy);
+      staged.add(copy);
+    }
     if (copy === field || !copy.name) return { status: skip ? "skipped" : "new" };
-    const keptIndex = main.fields?.findIndex(kept => fieldKey(kept) === originalKey) ?? -1;
+    const keptIndex = fields.names.get(key) ?? -1;
     const comparison: FieldComparison = skip ? { status: "skipped" } : { status: "rename", copyName: copy.name };
     if (keptIndex >= 0) comparison.keptIndex = keptIndex;
     return comparison;
@@ -183,7 +231,7 @@ function backupOptions(plan: JoinPlan, activeKey: string | null | undefined, sel
   if (getTotpStatus(activeKey) !== "configured") return [];
   const hidden = plan.main.item.fields?.filter(field => field.type === hiddenFieldType) ?? [];
   const keys = new Set(hidden.map(field => field.value));
-  const saved = new Set(hidden.filter(field => field.name?.startsWith(backupPrefix.totp)).map(field => field.value));
+  const saved = new Set(hidden.filter(field => backupKind(field) === "totp").map(field => field.value));
   // The first explicit selection owns the backup, even when it appears last in the list.
   const pending = new Map<string, number>();
   const byIndex = new Map(plan.sources.map(({ entry }) => [entry.index, entry.item.login?.totp]));
@@ -251,15 +299,9 @@ function preparePasskeys(plan: JoinPlan, choices: ReadonlyMap<string, PasskeyCho
   const saved = new Set<string>();
   const pending = new Map<string, { option: PasskeyOption; value: string; name: string }>();
   for (const field of plan.sources.some(source => source.passkeys === "copy") ? plan.main.item.fields ?? [] : []) {
-    const value = field.value;
-    if (field.type !== hiddenFieldType || !value?.startsWith("{") || tooLongForField(value)) continue;
-    try {
-      const record = JSON.parse(value);
-      // Reject ambiguous input such as duplicate properties or lossy numbers in arbitrary hidden fields.
-      if (JSON.stringify(record) === value && hasPasskeyData(record)) saved.add(recordIdentity(record));
-    } catch {
-      // Other hidden fields can contain any text.
-    }
+    if (backupKind(field) !== "passkey" || !field.value) continue;
+    const identity = savedPasskey(field.value);
+    if (identity) saved.add(identity);
   }
   const selected = [...choices].find(([, choice]) => choice.action === "active")?.[0];
   const covered = new Set<JoinSource>();
@@ -396,7 +438,9 @@ export function prepareAutomaticJoin(
     notes = next;
   }
 
-  const fields = indexFields([...(main.fields ?? []), ...addedFields]);
+  const fields = indexFields();
+  main.fields?.forEach(fields.add);
+  for (const field of addedFields) fields.add(field);
   const approved = (source: JoinSource) => archiveApprovals.has(source.entry.index);
   let canArchiveOrRemove = false;
   for (const source of plan.sources) {
@@ -416,11 +460,11 @@ export function prepareAutomaticJoin(
         customFields.set(source, { count: 0, skipped: 0, blocked, comparisons: unavailable() });
       }
     } else if (source.detailDifference || source.passkeys || backupSources.has(index)) {
-      const { additions, comparisons, blocked } = planFields(source.entry, fields, main, excludedFields);
+      const { additions, comparisons, blocked } = planFields(source.entry, fields, excludedFields);
       const archive = action === "archive" && approved(source);
       const nextNotes = archive ? notes : appendNotes(notes, sourceItem.notes);
-      // Another archive filling the notes must not cancel a valid field copy from Verify.
-      const canCopyFields = nextNotes !== false || appendNotes(main.notes, sourceItem.notes) !== false;
+      // Archive approvals can change note capacity, never the field choices shown in Verify.
+      const canCopyFields = !source.differingFields || appendNotes(main.notes, sourceItem.notes) !== false;
       const reason = canCopyFields ? blocked : noteLimit;
       if (reason) {
         if (source.differingFields) customFields.set(source, {
@@ -430,9 +474,9 @@ export function prepareAutomaticJoin(
         continue;
       }
       const skipped = comparisons.filter(field => field.status === "skipped").length;
-      if (source.differingFields) customFields.set(source, { count: additions.size, skipped, comparisons });
-      for (const [name, field] of additions) {
-        fields.set(name, [field]);
+      if (source.differingFields) customFields.set(source, { count: additions.length, skipped, comparisons });
+      for (const field of additions) {
+        fields.add(field);
         addedFields.push(field);
       }
       if (skipped || nextNotes === false) {

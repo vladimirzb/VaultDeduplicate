@@ -99,6 +99,7 @@ test("linked custom fields reveal the target without exposing it in the masked l
   assert.equal(customFieldValues({ fields: [linked(999)] })[0].detail, "Account · Linked to ID 999");
   const result = planner(main, source)([1]);
   assert.deepEqual(result.newVault.items[0].fields, [linked(100), { ...linked(101), name: "Account (2)" }]);
+  assert.equal(summarizeJoin(result).sources[0].transfers[0].label, "1 custom field · Renamed to avoid conflict");
 });
 
 test("custom field columns show each owner once, including reordered matches and shared pending copies", () => {
@@ -131,7 +132,7 @@ test("same-name fields get distinct copies alongside existing and pending fields
   assert.equal(choice.count, 3);
   assert.deepEqual(result.newVault.items[0].fields, [field("Existing"), field("Region"), field("Office"),
     field("region (2)"), field("Office (2)", "different"), field("New")]);
-  assert.deepEqual(summarizeJoin(result).sources[1].transfers, [{ kind: "fields", label: "3 custom fields · 2 renamed" }]);
+  assert.deepEqual(summarizeJoin(result).sources[1].transfers, [{ kind: "fields", label: "3 custom fields · 2 renamed to avoid conflicts" }]);
 });
 
 test("skipping one field excludes only that record from numbered copies and the preview", () => {
@@ -149,8 +150,29 @@ test("skipping one field excludes only that record from numbered copies and the 
   assert.deepEqual(result.newVault.items[1].fields, source.fields);
   assert.deepEqual(result.archived, [other]);
   assert.deepEqual([...result.archiveChoices.keys()], [other]);
-  assert.deepEqual(summarizeJoin(result).sources[0].transfers, [{ kind: "fields", label: "2 custom fields · 1 renamed" }]);
+  assert.deepEqual(summarizeJoin(result).sources[0].transfers, [{ kind: "fields", label: "2 custom fields · 1 renamed to avoid conflict" }]);
   assert.throws(() => join([1, 2], skip, [1, 2]), /archive approval/i);
+});
+
+test("a sibling TOTP choice cannot turn an explicitly skipped field into a numbered match", () => {
+  const vault = testVault({ fields: [field("Code (2)", "same")] },
+    { fields: [field("Code", "other")] }, { fields: [field("Code", "same")] });
+  vault.items[1].login.totp = "synthetic";
+  const [group] = findDuplicates(vault);
+  const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
+  const join = options => prepareAutomaticJoin(vault, group, 0, selected, new Set(), options);
+  const excludedFields = new Set([getFieldKey(2, 0)]);
+  const totp = { sourceIndex: 1 };
+  const archiveApprovals = new Set([2]);
+  for (const choice of [undefined, totp]) {
+    const result = join({ excludedFields, totp: choice });
+    assert.deepEqual(summarizeJoin(result).sources[1].fieldActions, ["skipped"]);
+    assert.ok(!result.archiveChoices.has(result.plan.sources[1]));
+  }
+  assert.throws(() => join({ excludedFields, totp, archiveApprovals }), /archive approval/i);
+  const included = join({ totp, archiveApprovals });
+  assert.deepEqual(summarizeJoin(included).sources[1].fieldActions, ["matches"]);
+  assert.ok(included.newVault.items[2].archivedDate);
 });
 
 test("numbered copies preserve records, avoid occupied names and are reused on repeated joins", () => {
@@ -181,6 +203,20 @@ test("numbering cannot take another source field's original name", () => {
   const source = { fields: [field("Plan", "new"), field("Plan (2)", "new")] };
   const result = planner({ fields: [field("Plan")] }, source)([1]);
   assert.deepEqual(result.newVault.items[0].fields, [field("Plan"), field("Plan (3)", "new"), field("Plan (2)", "new")]);
+});
+
+test("numbering reuses gaps left by skipped siblings and blocked batches", () => {
+  const main = { fields: [field("Code"), field("Code (4)", "four")] };
+  const sources = [
+    { fields: [field("Code", "three"), field("Code (2)", "reserved")] },
+    { fields: [field("Code", "blocked"), field("Oversized", "a".repeat(3601))] },
+    { fields: [field("Code", "two"), field("Code", "four"), field("Code", "five")] },
+  ];
+  const result = planner(main, ...sources)([1, 2, 3], [getFieldKey(1, 1)]);
+  assert.deepEqual(result.newVault.items[0].fields, [
+    ...main.fields, field("Code (3)", "three"), field("Code (2)", "two"), field("Code (5)", "five"),
+  ]);
+  assert.deepEqual(summarizeJoin(result).sources[2].fieldActions, ["rename", "matches", "rename"]);
 });
 
 test("unnamed fields preserve their full records, share exact copies and stay individually selectable", () => {
@@ -253,6 +289,23 @@ test("a full note blocks only the next archive and preserves default field copie
   const blocked = oversized([1]);
   assert.equal(blocked.archiveChoices.size, 0);
   assert.ok(blocked.newVault === blocked.expectedVault);
+});
+
+test("archiving a paragraph cannot enable another login’s blocked field", () => {
+  const notes = "a".repeat(3800);
+  const extra = "b".repeat(500);
+  const combined = { notes: notes + "\n\n" + extra, fields: [field("Hidden")] };
+  const join = planner({ notes }, { notes: extra }, combined);
+  for (const approvals of [[], [1]]) {
+    const result = join([1, 2], [], approvals);
+    const source = result.plan.sources[1];
+    assert.match(result.customFields.get(source).blocked, /too long/);
+    assert.deepEqual(summarizeJoin(result).sources[1].fieldActions, ["unavailable"]);
+    assert.equal(result.archiveChoices.has(source), false);
+    assert.equal(result.newVault.items[0].fields, undefined);
+    assert.equal(result.newVault.items[2], result.expectedVault.items[2]);
+  }
+  assert.throws(() => join([1, 2], [], [1, 2]), /archive approval/i);
 });
 
 test("a later approval reuses a whole paragraph from an already approved login", () => {

@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { PureCrypto, type Kdf } from "@bitwarden/sdk-internal";
 import {
-  isEncryptedBitwardenVault, missingExportFields, vaultStructureError,
+  isEncryptedBitwardenVault, missingExportFields, parseVaultJson, VaultJsonError, vaultStructureError,
   type BitwardenVault, type DecryptedVault, type Result,
 } from "./vault.ts";
 
@@ -35,33 +35,6 @@ function withKey<T>(password: string, salt: string, kdf: Kdf, use: (key: Buffer)
     material?.fill(0);
     key.fill(0);
   }
-}
-
-class NumberPrecisionError extends Error {}
-
-// Compare the written decimal values, allowing equivalent spellings like 1.20 and 12e-1.
-function decimalKey(text: string) {
-  const [mantissa, exponent = "0"] = text.toLowerCase().split("e");
-  const [whole, fraction = ""] = mantissa.replace("-", "").split(".");
-  const digits = (whole + fraction).replace(/^0+/, "");
-  if (!digits) return "0";
-  let end = digits.length;
-  while (digits[end - 1] === "0") end--;
-  return digits.slice(0, end) + "e" + (Number(exponent) - fraction.length + digits.length - end);
-}
-
-// Node exposes the original numeric token to the reviver, before rounding can go unnoticed.
-function parseVaultJson(json: string): unknown {
-  return JSON.parse(json, (_key, value: unknown, context?: { source?: string }) => {
-    if (typeof value === "number") {
-      const token = context?.source;
-      if (!token || !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
-          (token !== String(value) && decimalKey(token) !== decimalKey(String(value)))) {
-        throw new NumberPrecisionError();
-      }
-    }
-    return value;
-  });
 }
 
 function decrypt(vault: unknown, password: string): Result<string> {
@@ -112,9 +85,7 @@ export function processVault({ mode, json, password }: CryptoRequest): Result<st
     const vault = parseVaultJson(json);
     return mode === "decrypt" ? decrypt(vault, password) : encrypt(vault, password);
   } catch (error) {
-    if (error instanceof NumberPrecisionError) {
-      return { ok: false, error: "This vault contains a number that cannot be safely preserved. No changes were made." };
-    }
+    if (error instanceof VaultJsonError) return { ok: false, error: error.message };
     // Never send parser or SDK diagnostics containing vault data across IPC.
     return { ok: false, error: mode === "decrypt"
       ? "Incorrect password or damaged export."

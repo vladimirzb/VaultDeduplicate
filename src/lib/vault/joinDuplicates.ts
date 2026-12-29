@@ -27,6 +27,14 @@ export const expandedAutofillWarning = "Expands where this login can autofill";
 export const passkeyWarning = "Contains passkeys";
 export const backupPrefix = { passkey: "Passkey backup · ", totp: "TOTP backup · " };
 
+// Generated backup IDs are the first 13 characters of a random UUID.
+export function backupKind(field: { type?: number | null; name?: string | null }) {
+  if (field.type !== 1 || !field.name) return;
+  const kind = field.name.startsWith(backupPrefix.totp) ? "totp"
+    : field.name.startsWith(backupPrefix.passkey) ? "passkey" : undefined;
+  if (kind && /^[0-9a-f]{8}-[0-9a-f]{4}$/.test(field.name.slice(backupPrefix[kind].length))) return kind;
+}
+
 export type JoinSource = {
   entry: DuplicateEntry;
   credentialsMatch: boolean;

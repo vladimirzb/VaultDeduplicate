@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
-import { comparisonRows } from "../src/lib/vault/compareLogins.ts";
+import { backupLabel, comparisonRows } from "../src/lib/vault/compareLogins.ts";
 import { findDuplicates, selectedLoginGroup } from "../src/lib/vault/findDuplicates.ts";
 import { generateJoinPlan, getUrlKey, prepareManualReview } from "../src/lib/vault/joinDuplicates.ts";
 import { summarizeJoin } from "../src/lib/vault/joinSummary.ts";
@@ -37,6 +37,7 @@ test("a shared active TOTP explains field approval and manual review still uses 
   ] };
   vault.items[2].fields = [{ name: "Sample", type: 0, value: "synthetic" }];
   const fromPhone = join(vault, { totp: { sourceIndex: 1 } });
+  assert.ok(summarizeJoin(fromPhone).sources.every(source => !source.skipped?.totp));
   assert.match(fromPhone.customFields.get(fromPhone.plan.sources[1]).blocked, /active TOTP source/);
   const fromLaptop = join(vault, { totp: { sourceIndex: 2 } });
   assert.equal(fromLaptop.newVault.items[0].fields.length, 1);
@@ -120,6 +121,9 @@ test("passkey numbers identify equal records without linking their choices or ma
   assert.deepEqual(result.passkeys.map(key => [key.number, key.action]), [
     [3, "unchanged"], [1, "unchanged"], [1, "backup"],
   ]);
+  const summary = summarizeJoin(result);
+  assert.equal(summary.sources[0].skipped.passkeys, "Passkeys 3 (entry 1), 1 (entry 2) skipped");
+  assert.doesNotMatch(JSON.stringify(summary), /synthetic|example\.com|credentialId/);
   assert.ok(result.passkeys[0].backupReason);
   assert.equal(result.archiveChoices.size, 0);
 });
@@ -129,7 +133,7 @@ test("reordered passkey properties share numbers and backups while array and met
   const reordered = { extra: { y: [1, 2], x: 1 }, credentialId: "id", keyValue: "synthetic", rpId: "example.com" };
   const vault = { items: [key, reordered, key].map((k, i) => login("Login " + i, { fido2Credentials: [k] })) };
   assert.ok(!comparisonRows(findDuplicates(vault)[0], true).some(row => row.name === "Passkeys"));
-  const passkeys = new Map(["1:0", "2:0"].map(id => [id, { action: "backup", id }]));
+  const passkeys = new Map(["1:0", "2:0"].map((id, i) => [id, { action: "backup", id: "01234567-abc" + i }]));
   const first = join(vault, { passkeys });
   assert.deepEqual(first.passkeys.map(k => k.number), [1, 1]);
   assert.equal(first.passkeys[1].reusedBackup, "shared");
@@ -142,7 +146,7 @@ test("reordered passkey properties share numbers and backups while array and met
   const second = join(first.newVault, { passkeys });
   assert.ok(second.passkeys.every(k => k.reusedBackup === "existing"));
   const ambiguous = JSON.stringify(key).replace("{", '{"credentialId":"another",');
-  vault.items[0].fields = ["{invalid", ambiguous].map(value => ({ type: 1, value }));
+  vault.items[0].fields = ["{invalid", ambiguous].map((value, i) => ({ name: "Passkey backup · 01234567-abc" + i, type: 1, value }));
   assert.ok(join(vault, { passkeys }).passkeys[0].fieldName);
   vault.items[1].login.fido2Credentials[0] = { ...key, extra: { x: 1, y: [2, 1] } };
   vault.items[2].login.fido2Credentials[0] = { ...key, counter: "1" };
@@ -168,9 +172,76 @@ test("selecting a later passkey first offers reuse to earlier sources and keeps 
   assert.equal(join(vault, { passkeys }).passkeys[0].fieldName, "Passkey backup · phone");
 });
 
+test("a checked backup field and an explicit key selection write one backup and keep approvals separate", () => {
+  const key = { credentialId: "id", rpId: "example.com", keyValue: "synthetic" };
+  const old = [
+    { name: "TOTP backup · 01234567-abcd", type: 1, value: "extra", linkedId: null },
+    { name: "Passkey backup · 12345678-abcd", type: 1, value: JSON.stringify(key), linkedId: null },
+  ];
+  const vault = { items: [
+    login("Main", { totp: "active" }), { ...login("Saved"), fields: old },
+    login("Source", { totp: "extra", fido2Credentials: [{ rpId: key.rpId, keyValue: key.keyValue, credentialId: key.credentialId }] }),
+  ] };
+  const options = {
+    backupSources: new Map([[2, "01234567-cdef"]]),
+    passkeys: new Map([["2:0", { action: "backup", id: "12345678-cdef" }]]),
+  };
+  const result = join(vault, options);
+  assert.deepEqual(result.newVault.items[0].fields.map(f => f.name), ["TOTP backup · 01234567-cdef", "Passkey backup · 12345678-cdef"]);
+  const summary = summarizeJoin(result).sources[0];
+  assert.deepEqual(summary.fieldActions, ["shared", "shared"]);
+  assert.deepEqual(summary.transfers, []);
+  assert.deepEqual(summary.reused, ["Shares 2 custom fields"]);
+  const skipped = join(vault, { ...options, excludedFields: new Set(["1:0"]), archiveApprovals: new Set([2]) });
+  assert.deepEqual(skipped.newVault.items[0].fields, result.newVault.items[0].fields);
+  assert.deepEqual(summarizeJoin(skipped).sources[0].fieldActions, ["skipped", "shared"]);
+  assert.equal(skipped.newVault.items[1], vault.items[1]);
+  assert.equal(skipped.archiveChoices.size, 1);
+  const repeat = join(result.newVault);
+  assert.equal(repeat.newVault, result.newVault);
+  assert.deepEqual(summarizeJoin(repeat).sources[0].fieldActions, ["matches", "matches"]);
+  assert.deepEqual(join(vault).newVault.items[0].fields, old);
+});
+
+test("only equivalent generated backups share a copy across custom fields", () => {
+  const backup = { name: "TOTP backup · 00000000-0001", type: 1, value: "extra", linkedId: null };
+  const second = { ...backup, name: "TOTP backup · 00000000-0002" };
+  const distinct = [
+    { ...backup, name: "Other" }, { ...backup, name: "TOTP backup · 00000000-0003", type: 0 },
+    { ...backup, name: "TOTP backup · 00000000-0004", metadata: true },
+    { ...backup, name: "TOTP backup · 00000000-0005", value: "other" },
+    { ...backup, name: "Passkey backup · 00000000-0006" },
+  ];
+  const vault = { items: [
+    login("Main"), { ...login("First"), fields: [backup, second, ...distinct] },
+    { ...login("Second"), fields: [second] },
+  ] };
+  assert.deepEqual(join(vault).newVault.items[0].fields, [backup, ...distinct]);
+  const skipped = join(vault, { excludedFields: new Set(["1:0", "1:1"]) });
+  assert.deepEqual(skipped.newVault.items[0].fields, [...distinct, second]);
+});
+
+test("user-defined backup labels keep both names and never authorize key reuse", () => {
+  const credential = { credentialId: "id", rpId: "example.com", keyValue: "synthetic" };
+  const fields = ["personal", "work", "01234567-abcd (2)"].flatMap(label => [
+    { name: "TOTP backup · " + label, type: 1, value: "extra" },
+    { name: "Passkey backup · " + label, type: 1, value: JSON.stringify(credential) },
+  ]);
+  const vault = { items: [login("Main", { totp: "active" }), { ...login("Fields"), fields },
+    login("Keys", { totp: "extra", fido2Credentials: [credential] })] };
+  const result = join(vault, { archiveApprovals: new Set([1]) });
+  assert.deepEqual(result.newVault.items[0].fields, fields);
+  assert.ok(fields.every(field => !backupLabel(field)));
+  const saved = { items: [result.newVault.items[0], vault.items[2]] };
+  const preview = join(saved);
+  assert.equal(preview.passkeys[0].reusedBackup, undefined);
+  assert.equal(preview.totpBackups.length, 0);
+  assert.throws(() => join(saved, { backupSources: new Map([[1, null]]) }), /TOTP backup/);
+});
+
 test("an existing TOTP backup requires reuse and separate archive approval and never permits removal", () => {
   const vault = { items: [login("Main", { totp: "active" }), login("Source", { totp: "extra" })] };
-  const save = { backupSources: new Map([[1, "first"]]) };
+  const save = { backupSources: new Map([[1, "00000000-0001"]]) };
   const saved = join(vault, save).newVault;
   const reuse = { backupSources: new Map([[1, null]]) };
   const archiveApprovals = new Set([1]);
@@ -192,7 +263,7 @@ test("an existing TOTP backup requires reuse and separate archive approval and n
 
 test("reuse rejects stale, non-backup and restricted TOTP matches", () => {
   const vault = { items: [login("Main", { totp: "active" }), login("Source", { totp: "extra" })] };
-  const saved = join(vault, { backupSources: new Map([[1, "first"]]) }).newVault;
+  const saved = join(vault, { backupSources: new Map([[1, "00000000-0001"]]) }).newVault;
   const reuse = { backupSources: new Map([[1, null]]) };
   for (const change of [{ value: "extra " }, { name: "Other" }, { type: 0 }]) {
     const altered = structuredClone(saved);
@@ -207,7 +278,7 @@ test("sharing a saved TOTP key does not share archive approvals", () => {
   const vault = { items: [
     login("Main", { totp: "active" }), login("Phone", { totp: "shared" }), login("Laptop", { totp: "shared" }),
   ] };
-  const saved = join(vault, { backupSources: new Map([[1, "first"]]) }).newVault;
+  const saved = join(vault, { backupSources: new Map([[1, "00000000-0001"]]) }).newVault;
   const result = join(saved, { backupSources: new Map([[1, null], [2, null]]), archiveApprovals: new Set([2]) });
   assert.equal(result.archiveChoices.size, 2);
   assert.equal(result.newVault.items[0].fields.length, 1);

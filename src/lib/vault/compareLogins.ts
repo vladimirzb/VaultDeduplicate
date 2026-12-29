@@ -1,7 +1,7 @@
 import { parseItemDate } from "../openInBitwarden.ts";
-import { additionalData, recordIdentity } from "./additionalData.ts";
+import { additionalData, recordIdentity, urlIdentity } from "./additionalData.ts";
 import { isProtectedLogin, parseHttpUrl, type DuplicateGroup } from "./findDuplicates.ts";
-import { backupPrefix, formatItemDate, normalizeValue } from "./joinDuplicates.ts";
+import { backupKind, formatItemDate, normalizeValue } from "./joinDuplicates.ts";
 
 export function countLogins(groups: DuplicateGroup[]) {
   // Only edited groups can overlap.
@@ -32,9 +32,8 @@ export type CellValue = { label: string; id?: string; detail?: unknown };
 
 // The group comparison shows only these labels. Individual item details can reveal the values.
 export function backupLabel(field: { type?: number | null; name?: string | null }) {
-  if (field?.type !== 1) return;
-  if (field.name?.startsWith(backupPrefix.passkey)) return "Passkey backup";
-  if (field.name?.startsWith(backupPrefix.totp)) return "TOTP backup";
+  const kind = backupKind(field);
+  if (kind) return kind === "passkey" ? "Passkey backup" : "TOTP backup";
 }
 
 type ComparisonRow = {
@@ -52,9 +51,11 @@ function row(
 ): ComparisonRow | null {
   const normalized = values.map(normalizeValue);
   if (normalized.every(value => value === null)) return null;
-  const keys = name === "Passkeys" || name === "Custom fields"
-    ? normalized.map(recordIdentity)
-    : normalized.map(value => JSON.stringify(value));
+  const keys = normalized.map(value => {
+    if (name === "Websites" && Array.isArray(value)) return JSON.stringify(value.map(urlIdentity));
+    if (name === "Passkeys" || name === "Custom fields") return recordIdentity(value);
+    return JSON.stringify(value);
+  });
   const variants = new Map<string, number>();
   keys.forEach((key, i) => {
     if (normalized[i] !== null && !variants.has(key)) variants.set(key, variants.size + 1);

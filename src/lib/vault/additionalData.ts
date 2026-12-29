@@ -7,7 +7,6 @@ const itemFields = new Set([
   "creationDate", "revisionDate", "deletedDate", "archivedDate",
 ]);
 const loginFields = new Set(["username", "password", "uris", "totp", "fido2Credentials", "httpAuthenticationEnabled"]);
-const urlFields = new Set(["uri", "match"]);
 
 function extraFields(record: Record<string, unknown>, known: Set<string>) {
   return Object.entries(record).filter(([name]) => !known.has(name));
@@ -46,7 +45,10 @@ export function unmergedFields(main: VaultItem, source: VaultItem) {
   ];
 }
 
+export function urlIdentity(record: VaultUri) {
+  return recordIdentity({ ...record, match: record.match ?? null });
+}
+
 export function compatibleRecords(a: VaultUri, b: VaultUri) {
-  return extraFields(a, urlFields).every(field => matchesField(b, field)) &&
-    extraFields(b, urlFields).every(field => matchesField(a, field));
+  return a === b || urlIdentity(a) === urlIdentity(b);
 }

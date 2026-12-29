@@ -9,6 +9,7 @@ import { runCryptoInWorker } from "../electron/cryptoWorker.ts";
 import { bitwardenURL, csp, entryURL, localAsset } from "../electron/windowSecurity.ts";
 import { saveEncrypted } from "../electron/save.ts";
 import { isDecryptedVault, missingExportFields } from "../electron/vault.ts";
+import { readEncryptedBitwardenExport } from "../src/lib/openInBitwarden.ts";
 import { findDuplicates } from "../src/lib/vault/findDuplicates.ts";
 import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 
@@ -69,6 +70,45 @@ test("rejects malformed Bitwarden records at both worker boundaries without expo
   assert.equal(result.ok, false);
   assert.match(result.error, /item 1/);
   assert.doesNotMatch(result.error, /Synthetic/);
+});
+
+test("rejects duplicate JSON properties in envelopes and nested vault records without exposing names", async t => {
+  const envelope = JSON.stringify(fixture);
+  const duplicate = /duplicate JSON property names/;
+  const file = new Blob([envelope.replace("{", '{"data":"discarded",')]);
+  await assert.rejects(readEncryptedBitwardenExport(file), duplicate);
+  const { PureCrypto } = await import("@bitwarden/sdk-internal");
+  const { processVault } = await import("../electron/crypto.ts");
+  const password = "Synthetic import password";
+  let plaintext;
+  t.mock.method(PureCrypto, "symmetric_decrypt_string", () => plaintext);
+  for (const properties of [
+    '"fields":[{"value":"private"}],"fields":[]',
+    '"login":{"totp":"private","to\\u0074p":null}',
+    '"login":{"uris":[{"uri":"private"}],"uris":[]}',
+    '"login":{"fido2Credentials":[{"credentialId":"private"}],"fido2Credentials":[]}',
+    '"metadata":[{"private":true,"private":false}]',
+  ]) {
+    plaintext = '{"items":[{"type":1,"name":"Synthetic",' + properties + '}]}';
+    for (const result of [
+      processVault({ mode: "decrypt", json: envelope, password }),
+      processVault({ mode: "encrypt", json: plaintext, password }),
+    ]) {
+      assert.equal(result.ok, false);
+      assert.match(result.error, duplicate);
+      assert.doesNotMatch(result.error, /private|Synthetic|totp|fields|credentialId|uris/);
+    }
+  }
+});
+
+test("keeps repeated field names across array entries and JSON-like text inside strings", async () => {
+  const fields = ["a:b", 'quote" : "test"', '\\":', "\\\\", '{"a":1,"a":2}'].map(value => ({ name: "Repeated", value }));
+  const vault = { items: [{ type: 1, name: "Synthetic", fields, metadata: { 'a:"\\': "text" } }] };
+  const password = "Synthetic export password";
+  const saved = await encrypt(vault, password);
+  assert.ok(saved.ok);
+  const opened = await decrypt(JSON.parse(saved.value), password);
+  assert.ok(opened.ok && isDeepStrictEqual(JSON.parse(opened.value).items, vault.items));
 });
 
 test("archive timestamps must be real dates on both import and export", async t => {
@@ -195,13 +235,13 @@ test("saves one complete private file and never overwrites another destination",
   assert.equal(await readFile(path, "utf8"), output);
 });
 
-test("a failed portal export only cleans up the file it created", { skip: process.platform !== "linux" }, async t => {
+test("a failed portal export warns about incomplete data and never unlinks the destination", { skip: process.platform !== "linux" }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "vault-portal-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const portal = "/run/user/1000/doc/synthetic/vault.json";
   const path = join(dir, "vault.json");
-  const { open, lstat, unlink } = fs;
-  let failure = "write";
+  const { open, unlink } = fs;
+  let failure;
   t.mock.method(fs, "open", async (name, flags, mode) => {
     if (name !== portal) return open(name, flags, mode);
     const file = await open(path, flags, mode);
@@ -209,6 +249,12 @@ test("a failed portal export only cleans up the file it created", { skip: proces
       t.mock.method(file, "writeFile", async () => {
         await file.write("partial");
         throw new Error("Disk full");
+      });
+    } else if (failure === "close") {
+      const close = file.close.bind(file);
+      t.mock.method(file, "close", async () => {
+        await close();
+        throw new Error("Close failed");
       });
     } else if (failure) {
       t.mock.method(file, "sync", async () => {
@@ -221,17 +267,15 @@ test("a failed portal export only cleans up the file it created", { skip: proces
     }
     return file;
   });
-  t.mock.method(fs, "lstat", (name, options) => lstat(name === portal ? path : name, options));
-  t.mock.method(fs, "unlink", name => unlink(name === portal ? path : name));
-  for (failure of ["write", "sync"]) {
-    assert.equal((await saveEncrypted(portal, "data")).ok, false);
-    assert.deepEqual(await readdir(dir), []);
+  const cleanup = t.mock.method(fs, "unlink", async () => {});
+  for (const [stage, expected] of Object.entries({ write: "partial", sync: "data", close: "data", replaced: "replacement" })) {
+    failure = stage;
+    assert.match((await saveEncrypted(portal, "data")).error, /incomplete.*new filename/);
+    assert.match((await saveEncrypted(portal, "data")).error, /already exists/);
+    assert.equal(cleanup.mock.callCount(), 0);
+    assert.equal(await readFile(path, "utf8"), expected);
+    await unlink(path);
   }
-  failure = "replaced";
-  assert.match((await saveEncrypted(portal, "data")).error, /incomplete/);
-  assert.match((await saveEncrypted(portal, "data")).error, /already exists/);
-  assert.equal(await readFile(path, "utf8"), "replacement");
-  await unlink(path);
   failure = "";
   assert.equal((await saveEncrypted(portal, "data")).ok, true);
   assert.equal(await readFile(path, "utf8"), "data");

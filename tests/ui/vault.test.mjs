@@ -237,7 +237,8 @@ test("join masks URL credentials, gates manual copying and shows password equali
   const secret = crypto.randomUUID();
   items[1].reprompt = 1;
   items[1].login.uris.push({ uri: "https://work.example.com", match: 0 },
-    { uri: `https://user:${secret}@secure.example.com/path`, match: 0 });
+    { uri: `https://user:${secret}@secure.example.com/path`, match: 0 },
+    { uri: `https://example.com/?continue=//user:${secret}@redirect.example.com/path`, match: 0 });
   items[2].login.totp = "synthetic-totp";
   await unlockSynthetic(unlock, items);
   await button("Duplicates").click();
@@ -245,8 +246,10 @@ test("join masks URL credentials, gates manual copying and shows password equali
   await expand();
   await button("Join").click();
   await dialog.locator('[data-slot="accordion-trigger"]').first().click();
-  const eye = button(/^Reveal URL credentials for /, dialog);
+  const eye = button(/^Reveal URL credentials for .*secure\.example/, dialog);
+  const redirectEye = button(/^Reveal URL credentials for .*redirect\.example/, dialog);
   await eye.waitFor();
+  await redirectEye.waitFor();
   assert.ok(!(await dialog.innerHTML()).includes(secret));
   await choose("Main", "Keep");
   await choose("Restricted", "Join");
@@ -268,19 +271,22 @@ test("join masks URL credentials, gates manual copying and shows password equali
   await eye.waitFor();
   assert.ok(!(await dialog.innerHTML()).includes(secret));
   await button("Manual join").click();
-  for (const target of ["secure.example.com", "work.example.com"]) {
+  for (const target of ["secure.example.com", "work.example.com", "redirect.example.com"]) {
     await dialog.getByRole("checkbox", { name: new RegExp(target) }).click();
   }
   await button("Review changes").click();
   const copy = button(/^Copy https:.*secure\.example/);
+  const redirectCopy = button(/^Copy https:.*redirect\.example/);
   const all = button("Copy all URLs");
-  assert.ok(await copy.isDisabled() && await all.isDisabled());
+  assert.ok(await copy.isDisabled() && await redirectCopy.isDisabled() && await all.isDisabled());
   assert.ok(!(await dialog.innerHTML()).includes(secret));
   await eye.click();
-  assert.ok(await copy.isEnabled() && await all.isEnabled());
+  assert.ok(await copy.isEnabled() && await redirectCopy.isDisabled() && await all.isDisabled());
+  await redirectEye.click();
+  assert.ok(await redirectCopy.isEnabled() && await all.isEnabled());
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await eye.waitFor();
-  assert.ok(await copy.isDisabled() && await all.isDisabled());
+  assert.ok(await copy.isDisabled() && await redirectCopy.isDisabled() && await all.isDisabled());
   assert.ok(!(await dialog.innerHTML()).includes(secret));
   await page.keyboard.press("Escape");
 });
@@ -1464,6 +1470,16 @@ test("a conflicting field stays masked and copies under a numbered name without 
   await button("Review join").click();
   const fieldChoice = dialog.getByRole("checkbox", { name: "Copy custom field 1 from Source" });
   assert.ok(await fieldChoice.isEnabled() && await fieldChoice.isChecked());
+  await fieldChoice.click();
+  await button("Manual join").click();
+  await button("Automatic join").click();
+  assert.ok(!await fieldChoice.isChecked());
+  await button("Review Source").getByText("1 custom field skipped").waitFor();
+  await button("Review changes").click();
+  await sourceCard("Source").getByText("1 custom field skipped").waitFor();
+  assert.equal(await button("Archive Source").count(), 0);
+  await button("Back").click();
+  await fieldChoice.click();
   await button(/^Custom fields.*1 to rename/, dialog).waitFor();
   await dialog.getByText("Both values will be kept. The incoming field gets a numbered name.").waitFor();
   const fieldsTable = dialog.getByRole("table", { name: "Custom field comparison" });
@@ -1485,10 +1501,11 @@ test("a conflicting field stays masked and copies under a numbered name without 
   const archive = button("Archive Source", source);
   assert.equal(await archive.getAttribute("aria-pressed"), "false");
   assert.ok(await button("Apply local join", dialog).isEnabled());
-  await source.getByText("2 custom fields · 1 renamed", { exact: true }).waitFor();
+  const transfer = source.getByText("2 custom fields · 1 renamed to avoid conflict", { exact: true });
+  await transfer.waitFor();
   assert.ok(!(await dialog.innerHTML()).includes("private-"));
   await archive.click();
-  await source.getByText("2 custom fields · 1 renamed", { exact: true }).waitFor();
+  await transfer.waitFor();
   assert.ok(!(await dialog.innerHTML()).includes("private-"));
   await button("Join and archive 1 login").click();
   await dialog.waitFor({ state: "hidden" });
@@ -1502,6 +1519,51 @@ test("a conflicting field stays masked and copies under a numbered name without 
     ...items[0].fields, { ...items[1].fields[0], name: "private-label (2)" }, items[1].fields[1],
   ]));
   assert.ok(Date.parse(archived.archivedDate) && isDeepStrictEqual(archived, { ...items[1], archivedDate: archived.archivedDate }));
+});
+
+test("review and removal explain repeated URLs and Progress preserves masked skipped transfers", async t => {
+  const { button, dialog, sourceCard, page, choose, expand, option, unlock, save } = await launch(t);
+  const items = ["Main", "Protected", "Repeated"].map(name => ({
+    name, type: 1, revisionDate: "2026-01-01T00:00:00Z",
+    login: { username: "demo", password: "synthetic", uris: [{ uri: "https://example.com", match: 0 }] },
+  }));
+  const protectedLogin = items[1].login;
+  protectedLogin.totp = "private-totp";
+  protectedLogin.fido2Credentials = [{ credentialId: "test", keyValue: "private-key", rpId: "example.com" }];
+  protectedLogin.uris.push({ uri: "https://example.com/private-path", match: 3 });
+  const repeated = { uri: "https://example.com/private-copy", match: 0 };
+  items[2].login.uris.push(repeated, { ...repeated });
+  await unlockSynthetic(unlock, items);
+  await button("Duplicates").click();
+  await button("Duplicates 1").waitFor();
+  await expand();
+  await button("Join").click();
+  await choose("Main", "Keep");
+  await choose("Protected", "Join");
+  await choose("Repeated", "Join");
+  await button("Review join").click();
+  await button("Review changes").click();
+  const combined = "2 identical URL records combined into 1";
+  await sourceCard("Repeated").getByText(combined).waitFor();
+  await dialog.getByRole("combobox", { name: "Original logins" }).click();
+  await option("Remove duplicates from export").click();
+  await button("Review removal").click();
+  const confirm = page.getByRole("dialog", { name: "Remove 1 login from the export?" });
+  await confirm.getByText(combined).waitFor();
+  await button("Join and remove 1 login", confirm).click();
+  await button("Progress 1").click();
+  const applied = page.getByRole("region", { name: "Applied join" });
+  await applied.getByRole("img", { name: /Repeated. Removed from export.*2 identical URL records combined into 1/ }).waitFor();
+  await applied.getByText(/Protected · 1 URL skipped · TOTP skipped · Key 1 · Passkey 1 skipped/).waitFor();
+  assert.doesNotMatch(await applied.innerHTML(), /private-|https:\/\/example/);
+  const password = "Synthetic removal test";
+  const path = await save(password);
+  const saved = await runCryptoInWorker({ mode: "decrypt", json: await readFile(path, "utf8"), password });
+  assert.ok(saved.ok);
+  const current = JSON.parse(saved.value).items;
+  assert.equal(current.length, 2);
+  assert.ok(isDeepStrictEqual(current[1], items[1]));
+  assert.ok(isDeepStrictEqual(current[0].login.uris, [...items[0].login.uris, repeated]));
 });
 
 test("join preview shows every original as text and Progress pages the archived logins", async t => {

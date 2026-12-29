@@ -3,15 +3,6 @@ import fs, { type FileHandle } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import type { Result } from "./vault.ts";
 
-async function removeIncompleteExport(path: string, file: FileHandle) {
-  // The picker destination may have been replaced while the write was in progress.
-  const created = await file.stat({ bigint: true });
-  const current = await fs.lstat(path, { bigint: true });
-  if (!created.ino || created.dev !== current.dev || created.ino !== current.ino) return false;
-  await fs.unlink(path);
-  return true;
-}
-
 export async function saveEncrypted(path: string, encrypted: string): Promise<Result<boolean>> {
   if (extname(path).toLowerCase() !== ".json") {
     return { ok: false, error: "Choose a filename ending in .json." };
@@ -29,7 +20,8 @@ export async function saveEncrypted(path: string, encrypted: string): Promise<Re
     if (!portal) await fs.link(target, path);
     return { ok: true, value: true };
   } catch (error) {
-    if (file && portal && !await removeIncompleteExport(path, file).catch(() => false)) {
+    // Unlinking the portal path could delete a replacement even after an identity check.
+    if (file && portal) {
       return { ok: false, error: "Save failed. The selected file may be incomplete. Do not use it as a backup. Save again with a new filename." };
     }
     return { ok: false, error: (error as NodeJS.ErrnoException).code === "EEXIST"

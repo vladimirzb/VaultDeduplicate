@@ -61,6 +61,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// Only fixed messages from these checks may be shown to the user.
+export class VaultJsonError extends Error {}
+
+// Compare the written decimal values, allowing equivalent spellings like 1.20 and 12e-1.
+function decimalKey(text: string) {
+  const [mantissa, exponent = "0"] = text.toLowerCase().split("e");
+  const [whole, fraction = ""] = mantissa.replace("-", "").split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return "0";
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
+  return digits.slice(0, end) + "e" + (Number(exponent) - fraction.length + digits.length - end);
+}
+
+export function parseVaultJson(json: string): unknown {
+  let members = 0;
+  const parsed = JSON.parse(json, (_key, value: unknown, context?: { source?: string }) => {
+    if (isRecord(value)) members += Object.keys(value).length;
+    if (typeof value === "number") {
+      const token = context?.source;
+      if (!token || !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
+          (token !== String(value) && decimalKey(token) !== decimalKey(String(value)))) {
+        throw new VaultJsonError("This vault contains a number that cannot be safely preserved. No changes were made.");
+      }
+    }
+    return value;
+  });
+
+  // Every colon outside strings marks a property. JSON.parse drops earlier copies of duplicate keys.
+  let quoted = false;
+  for (const [token] of json.matchAll(/\\.|[":]/g)) {
+    if (token === '"') quoted = !quoted;
+    else if (token === ":" && !quoted) members--;
+  }
+  if (members !== 0) throw new VaultJsonError("This file contains duplicate JSON property names. No changes were made.");
+  return parsed;
+}
+
 function isNullableString(value: unknown): boolean {
   return value == null || typeof value === "string";
 }

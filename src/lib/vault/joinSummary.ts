@@ -1,11 +1,14 @@
 import type { FieldComparison, JoinResult, PasskeyOption } from "./applyJoin";
 import type { JoinSource } from "./joinDuplicates";
 import type { VaultItem } from "@/lib/openInBitwarden";
+import { urlIdentity } from "./additionalData.ts";
 
 type Transfer = {
   kind: "url" | "totp" | "passkey" | "notes" | "fields";
   label: string;
 };
+
+type SkippedTransfers = { urls?: string; totp?: string; passkeys?: string };
 
 export type JoinSummary = {
   main: string;
@@ -17,6 +20,7 @@ export type JoinSummary = {
     outcome: "archived" | "removed" | "active";
     transfers: Transfer[];
     reused?: string[];
+    skipped?: SkippedTransfers;
     fieldActions?: FieldComparison["status"][];
     removal?: { omitted: string[]; matched: string[] };
   }[];
@@ -48,9 +52,40 @@ function removalDetails(main: VaultItem, source: JoinSource) {
 export function summarizeJoin(result: JoinResult): JoinSummary {
   const archived = new Set(result.archived);
   const removed = new Set(result.removed);
+  const existingUrls = new Set(result.plan.main.item.login?.uris?.map(urlIdentity));
+  const copiedRecords = new Set(result.addedUrls.flatMap(url => url.records));
+  const skippedRecords = new Set(result.omittedUrls.flatMap(({ url }) => url.records));
+
+  // Count repeats within this login separately from sharing an address across logins.
+  function repeatedUrls(item: VaultItem) {
+    const records = item.login?.uris;
+    if (!records || records.length < 2) return [];
+    const copied = new Map<string, number>();
+    const existing = new Map<string, number>();
+    for (const record of records) {
+      if (skippedRecords.has(record)) continue;
+      const key = urlIdentity(record);
+      const counts = copiedRecords.has(record) ? copied : existing;
+      if (counts === existing && !existingUrls.has(key)) continue;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const labels: string[] = [];
+    for (const counts of [copied, existing]) {
+      const groups = [...counts.values()].filter(count => count > 1);
+      if (!groups.length) continue;
+      const total = groups.reduce((sum, count) => sum + count, 0);
+      const kind = groups.length === 1 ? "identical" : "repeated";
+      const effect = counts === copied ? `combined into ${groups.length}` : "already on kept login";
+      labels.push(`${total} ${kind} URL records ${effect}`);
+    }
+    return labels;
+  }
+
   const totpBackups = new Map(result.totpBackups.filter(key => key.selected).map(key => [key.source, key]));
+  const coveredKeys = new Set([...totpBackups.keys()].map(source => source.entry.totpLabel));
+  if (result.totp) coveredKeys.add(result.totp.source.entry.totpLabel);
   const bySource = new Map(result.plan.sources.map(source => [
-    source, { unique: 0, shared: [] as number[], keys: [] as PasskeyOption[] },
+    source, { unique: 0, omitted: 0, shared: [] as number[], keys: [] as PasskeyOption[] },
   ]));
   for (const url of result.addedUrls) {
     for (const source of url.sources) {
@@ -58,6 +93,9 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
       if (url.sharedNumber) counts.shared.push(url.sharedNumber);
       else counts.unique++;
     }
+  }
+  for (const { url } of result.omittedUrls) {
+    for (const source of url.sources) bySource.get(source)!.omitted++;
   }
   for (const key of result.passkeys) bySource.get(key.source)!.keys.push(key);
 
@@ -68,7 +106,16 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
     removed: removed.size,
     sources: result.plan.sources.map(source => {
       const outcome = archived.has(source) ? "archived" : removed.has(source) ? "removed" : "active";
-      const { unique, shared, keys } = bySource.get(source)!;
+      const { unique, omitted, shared, keys } = bySource.get(source)!;
+      const skipped: SkippedTransfers = {};
+      if (omitted) skipped.urls = `${omitted} URL${omitted === 1 ? "" : "s"} skipped`;
+      if (source.totp && source.totp !== "identical" && !coveredKeys.has(source.entry.totpLabel)) {
+        skipped.totp = `TOTP skipped · ${source.entry.totpLabel}`;
+      }
+      const repeated = new Set(keys.map(key => key.number)).size < keys.length;
+      const untouched = keys.flatMap((key, index) => key.action === "unchanged"
+        ? [repeated ? `${key.number} (entry ${index + 1})` : key.number] : []);
+      if (untouched.length) skipped.passkeys = `Passkey${untouched.length === 1 ? "" : "s"} ${untouched.join(", ")} skipped`;
       const transfers: Transfer[] = [];
       const add = (kind: Transfer["kind"], label: string) => transfers.push({ kind, label });
       if (unique) add("url", unique === 1 ? "URL" : `${unique} URLs`);
@@ -76,7 +123,7 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
       if (result.totp?.source === source && source.totp === "copy") add("totp", "Active TOTP");
       const active = keys.find(key => key.action === "active");
       if (active) add("passkey", `Passkey ${active.number} active`);
-      const reused: string[] = [];
+      const reused = repeatedUrls(source.entry.item);
       const totp = totpBackups.get(source);
       if (totp?.fieldName) add("totp", "TOTP backup");
       if (totp?.existing) reused.push("TOTP uses existing backup");
@@ -102,11 +149,16 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
       if (sharedFields) reused.push(`Shares ${sharedFields} custom field${sharedFields === 1 ? "" : "s"}`);
       if (fields?.count) {
         const renamed = fieldActions?.filter(status => status === "rename").length;
-        const label = fields.count === 1 ? "1 custom field" : `${fields.count} custom fields`;
-        add("fields", renamed ? `${label} · ${renamed} renamed` : label);
+        let label = fields.count === 1 ? "1 custom field" : `${fields.count} custom fields`;
+        if (renamed) {
+          const action = fields.count === 1 ? "Renamed" : `${renamed} renamed`;
+          label += ` · ${action} to avoid ${renamed === 1 ? "conflict" : "conflicts"}`;
+        }
+        add("fields", label);
       }
       return {
         name: source.entry.displayName, outcome, transfers,
+        ...(Object.keys(skipped).length && { skipped }),
         ...(fieldActions?.length && { fieldActions }),
         ...(reused.length > 0 && { reused: [...new Set(reused)] }),
         ...(outcome === "removed" && { removal: removalDetails(result.plan.main.item, source) }),

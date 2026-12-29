@@ -10,8 +10,12 @@ test("join addresses hide the complete credentials and keep the destination visi
   }
   assert.equal(maskUrlCredentials("https://name@example.com"), "https://••••••••@example.com");
   assert.equal(maskUrlCredentials("https://:synthetic@example.com"), "https://••••••••@example.com");
-  assert.equal(maskUrlCredentials("https://example.com/?next=https://name:synthetic@dest.test/a"),
-    "https://example.com/?next=https://••••••••@dest.test/a");
+  for (const prefix of ["https://", "//", "\\\\", "/\\"]) {
+    const redirect = "https://example.com/?next=" + prefix;
+    assert.equal(maskUrlCredentials(redirect + "name:synthetic@dest.test/a"), redirect + "••••••••@dest.test/a");
+  }
+  assert.equal(maskUrlCredentials("https://example.com/#//name:synthetic@part@dest.test/a?to=//id@other.test"),
+    "https://example.com/#//••••••••@dest.test/a?to=//••••••••@other.test");
   assert.equal(maskUrlCredentials("https://example.com/@profile?user=a@example.com"), undefined);
   assert.equal(maskUrlCredentials("example.com"), undefined);
 });

@@ -1,5 +1,5 @@
 import {
-  isEncryptedBitwardenVault, isValidId,
+  isEncryptedBitwardenVault, isValidId, parseVaultJson, VaultJsonError,
   type BitwardenVault, type DecryptedVault, type Result,
 } from "../../electron/vault.ts";
 
@@ -11,8 +11,9 @@ export const DEMO_PASSWORD = "Vault demo password";
 export async function readEncryptedBitwardenExport(file: Blob): Promise<BitwardenVault> {
   let value: unknown;
   try {
-    value = JSON.parse(await file.text());
-  } catch {
+    value = parseVaultJson(await file.text());
+  } catch (error) {
+    if (error instanceof VaultJsonError) throw error;
     throw new Error("Unable to read the JSON export.");
   }
   if (!isEncryptedBitwardenVault(value)) {

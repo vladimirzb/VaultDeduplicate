@@ -509,7 +509,6 @@ function JoinFlow({ group, vault, close }: {
     setTotpChoice(undefined);
     setBackupSources(new Map());
     setPasskeys(new Map());
-    setExcludedFields(new Set());
     setArchiveApprovals(new Set());
   }
 
@@ -528,11 +527,13 @@ function JoinFlow({ group, vault, close }: {
       resetTransfers();
       setVerified(new Set());
       setExcludedUrls(new Set());
+      setExcludedFields(new Set());
       setStep("Select");
     }
   }
 
   const summary = useMemo(() => step === "Confirm" && automatic ? summarizeJoin(automatic) : undefined, [step, automatic]);
+  const removals = summary?.sources.filter(source => source.outcome === "removed");
   const hasChanges = automatic && automatic.newVault !== automatic.expectedVault;
   const confirming = step === "Confirm" && isAutomatic;
   function verifyUrl(key: string, checked: boolean) {
@@ -715,9 +716,10 @@ function JoinFlow({ group, vault, close }: {
                   </DialogDescription>
                 </DialogHeader>
                 <ul className="space-y-2 [overflow-wrap:anywhere]">
-                  {automatic.removed.map(source => (
+                  {automatic.removed.map((source, index) => (
                     <li key={source.entry.index}>
                       <bdi className="font-semibold">{source.entry.displayName}</bdi>
+                      {removals?.[index].reused?.map(label => <p key={label}>{label}</p>)}
                       {source.totp && <p>This login’s copy of the TOTP key will be removed.</p>}
                       {source.information.length > 0 && (
                         <p>{source.information.join(" · ")}. The main login keeps its folder and favorite settings.</p>

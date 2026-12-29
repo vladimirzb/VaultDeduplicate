@@ -29,7 +29,7 @@ const { json: demoJson, createVault: createDemoVault } = await openDemo("demo.js
 const { createVault: createPasskeyVault } = await openDemo("demo-passkeys.json");
 
 function backupPasskeys(...ids) {
-  return new Map(ids.map(id => [id, { action: "backup", id }]));
+  return new Map(ids.map((id, i) => [id, { action: "backup", id: "01234567-abc" + i }]));
 }
 
 // Test URL safeguards independently of the demo's TOTP and passkey protections.
@@ -349,7 +349,7 @@ test("extra TOTP keys require individual approval and preserve the active key, f
   main.fields = [{ name: "Existing", value: "synthetic", type: 0 }];
   const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
   const join = (items, ids, choice) => prepareAutomaticJoin(items, findDuplicates(items)[0], 0,
-    selection, new Set(), { totp: choice, backupSources: new Map(ids.map(id => [id, String(id)])) });
+    selection, new Set(), { totp: choice, backupSources: new Map(ids.map(id => [id, "01234567-abc" + id])) });
 
   assert.throws(() => join(vault, [1]), /TOTP backup/);
   const copy = join(vault, [3], { sourceIndex: 1 });
@@ -418,8 +418,8 @@ test("item details mask credentials and give every key and backup its own reveal
       extra: "private-extra",
     },
     fields: [
-      { name: "Passkey backup · a", type: 1, value: "private-a" },
-      { name: "Passkey backup · b", type: 1, value: "private-b" },
+      { name: "Passkey backup · 01234567-abcd", type: 1, value: "private-a" },
+      { name: "Passkey backup · 01234567-abce", type: 1, value: "private-b" },
       { name: "private-name", value: "private-field", type: 1 },
     ],
     passwordHistory: [{ password: "private-previous" }],
@@ -786,13 +786,13 @@ test("hidden backups preserve full passkeys and TOTP while archive approval stay
   const existing = { ...shared, credentialId: "existing" };
   main.login.fido2Credentials = [{ ...shared, credentialId: "main" }];
   first.login.fido2Credentials = [shared, extra, existing];
-  main.fields = first.fields = second.fields = [{ name: "Saved", type: 1, value: JSON.stringify(existing) }];
+  main.fields = first.fields = second.fields = [{ name: "Passkey backup · 12345678-aaaa", type: 1, value: JSON.stringify(existing) }];
   const original = JSON.stringify(vault);
   const [group] = findDuplicates(vault);
   const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
   const verified = new Set(generateJoinPlan(group, 0, selection).urlsToAdd.map(getUrlKey));
   const join = options => prepareAutomaticJoin(vault, group, 0, selection, verified, {
-    passkeys: backupPasskeys("1:0", "1:1", "1:2", "3:0"), backupSources: new Map([[3, "totp"]]), ...options,
+    passkeys: backupPasskeys("1:0", "1:1", "1:2", "3:0"), backupSources: new Map([[3, "01234567-abcd"]]), ...options,
   });
 
   const preview = join();
@@ -1087,6 +1087,32 @@ test("both previews count the skipped conflict alongside the added URL and prese
   assert.equal(result.newVault.items[1], source);
   assert.ok(result.retained[0].reasons.includes("Conflicting URL match detection rules"));
   assert.ok(result.retained[0].reasons.includes("Contains unsupported URL records"));
+});
+
+test("website comparisons and joins agree on default rules and URL metadata", () => {
+  const vault = createUrlTestVault();
+  vault.items = vault.items.slice(0, 2);
+  const [main, source] = vault.items;
+  const uri = "https://example.com";
+  const other = { uri: uri + "/account", match: 3 };
+  const first = { uri, metadata: { enabled: true, ids: [1, 2] } };
+  const second = { metadata: { ids: [1, 2], enabled: true }, match: null, uri };
+  main.login.uris = [first, other];
+  source.login.uris = [second, other];
+  const [group] = findDuplicates(vault);
+  const websites = differences => comparisonRows(group, differences).find(row => row.name === "Websites");
+  const selection = [{ entryIndex: 1, uriIndexes: [0, 1] }];
+  assert.equal(websites(true), undefined);
+  assert.equal(websites(false).cells[0][0].detail, first);
+  assert.equal(websites(false).cells[1][0].detail, second);
+  checkArchiveAndRemoval(vault, group, selection, [1]);
+  assert.ok(!Object.hasOwn(first, "match"));
+  source.login.uris.reverse();
+  assert.ok(websites(true));
+  source.login.uris.reverse();
+  second.metadata.ids.reverse();
+  assert.ok(websites(true));
+  checkArchiveAndRemoval(vault, group, selection, []);
 });
 
 test("URL property conflicts count only the source whose record differs", () => {
@@ -1529,4 +1555,29 @@ test("indexed scans preserve direct, fuzzy and transitive matches without mergin
   const groups = findDuplicates({ items }, "broad");
   assert.deepEqual(groups.map(group => group.entries.map(entry => entry.index)), [[0, 1, 2], [3, 5], [8, 9]]);
   assert.deepEqual(groups[0].matches.map(match => match.domain.type), ["same-domain", "similar-domain"]);
+});
+
+test("repeat counts distinguish URLs copied, already kept, shared and skipped before removal", () => {
+  const vault = createUrlTestVault();
+  const [main, first, second] = vault.items;
+  const [kept] = main.login.uris;
+  const [added] = first.login.uris;
+  added.extra = { nested: [1, 2] };
+  first.login.uris = [kept, { ...kept }, added, { ...added }];
+  second.login.uris = [{ ...added }];
+  const selected = [{ entryIndex: 1, uriIndexes: [0, 1, 2, 3] }, { entryIndex: 2, uriIndexes: [0] }];
+  const run = excludedUrls => summarizeJoin(prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
+    selected, new Set(), { action: "remove", excludedUrls }));
+  const result = run();
+  assert.equal(result.removed, 2);
+  assert.equal(result.urlCount, 1);
+  const existing = "2 identical URL records already on kept login";
+  assert.deepEqual(result.sources[0].reused, ["2 identical URL records combined into 1", existing]);
+  assert.equal(result.sources[1].reused, undefined);
+  assert.doesNotMatch(JSON.stringify(result), /https:|nested/);
+  assert.deepEqual(run(new Set([getUrlKey(added)])).sources[0].reused, [existing]);
+  first.login.uris[3].extra = { nested: [2, 1] };
+  const conflict = run();
+  assert.equal(conflict.removed, 0);
+  assert.deepEqual(conflict.sources[0].reused, [existing]);
 });

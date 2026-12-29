@@ -268,7 +268,7 @@ A matching hash checks file integrity. It cannot establish who published the fil
 2. Drag the file into Vault Deduplicate or select **Choose file**.
 3. Enter the export password and select **Unlock vault**.
 
-The app processes the entire file in memory, so large vaults may need more time and RAM. It checks the vault structure and archive dates on open and before saving. An invalid date error identifies the item by number without exposing its contents.
+The app processes the entire file in memory, so large vaults may need more time and RAM. It checks the vault structure and archive dates on open and before saving. An invalid date error identifies the item by number without exposing its contents. The app rejects duplicate property names inside a single JSON object because reading it could silently discard data. Separate custom fields can still share a name.
 
 ### Compare and join logins
 
@@ -302,7 +302,7 @@ In the automatic preview, expand the URL count for full addresses and match rule
 <details>
 <summary><strong>Switching from automatic to manual review</strong></summary>
 
-The manual checklist uses the main login in the original export. If you copied one of two new URLs locally and then verify both URLs in manual review, the checklist still shows both. The online login hasn’t changed.
+Switching methods preserves unchecked custom fields and clears key choices. Returning to login selection resets all transfer choices. The manual checklist uses the main login in the original export. If you copied one of two new URLs locally and then verify both URLs in manual review, the checklist still shows both. The online login hasn’t changed.
 
 </details>
 
@@ -327,7 +327,7 @@ The preview distinguishes newly archived items from the total archived. When the
 
 The confirmation diagram updates as you change a choice. Large joins appear in groups of up to four originals, all in one scroll. Each group points to the same kept login. The footer counts the whole join.
 
-- **Solid arrows** show what the kept login will receive. In narrow windows, the list moves inside the source card under **To kept login**. Each **Shared URL** has the same number on all its contributors. The total counts each new URL once across the entire join. Expand the URL list to check the addresses and match rules.
+- **Solid arrows** show what the kept login will receive. In narrow windows, the list moves inside the source card under **To kept login**. Each **Shared URL** has the same number on all its contributors. The total counts each new URL once across the entire join. If one login repeats an identical URL record, its card shows how many copies are combined or already present. Expand the URL list to check the addresses and match rules.
 - **Custom field details** shows which field numbers will be copied, renamed, shared, skipped or blocked. Field numbers refer to the original order on each source. The same breakdown appears in **Progress** after the join.
 - **Passkey numbers** match **Verify access**. A source that shares a new backup or uses an existing one says so on its card. It adds no extra hidden field for that key.
 - **Notes 1 of 2** and **Notes 2 of 2** show the order in which the app will append the notes, even if you approved the lower card first.
@@ -336,7 +336,7 @@ The confirmation diagram updates as you change a choice. Large joins appear in g
 - **Removal details** distinguish data that would disappear with the source from matching data already on the kept login. Different notes or custom fields block removal.
 - **Nothing copied** means the source adds no new data. Check its status to see what happens to the original.
 
-After the join, **Progress** shows up to four sources per page.
+After the join, **Progress** shows up to four sources per page. It lists skipped URL counts, TOTP keys and passkeys under the diagram using the same numbers as **Verify access**.
 
 <details>
 <summary><strong>Example of a removed login and a protected login</strong></summary>
@@ -428,7 +428,7 @@ To switch active passkeys, first set the current choice to **Don’t copy** or c
 
 </details>
 
-The first source you select for a shared TOTP or passkey backup supplies the hidden field. If you clear its selection, another selected source supplies the copy.
+The first source you select for a shared TOTP or passkey backup supplies the hidden field. If you clear its selection, another selected source supplies the copy. If a checked custom field already contains the same app-generated backup, the kept login receives one copy. The field shows **Shared** in the comparison.
 
 **Before archiving a source**, account for every key and verify its websites. Choose **Archive** on each card that needs your approval. Changing the action or going back clears archive approvals. A hidden backup never authorizes permanent removal.
 

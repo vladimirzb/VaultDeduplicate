@@ -449,32 +449,24 @@ export default function VerifyLogin({ result, selected, onSelect, onTotp, onPass
   const { entry } = source;
   const passkeys = result.passkeys.filter(key => key.source === source);
   const summary = summarizeJoin(result);
-  const skipped = new Map<JoinSource, number>();
-  for (const { url } of result.omittedUrls) {
-    for (const login of url.sources) skipped.set(login, (skipped.get(login) ?? 0) + 1);
-  }
+  const current = summary.sources[sources.indexOf(source)];
   const selectedTotp = new Set(result.totpBackups.filter(key => key.selected).map(key => key.source));
   const selectedPasskeys = new Set(result.passkeys.filter(key => key.action !== "unchanged").map(key => key.source));
   const warnings = source.warnings.filter(reason => reason !== passkeyWarning && reason !== source.detailDifference
     && reason !== result.customFields.get(source)?.blocked);
-  const coveredKeys = new Set([...selectedTotp].map(s => s.entry.totpLabel));
-  if (result.totp) coveredKeys.add(result.totp.source.entry.totpLabel);
-  const skipsTotp = (s: JoinSource) => (s.totp === "copy" || s.totp === "conflict") && !coveredKeys.has(s.entry.totpLabel);
   return (
     <div className="join-sources">
       <nav aria-label="Source logins">
         <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">Source logins</h3>
         {sources.map((candidate, i) => {
           const { entry: other } = candidate;
-          const omitted = skipped.get(candidate);
-          const totpSkipped = skipsTotp(candidate);
           const fields = result.customFields.get(candidate);
-          const { transfers, reused = [], outcome } = summary.sources[i];
+          const { transfers, reused = [], outcome, skipped } = summary.sources[i];
           const noTransfer = outcome === "archived" ? "Nothing to copy · Will be archived"
             : outcome === "removed" ? "Nothing to copy · Will be removed" : "Nothing to copy · Stays active";
           const decisions = transfers.filter(t => t.kind === "totp" || t.kind === "passkey").map(t => t.label);
           decisions.push(...reused);
-          if (candidate.totp && !totpSkipped && !selectedTotp.has(candidate) && result.totp?.source !== candidate) {
+          if (candidate.totp && !skipped?.totp && !selectedTotp.has(candidate) && result.totp?.source !== candidate) {
             decisions.unshift(`TOTP · ${other.totpLabel}`);
           }
           if (result.totp?.source === candidate && candidate.totp === "identical") decisions.unshift("Matches active TOTP");
@@ -493,11 +485,9 @@ export default function VerifyLogin({ result, selected, onSelect, onTotp, onPass
               <bdi className="font-semibold">{other.displayName}</bdi>
               <span id={`${id}-summary-${i}`} className="grid gap-0.5 text-xs">
                 {decisions.length > 0 && <span className="text-primary">{decisions.join(" · ")}</span>}
-                {totpSkipped && <span className="text-amber-800 dark:text-amber-300">
-                  TOTP skipped · {other.totpLabel}
-                </span>}
-                {omitted ? <span className="text-amber-800 dark:text-amber-300">{omitted} URL{omitted === 1 ? "" : "s"} skipped</span>
-                  : !decisions.length && !totpSkipped && !fields?.skipped && <span className="text-muted-foreground">{transfers.map(t => t.label).join(" · ") || noTransfer}</span>}
+                {skipped?.totp && <span className="text-amber-800 dark:text-amber-300">{skipped.totp}</span>}
+                {skipped?.urls ? <span className="text-amber-800 dark:text-amber-300">{skipped.urls}</span>
+                  : !decisions.length && !skipped?.totp && !fields?.skipped && <span className="text-muted-foreground">{transfers.map(t => t.label).join(" · ") || noTransfer}</span>}
                 {!!fields?.skipped && <span className="text-amber-800 dark:text-amber-300">
                   {skippedFieldsLabel(fields.skipped)}
                 </span>}
@@ -521,7 +511,7 @@ export default function VerifyLogin({ result, selected, onSelect, onTotp, onPass
             <CompareCredentials main={main} source={source} />
             <CompareUrls result={result} source={source} {...approval} />
             {(source.totp || result.totp || main.totpStatus !== "absent") &&
-              <VerifyTotp source={source} result={result} skipped={skipsTotp(source)} onTotp={onTotp} />}
+              <VerifyTotp source={source} result={result} skipped={!!current.skipped?.totp} onTotp={onTotp} />}
             <VerifyPasskeys source={source} result={result} keys={passkeys} onPasskeys={onPasskeys} />
           </tbody>
         </table>
