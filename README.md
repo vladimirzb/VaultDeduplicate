@@ -1,41 +1,64 @@
 <h1 align="center">
-  <img src="public/vault-deduplicate.svg" alt="" width="44" height="44" align="absmiddle" />
+  <img src="public/vault-deduplicate.svg" alt="" width="64" height="64" /><br />
   Vault Deduplicate
 </h1>
 
 <p align="center">
-  <strong>Find and merge duplicate Bitwarden logins on your device.</strong><br />
-  Choose what to keep, review each change and save a new encrypted copy.
+  <strong>Merge duplicate Bitwarden logins.</strong><br />
+  Review each change on your device and save a new encrypted copy.
 </p>
 
 <p align="center">
-  <a href="https://github.com/vladimirzb/VaultDeduplicate/releases"><strong>Download for Linux, Windows or macOS</strong></a>
-  &nbsp;·&nbsp; <a href="#installation">Installation</a>
-  &nbsp;·&nbsp; <a href="#try-the-demo">Try the demo</a>
+  <a href="https://github.com/vladimirzb/VaultDeduplicate/releases"><strong>↓ Download</strong></a>
+  &nbsp;·&nbsp; <a href="#installation">Install</a>
+  &nbsp;·&nbsp; <a href="#try-the-demo">Watch the demo</a><br />
+  <sub>Linux &nbsp;·&nbsp; Windows &nbsp;·&nbsp; macOS</sub>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="showAnimations/field-flow.png" />
-    <img src="showAnimations/field-flow.gif" width="960" alt="Three logins share a username and have related domains. After review, one login holds all three URLs, two copied fields, three passkey backups and a TOTP backup. Both originals are archived." />
+    <img src="showAnimations/field-flow.gif" width="960" alt="Three logins become one active login with three websites, two copied fields and hidden backups of three passkeys and a TOTP key. Both originals are archived." />
   </picture>
 </p>
 
 <p align="center">
-  <a href="#review-your-vault">Review your vault</a> &nbsp;·&nbsp;
-  <a href="#why-a-login-stays">Join safeguards</a> &nbsp;·&nbsp;
-  <a href="#save-a-new-encrypted-copy">Export</a> &nbsp;·&nbsp;
-  <a href="#privacy">Privacy</a> &nbsp;·&nbsp;
-  <a href="#development">Development</a>
+  <a href="#review-your-vault">Review</a> ·
+  <a href="#why-a-login-stays">Safety</a> ·
+  <a href="#save-a-new-encrypted-copy">Export</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#development">Build</a>
 </p>
 
 ## Try the demo
 
-Explore a sample vault without opening your own export. The app fills in the demo password.
+**The passwords match, but the two-factor keys differ.** This 22-second demo shows which key gets copied, why one login stays active and how to undo the join.
 
-1. Choose **Try the demo vault** → **Everyday duplicates** → **Unlock vault**.
-2. Open **Duplicates**. The default **Balanced** mode groups three logins.
-3. Set **Detection** to **Broad** and expand **Demo main login** to compare all four. Open **Why grouped?** to see the matching sites and shared text.
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/demo-join.png" />
+    <img src="showAnimations/demo.gif" width="960" alt="The Everyday duplicates demo shows how to compare three logins, copy two URLs and one TOTP key, archive one original and undo the join." />
+  </picture>
+</p>
+
+### Follow along
+
+Choose **Try the demo vault** → **Everyday duplicates** → **Unlock vault**. The app fills in the sample password. Your own vault can stay closed.
+
+1. **Compare** · Open **Duplicates**, turn on **Only differences** and expand *Demo main login*. The default **Balanced** detector finds three logins.
+2. **Choose** · Select **Join**. Keep *Demo main login* and join the other two. Choose **Review join**, check both websites and select **Use as active TOTP** for **Key 1**.
+3. **Review** · Select **Review changes** and approve **Archive** for *Demo same-domain login*. Apply the join and open **All items**. All five items are still there. Choose **Undo** to start again.
+
+### Explore the sample vaults
+
+<details>
+<summary><strong>Find a fourth login and edit the group</strong></summary>
+
+| Choose the built-in demo | Unlock the sample file |
+| :---: | :---: |
+| [![Opening screen with Try the demo vault below the file picker](docs/screenshots/open-vault.png)](docs/screenshots/open-vault.png) | [![Unlock screen showing all three demo vaults and the masked password](docs/screenshots/unlock-demo.png)](docs/screenshots/unlock-demo.png) |
+
+In **Duplicates**, set **Detection** to **Broad** and expand **Demo main login**. Turn off **Only differences** to compare all columns. Open **Why grouped?** to see which sites connect the four logins.
 
 <p align="center">
   <picture>
@@ -44,18 +67,7 @@ Explore a sample vault without opening your own export. The app fills in the dem
   </picture>
 </p>
 
-All four passwords match, but **Key 1** and **Key 2** identify different two-factor keys (TOTP). *Demo protected login* also has a passkey. The comparison shows key counts and labels while keeping the values hidden.
-
-### Demo walkthroughs
-
-<details>
-<summary><strong>Compare only the differences</strong></summary>
-
-| Choose the built-in demo | Unlock the sample file |
-| :---: | :---: |
-| [![Opening screen with Try the demo vault below the file picker](docs/screenshots/open-vault.png)](docs/screenshots/open-vault.png) | [![Unlock screen showing all three demo vaults and the masked password](docs/screenshots/unlock-demo.png)](docs/screenshots/unlock-demo.png) |
-
-**All items** contains four logins and a secure note. In **Duplicates**, choose **Broad** and turn on **Only differences** to hide matching columns. **Additional data** shows why *Demo protected login* needs review without revealing the extra information.
+All four passwords match. **Key 1** and **Key 2** identify different two-factor keys (TOTP). Turn on **Only differences** to hide the matching columns. **Additional data** shows why *Demo protected login* needs review without revealing the extra information.
 
 ![Filtered comparison showing websites, TOTP keys, passkey counts, additional data and modification dates](docs/screenshots/duplicate-overview.png)
 
@@ -66,7 +78,7 @@ Choose **Edit group** and uncheck *Demo similar-domain login* to compare only th
 </details>
 
 <details>
-<summary><strong>Join duplicates, archive one login and undo</strong></summary>
+<summary><strong>Compare the original and updated JSON after a join</strong></summary>
 
 **1. Choose logins to join**
 
@@ -151,9 +163,7 @@ Select **Review join**. Select each source in turn. Under **Compare logins**, ch
 
 Choose **Review changes**. Open **Checks** to see that *Main account* will receive five hidden key backups and two custom fields from *Travel tablet*. Its existing passkey and active TOTP stay unchanged.
 
-Choose **Archive** on *Work laptop* and *Personal phone* in the diagram. Leave *Travel tablet* set to **Keep active**. Its arrow shows that *Main account* will receive the tablet’s website, a passkey backup and two custom fields.
-
-![Join preview showing both Work laptop passkeys being backed up, Work laptop and Personal phone marked for archiving, and Travel tablet staying active](docs/screenshots/join-diagram.png)
+Choose **Archive** on *Work laptop* and *Personal phone* in the [join diagram](#read-the-join-diagram). Leave *Travel tablet* set to **Keep active**. Its arrow shows that *Main account* will receive the tablet’s website, a passkey backup and two custom fields.
 
 Choose **Archive** on *Travel tablet*. Its arrow to *Main account* now also includes notes. The archived tablet keeps the originals.
 
@@ -180,7 +190,7 @@ Close the dialog and choose **Undo** to restore the original logins and counts.
 </details>
 
 <details>
-<summary><strong>Try all three detectors with 120 synthetic items</strong></summary>
+<summary><strong>Edge cases · Compare all three detectors on 120 items</strong></summary>
 
 Choose **Try the demo vault** → **Edge cases · 120 items** → **Unlock vault**. This [encrypted sample](src/lib/vault/demo-edge-cases.json) contains 110 active logins, four other active items, three archived logins and three in the trash. It includes deliberately incomplete credentials and unsupported records to test warnings. Use it only in the demo.
 
@@ -199,20 +209,20 @@ Choose **Try the demo vault** → **Edge cases · 120 items** → **Unlock vault
 
 ## Installation
 
-Choose an installer from [GitHub Releases](https://github.com/vladimirzb/VaultDeduplicate/releases). Available packages vary by release.
+Choose your platform on [GitHub Releases](https://github.com/vladimirzb/VaultDeduplicate/releases). Available packages vary by release.
 
-| Platform | Recommended download | Other options |
+| Platform | Download | Installation notes |
 | --- | --- | --- |
-| **Linux** · x64 | Flatpak (`.flatpak`) | `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage` |
-| **Windows** · x64 | Setup (`-setup.exe`) | `.msi` for managed installations |
-| **macOS** · Apple silicon and Intel | Universal disk image (`-macOS-universal.dmg`) | — |
+| **Linux** · x64 | Flatpak | Also available as `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.AppImage`. |
+| **Windows** · x64 | `-setup.exe` | Use `.msi` for managed installations. |
+| **macOS** · Apple silicon and Intel | Universal `.dmg` | Open the disk image and drag **Vault Deduplicate** into **Applications**. |
 
-- **Linux** · We recommend Flatpak. Its [sandbox](https://docs.flatpak.org/en/latest/sandbox-permissions.html) blocks direct network access by default. You can open and save files without granting access to your entire home folder.
-- **macOS** · Open the disk image and drag **Vault Deduplicate** into **Applications**. [Gatekeeper](https://support.apple.com/en-us/102445) may block previews without Apple notarization.
-- **Windows and macOS** · Check the release notes for signing status. Windows may warn about unsigned installers. Use the demo vault when testing preview builds.
+Check the release notes for signing status. Windows may warn about unsigned installers, and [Gatekeeper](https://support.apple.com/en-us/102445) may block macOS previews without Apple notarization. Use the demo vault when testing preview builds.
 
 <details>
 <summary><strong>Install and launch the Flatpak</strong></summary>
+
+We recommend Flatpak on Linux. Its [sandbox](https://docs.flatpak.org/en/latest/sandbox-permissions.html) blocks direct network access by default. You can open and save files without granting access to your entire home folder.
 
 [Set up Flatpak and Flathub](https://flatpak.org/setup/), then run these commands from the folder containing the downloaded bundle.
 
@@ -249,7 +259,8 @@ A matching hash checks file integrity. It cannot establish who published the fil
 
 ## Review your vault
 
-**Keep your original export.** Joins change a local copy. [Importing it into Bitwarden](#save-a-new-encrypted-copy) adds entries and can create more duplicates.
+> [!IMPORTANT]
+> **Keep your original export.** Joins change a local copy. Your live Bitwarden vault stays unchanged. [Importing the new file](#save-a-new-encrypted-copy) adds entries and can create more duplicates.
 
 ### Open a password-protected export
 
@@ -257,13 +268,27 @@ A matching hash checks file integrity. It cannot establish who published the fil
 2. Drag the file into Vault Deduplicate or select **Choose file**.
 3. Enter the export password and select **Unlock vault**.
 
-The app processes the entire file in memory, so large vaults may need more time and RAM. It checks the vault structure and archive dates on open and before saving. An invalid date error identifies the item by number without exposing its contents. The app rejects duplicate property names inside a single JSON object because reading it could silently discard data. Separate custom fields can still share a name.
+<details>
+<summary><strong>What the app checks when opening and saving a vault</strong></summary>
+
+The app processes the entire file in memory, so large vaults may need more time and RAM. It checks the vault structure and archive dates on open and before saving. An invalid date error identifies the item by number without exposing its contents.
+
+The app rejects duplicate property names inside a single JSON object because reading it could silently discard data. Separate custom fields can still share a name.
+
+</details>
 
 ### Compare and join logins
 
-- **Choose logins yourself.** In **All items**, check two or more active logins and choose **Join selected**. You can search again or change pages without losing your selection. The count includes hidden rows. Only the checked logins appear in the review, even if the scanner found no matches.
-- **Use suggested matches.** In **Duplicates**, choose a detection mode, expand a group and choose **Join**. All three modes require an exact, case-sensitive username. The [scanner](docs/development.md#duplicate-detection) compares passwords after forming groups.
-- **Correct a group.** Choose **Edit group** beside **Join**. Search for a missed login and check it, or uncheck a false match. **Save group** updates the comparison and join review. If fewer than two logins remain, **Hide group** dismisses the suggestion. All vault entries stay intact.
+| Start with | How to choose logins |
+| --- | --- |
+| **A suggested match** | In **Duplicates**, expand a group. Use **Why grouped?** to check the connections, then choose **Join**. |
+| **A missed or incorrect match** | Choose **Edit group** to add or uncheck logins. **Save group** updates the comparison. With fewer than two checked, **Hide group** dismisses the suggestion. Vault entries stay intact. |
+| **Your own selection** | In **All items**, check at least two active logins and choose **Join selected**. Your selection and count include checked rows across searches and pages. |
+
+<details>
+<summary><strong>How Strict, Balanced and Broad find duplicates</strong></summary>
+
+All three modes require an exact, case-sensitive username. The [scanner](docs/development.md#duplicate-detection) compares passwords after forming groups.
 
 | Detection | What connects two logins | Groups in the 120-item demo |
 | --- | --- | ---: |
@@ -275,18 +300,17 @@ Every vault opens in **Balanced** mode. Switching modes rebuilds the groups and 
 
 **Why grouped?** shows the direct matches that connect a detected group. One login can link two different sites, so check each site before joining. Search and sort apply to all groups, with up to 200 groups per page.
 
-1. **Select** · Logins checked in **All items** or **Edit group** start on **Join**. Untouched suggestions start on **Ignore**. Choose **Keep** for one login and set at least one other to **Join**. If you change which login to keep, the previous one returns to **Ignore** and your other **Join** choices stay in place. URLs are read-only here.
-2. **Verify** · Choose **Review join**. In **Verify access**, choose which URLs, TOTP keys, passkeys and custom fields to copy. Check each address and autofill rule, even when passwords match. URLs that need verification start unchecked and stay skipped until you select them. Use the eye beside an address to reveal embedded credentials. Returning to login selection resets all transfer choices.
-3. **Confirm** · Choose **Review changes**. Follow the arrows to the kept login. Check each original’s status, skipped transfers and warnings. Approve each protected login you want to archive and check the counts before confirming the local join.
+</details>
 
-In the preview, expand the URL count for full addresses and match rules. Open **Checks** to see whether usernames, passwords and access settings match in the export and to review active keys and backups. **Details** shows modification dates, ignored logins and backup field names.
+#### Review the join in three steps
 
-> [!IMPORTANT]
-> Before archiving or deleting a source in Bitwarden, save and test the main login. Check the source for attachments and edits made since the export. If either login has changed online, start with a fresh export.
+1. **Select** one login to **Keep** and at least one to **Join**. Checked logins start on **Join**. Other suggestions start on **Ignore**. Changing the kept login returns the previous one to **Ignore**.
+2. **Verify access** after selecting **Review join**. Choose which URLs, TOTP keys, passkeys and custom fields to copy. Check every address and autofill rule, even when passwords match. URLs that need verification stay skipped until checked. Use the eye to reveal embedded credentials. Returning to selection resets transfer choices.
+3. **Review changes** in the diagram. Check each original’s status, skipped transfers and warnings. Approve each protected login you want to archive, then check the totals.
 
 ### Choose what happens to the originals
 
-The menu above the diagram controls what happens to sources that pass the [join safeguards](#why-a-login-stays).
+Each original login you join is a **source**. The menu above the diagram controls what happens to sources that pass the [join safeguards](#why-a-login-stays).
 
 | Choice | What happens to each eligible source |
 | --- | --- |
@@ -298,20 +322,33 @@ The menu above the diagram controls what happens to sources that pass the [join 
 
 The preview distinguishes newly archived items from the total archived. When the join only copies data, choose **Apply local join**. **Back** preserves **Keep duplicates active** and clears removal choices. To remove a source, select that option again and confirm the updated preview.
 
+> [!IMPORTANT]
+> Before archiving or deleting a source in Bitwarden, save and test the main login. Check the source for attachments and edits made since the export. If either login has changed online, start with a fresh export.
+
 #### Read the join diagram
 
-The confirmation diagram updates as you change a choice. Large joins appear in groups of up to four originals, all in one scroll. Each group points to the same kept login. The footer counts the whole join.
+Follow the **solid arrows** to see what the kept login receives. The **dashed arrows** show which originals go to **Archive** or **Remove from export**.
 
-- **Solid arrows** show what the kept login will receive. In narrow windows, the list moves inside the source card under **To kept login**. Each **Shared URL** has the same number on all its contributors. The total counts each new URL once across the entire join. If one login repeats an identical URL record, its card shows how many copies are combined or already present. Expand the URL list to check the addresses and match rules.
+![Two logins point to Archive. All three send data to Main account, including Travel tablet, which stays active.](docs/screenshots/join-diagram.png)
+
+Here, *Travel tablet* contributes a website, a passkey backup and two custom fields. It stays active and keeps its notes. Choosing **Archive** would also copy its notes to *Main account*.
+
+<details>
+<summary><strong>Read the counts, shared copies and skipped transfers</strong></summary>
+
+The diagram updates as you change a choice. Large joins appear in groups of up to four originals. Each group points to the same kept login. The footer counts the whole join. In narrow windows, look for **To kept login** on each source card.
+
+- **Shared URL** has the same number on every contributing login. Each new URL counts once. If one login repeats an identical URL record, its card shows how many copies are combined or already present. Expand the URL count to check addresses and match rules.
 - **Custom field details** shows which field numbers will be copied, renamed, shared, skipped or blocked. Field numbers refer to the original order on each source. The same breakdown appears in **Progress** after the join.
 - **Passkey numbers** match **Verify access**. A source that shares a new backup or uses an existing one says so on its card. It adds no extra hidden field for that key.
 - **Notes 1 of 2** and **Notes 2 of 2** show the order in which the app will append the notes, even if you approved the lower card first.
-- **Dashed arrows** lead to **Archive** or **Remove from export**. The destination lists the affected originals in that group. Archiving keeps the entire login, including its keys. Removal excludes it from the new export.
-- **Source cards** show the outcome for each original. A login can contribute a key and still stay active. Warnings explain what won’t transfer and why a login needs protection.
+- **Checks** compares usernames, passwords and access settings and lists active keys and backups. **Details** shows modification dates, ignored logins and backup field names.
 - **Removal details** distinguish data that would disappear with the source from matching data already on the kept login. Different notes or custom fields block removal.
 - **Nothing copied** means the source adds no new data. Check its status to see what happens to the original.
 
 After the join, **Progress** shows up to four sources per page. It lists skipped URL counts, TOTP keys and passkeys under the diagram using the same numbers as **Verify access**.
+
+</details>
 
 <details>
 <summary><strong>Example of a removed login and a protected login</strong></summary>
@@ -340,17 +377,18 @@ The join preview explains why a login stays active. When names are blank or look
 
 ### Copy fields and keys
 
-In **Verify access**, select a source to compare both usernames and passwords side by side. Use the eye beside either password to reveal it independently. Press **Esc** or switch sources to hide both passwords.
+**Keys stay on their original logins by default.** Choose each TOTP key and passkey separately in **Verify access**. The app never overwrites an existing active key. The export can’t tell you which keys still work.
 
-Green checks mark matching values. A password match can appear alongside a warning about different access settings. For URLs, the full address, autofill rule and additional properties must match.
+| Comparison | What a match means |
+| --- | --- |
+| **Username and password** | A green check marks each matching value. Access settings can still differ. |
+| **URLs** | The full address, autofill rule and additional properties match. One checkbox applies to every source sharing a proposed URL and rule. |
+| **TOTP** | Matching numbers identify identical exported configurations. The numbers stay the same even if you change the kept login or ignore a source. |
+| **Passkeys** | Matching numbers mean every exported field matches, regardless of property order. Numbering starts with the kept login. Two passkeys for one site can have different numbers. |
 
-TOTP numbers stay the same within a duplicate group when you change the kept login or ignore a source. Matching numbers mean the exported configurations are identical.
+Open **Entry details** to inspect values. The eye reveals one password or the full passkey record, including **private key material**. Press **Esc**, switch sources or leave the window to mask them again. Switching sources preserves your choices.
 
-Passkeys are numbered across the join, starting with the kept login. The same number means every exported field matches. The order of object properties makes no difference. Two passkeys for the same site can have different numbers. Use the eye beside a passkey to reveal its full record, including private key material. Press **Esc**, switch sources or leave the window to hide it again.
-
-Open **Entry details** to inspect individual values. Sensitive values start masked. Switching sources preserves your choices. When sources share a proposed URL and rule, checking or unchecking it applies to all the contributors.
-
-Joins leave keys unchanged by default. Choose backups on each TOTP or passkey separately. Each backup option names the kept login and shows **(Hidden custom field)**. The kept login’s existing active keys are never overwritten. The export can’t tell you which keys still work.
+Each backup option names the kept login and displays **(Hidden custom field)**.
 
 <details>
 <summary><strong>Notes and custom fields</strong></summary>
@@ -492,7 +530,7 @@ Renaming the source to `.ts` alone would produce `desktopBridge.js` with an `exp
 
 </details>
 
-[Developer guide](docs/development.md#development-and-testing) · [Architecture](docs/development.md#architecture) · [Build installers](docs/development.md#build-installers) · [Release guide](docs/development.md#releases) · [README animation](showAnimations/README.md)
+[Developer guide](docs/development.md#development-and-testing) · [Architecture](docs/development.md#architecture) · [Build installers](docs/development.md#build-installers) · [Release guide](docs/development.md#releases) · [README animations](showAnimations/README.md)
 
 ### GitHub Actions and releases
 

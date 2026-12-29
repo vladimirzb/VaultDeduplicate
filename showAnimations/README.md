@@ -1,4 +1,17 @@
-# Field flow
+# README animations
+
+## App walkthrough
+
+The [walkthrough](demo.gif) shows a join and Undo in the built-in **Everyday duplicates** vault. [The recorder](record-demo.mjs) uses Playwright to click through the sandboxed desktop app with a temporary profile. It adds the pointer, captions and progress bar to the captured frames. The [still preview](../docs/screenshots/demo-join.png) shows the join diagram for readers who prefer reduced motion.
+
+Run these commands from the repository root after `npm ci`, with a desktop session and FFmpeg on your path.
+
+```sh
+npm run build
+node showAnimations/record-demo.mjs
+```
+
+## Field flow
 
 ![Vault Deduplicate flags three potential duplicates by matching usernames and comparing domains, then compares passwords. After URL verification and approval, one login keeps three URLs, two copied fields, three passkey backups and a TOTP backup. Both originals are archived.](field-flow.gif)
 
