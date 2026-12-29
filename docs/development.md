@@ -23,8 +23,6 @@ npm run dev
 
 `npm run dev` checks types, builds the React interface with Vite, compiles the desktop bridge with TypeScript and launches Electron. Restart after editing. `npm run build` performs the same checks and writes both outputs to `dist/` without opening a window.
 
-Run `npm run storybook` and open [Storybook](http://127.0.0.1:6006/) to preview shared components as you edit. Try **LoginIndicators** to change the badges or **FieldValues** to reveal a sample field and mask it again with Escape. Switch themes in the toolbar. Keep `*.stories.tsx` files beside their components and use synthetic data only. `npm run build-storybook` writes a standalone preview to `storybook-static/`.
-
 The [ESLint configuration](../eslint.config.js) checks TypeScript and React Hooks. It flags functions above 15 complexity points, blocks nested more than three levels deep and files longer than 400 lines. The command above treats warnings as failures.
 
 `npm test` checks desktop types and runs the unit tests. CI runs `npm run test:unit` followed by `npm run build` so the desktop type check runs once. On Linux with Bash and `jq`, the [release tests](../tests/release.test.mjs) also exercise the workflow’s shell commands using a simulated GitHub CLI.
