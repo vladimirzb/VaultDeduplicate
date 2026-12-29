@@ -21,6 +21,22 @@ const demos = [
   { name: "demo-edge-cases.json", title: "Edge cases · 120 items", data: edgeDemoJson },
 ];
 
+function ImportHeading({ file }: { file: { isDemo: boolean } | null }) {
+  return (
+    <>
+      <h1 className="text-[1.75rem] font-semibold tracking-tight">
+        {file?.isDemo ? "Unlock the demo vault" : file ? "Unlock your export" : "Open a Bitwarden vault"}
+      </h1>
+      <p className="mt-1.5 mb-6 text-sm leading-relaxed text-muted-foreground">
+        {!file ? "Find duplicate logins and merge them into a new encrypted copy."
+          : file.isDemo
+            ? "Choose a sample vault. The demo password is already filled in."
+            : "Use the password you chose when exporting this file."}
+      </p>
+    </>
+  );
+}
+
 function ImportVault() {
   const { setDecryptedVault } = useJsonImported();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -81,15 +97,7 @@ function ImportVault() {
   return (
     <main className="flex flex-1 items-center justify-center px-6 py-10">
       <section className="w-full max-w-md">
-        <h1 className="text-[1.75rem] font-semibold tracking-tight">
-          {file?.isDemo ? "Unlock the demo vault" : file ? "Unlock your export" : "Open a Bitwarden vault"}
-        </h1>
-        <p className="mt-1.5 mb-6 text-sm leading-relaxed text-muted-foreground">
-          {!file ? "Find duplicate logins and merge them into a new encrypted copy."
-            : file.isDemo
-              ? "Choose a sample vault. The demo password is already filled in."
-              : "Use the password you chose when exporting this file."}
-        </p>
+        <ImportHeading file={file} />
 
         {file ? (
           <form onSubmit={unlock} className="space-y-5">

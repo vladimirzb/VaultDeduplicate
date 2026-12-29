@@ -48,6 +48,39 @@ function frame(vault: DecryptedVault): [Part, Part] {
   ];
 }
 
+function appendEdits(
+  edits: { added?: boolean; removed?: boolean; count: number }[],
+  run: (oldCount: number, newCount: number, different: boolean) => void,
+) {
+  // Display adjacent deletions and insertions side by side.
+  let deleted = 0, inserted = 0;
+  for (const edit of edits) {
+    if (edit.removed) deleted += edit.count;
+    else if (edit.added) inserted += edit.count;
+    else {
+      run(deleted, inserted, true);
+      deleted = inserted = 0;
+      run(edit.count, edit.count, false);
+    }
+  }
+  run(deleted, inserted, true);
+}
+
+function contextRanges(ranges: Range[], length: number) {
+  // Each gap between context ranges occupies one separator row.
+  const visible: (Range | null)[] = [];
+  let end = 0, visibleLength = 0;
+  for (const range of ranges) {
+    if (end < range.start) visible.push(null);
+    end = Math.min(length, range.end);
+    visible.push({ start: range.start, end });
+    visibleLength += end - range.start;
+  }
+  if (end < length) visible.push(null);
+  visibleLength += visible.length - ranges.length;
+  return { visible, visibleLength };
+}
+
 // Joins preserve survivor order. Keep offsets per item or edit, never a row per vault line.
 export function buildJsonView(original: DecryptedVault | null, modified: DecryptedVault, names: string[]) {
   const changes: ItemChanges = { removed: [], modified: [] };
@@ -105,18 +138,7 @@ export function buildJsonView(original: DecryptedVault | null, modified: Decrypt
       timedOut = true;
       return;
     }
-    // Display adjacent deletions and insertions side by side.
-    let deleted = 0, inserted = 0;
-    for (const edit of edits) {
-      if (edit.removed) deleted += edit.count;
-      else if (edit.added) inserted += edit.count;
-      else {
-        run(deleted, inserted, true);
-        deleted = inserted = 0;
-        run(edit.count, edit.count, false);
-      }
-    }
-    run(deleted, inserted, true);
+    appendEdits(edits, run);
   }
 
   const [head, tail] = frame(modified);
@@ -144,17 +166,7 @@ export function buildJsonView(original: DecryptedVault | null, modified: Decrypt
   }
   append(original ? oldTail : undefined, tail);
 
-  // Each gap between context ranges occupies one separator row.
-  const visible: (Range | null)[] = [];
-  let end = 0, visibleLength = 0;
-  for (const range of ranges) {
-    if (end < range.start) visible.push(null);
-    end = Math.min(length, range.end);
-    visible.push({ start: range.start, end });
-    visibleLength += end - range.start;
-  }
-  if (end < length) visible.push(null);
-  visibleLength += visible.length - ranges.length;
+  const { visible, visibleLength } = contextRanges(ranges, length);
 
   function page(onlyChanges: boolean, start: number, size: number) {
     if (timedOut) return [];
@@ -176,6 +188,17 @@ export function buildJsonView(original: DecryptedVault | null, modified: Decrypt
 
     const rows: (Row | null)[] = [];
     let cursor = 0;
+    function appendRange(first: number, end: number) {
+      for (let i = first; i < end && rows.length < size; i++) {
+        while (cursor + 1 < runs.length && runs[cursor + 1].start <= i) cursor++;
+        const run = runs[cursor];
+        rows.push({
+          original: line(run.original, i - run.start, run.different ? "removed" : "unchanged"),
+          modified: line(run.modified, i - run.start, run.different ? "added" : "unchanged"),
+        });
+      }
+    }
+
     for (const range of onlyChanges && original ? visible : [{ start: 0, end: length }]) {
       if (rows.length === size) break;
       const count = range ? range.end - range.start : 1;
@@ -184,14 +207,7 @@ export function buildJsonView(original: DecryptedVault | null, modified: Decrypt
         continue;
       }
       if (!range) rows.push(null);
-      else for (let i = range.start + start; i < range.end && rows.length < size; i++) {
-        while (cursor + 1 < runs.length && runs[cursor + 1].start <= i) cursor++;
-        const run = runs[cursor];
-        rows.push({
-          original: line(run.original, i - run.start, run.different ? "removed" : "unchanged"),
-          modified: line(run.modified, i - run.start, run.different ? "added" : "unchanged"),
-        });
-      }
+      else appendRange(range.start + start, range.end);
       start = 0;
     }
     return rows;

@@ -183,6 +183,16 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
 
   type Representative = NormalizedDomain & { index: number };
 
+  function domainFor(uri: string) {
+    const cached = cache.get(uri);
+    if (cached !== undefined) return cached;
+    const url = parseHttpUrl(uri);
+    const domain = url ? getNormalizedDomain(url) : null;
+    if (domain && url && mode === "strict") domain.domain = url.hostname.replace(/\.$/, "");
+    cache.set(uri, domain);
+    return domain;
+  }
+
   // Only find the longest shared text for links needed to explain the group.
   function connect(left: Representative, right: Representative) {
     if (left.index > right.index) [left, right] = [right, left];
@@ -202,13 +212,7 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
   const domains = new Map<string, Representative & { count: number; lastIndex: number }>();
   for (const { index, uris } of entries) {
     for (const uri of uris) {
-      let domain = cache.get(uri);
-      if (domain === undefined) {
-        const url = parseHttpUrl(uri);
-        domain = url ? getNormalizedDomain(url) : null;
-        if (domain && url && mode === "strict") domain.domain = url.hostname.replace(/\.$/, "");
-        cache.set(uri, domain);
-      }
+      const domain = domainFor(uri);
       if (!domain) continue;
       const first = domains.get(domain.domain);
       const current = { index, ...domain };
@@ -226,12 +230,8 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
   function minimumLength({ name }: Representative) {
     return Math.max(MINIMUM_COMMON_CHARACTERS, Math.ceil(name.length * MINIMUM_SIMILARITY));
   }
-  const fuzzy = mode === "broad" ? [...domains.values()].filter(({ name }) =>
-    !name.startsWith("xn--") && name.length >= MINIMUM_COMMON_CHARACTERS
-  ) : [];
-  fuzzy.sort((a, b) => minimumLength(a) - minimumLength(b));
   const byLength = new Map<number, Map<string, Representative>>();
-  for (const current of fuzzy) {
+  function connectSimilar(current: Representative) {
     const { name } = current;
     const minimum = minimumLength(current);
     if (!byLength.has(minimum)) byLength.set(minimum, new Map());
@@ -244,6 +244,14 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
         else if (size === minimum) substrings.set(text, current);
       }
     }
+  }
+
+  if (mode === "broad") {
+    const fuzzy = [...domains.values()].filter(({ name }) =>
+      !name.startsWith("xn--") && name.length >= MINIMUM_COMMON_CHARACTERS
+    );
+    fuzzy.sort((a, b) => minimumLength(a) - minimumLength(b));
+    fuzzy.forEach(connectSimilar);
   }
 
   const groups = new Map<number, ScanGroup>();

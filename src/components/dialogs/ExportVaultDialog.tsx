@@ -35,13 +35,85 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 
+function isValidExportPassword(password: string) {
+  return Array.from(password).length >= MIN_EXPORT_PASSWORD_LENGTH &&
+    password.trim().length > 0 &&
+    new TextEncoder().encode(password).length <= MAX_PASSWORD_BYTES;
+}
+
+function ExportHeader({ complete }: { complete: boolean }) {
+  const { currentCounts, removedItemCount, decryptedVault } = useJsonImported();
+  const defaults = decryptedVault && Object.entries(missingExportFields(decryptedVault))
+    .map(([name, value]) => `"${name}": ${JSON.stringify(value)}`).join(" and ");
+  return (
+    <DialogHeader className="-mx-4 gap-0 border-b">
+      <DialogTitle className="px-5 pb-4 pr-12 text-lg font-semibold">Export encrypted vault</DialogTitle>
+      {!complete && (
+        <DialogDescription className="border-t px-5 py-4 text-xs">
+          <span className="mb-1 block text-sm font-semibold text-foreground">
+            {currentCounts.total} {currentCounts.total === 1 ? "item" : "items"}
+            {currentCounts.archived > 0 && `, including ${currentCounts.archived} archived ${currentCounts.archived === 1 ? "item" : "items"}`}
+            {" · "}<span className={removedItemCount ? "text-destructive" : undefined}>{removedItemCount} removed</span>
+          </span>
+          All folders included. Your original file stays unchanged.
+          {defaults && (
+            <span className="mt-1 block">
+              The export adds <code>{defaults}</code> to the vault JSON before encrypting it.
+            </span>
+          )}
+        </DialogDescription>
+      )}
+    </DialogHeader>
+  );
+}
+
+function PasswordConfirmation({ value, matches, busy, onChange }: {
+  value: string; matches: boolean; busy: boolean; onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>Confirm password</Label>
+
+      <Input
+        id={id}
+        type="password"
+        autoComplete="new-password"
+        spellCheck={false}
+        disabled={busy}
+        value={value}
+        aria-describedby={value ? `${id}-status` : undefined}
+        aria-invalid={
+          value.length > 0 &&
+          !matches
+        }
+        onChange={event => onChange(event.target.value)}
+      />
+
+      {value.length > 0 && (
+        <p
+          id={`${id}-status`}
+          role="status"
+          className={`text-xs ${
+            matches
+              ? "text-green-700 dark:text-green-400"
+              : "text-destructive"
+          }`}
+        >
+          {matches
+            ? "Passwords match"
+            : "Passwords do not match"}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export default function ExportVaultDialog() {
   const {
     originalVault,
     decryptedVault,
     currentCounts,
-    removedItemCount,
     markVaultExported,
     exportInProgress: busy,
     setExportInProgress,
@@ -58,21 +130,14 @@ export default function ExportVaultDialog() {
 
   const [error, setError] = useState("");
 
-  const [exportedCount, setExportedCount] =
-    useState<number | null>(null);
+  const [exportedCount, setExportedCount] = useState<number | null>(null);
 
   const exporting = useRef(false);
 
   const passwordId = useId();
-  const confirmationId = useId();
 
-  const validPassword =
-    Array.from(password).length >= MIN_EXPORT_PASSWORD_LENGTH &&
-    password.trim().length > 0 &&
-    new TextEncoder().encode(password).length <= MAX_PASSWORD_BYTES;
-
-  const passwordsMatch =
-    password === confirmation;
+  const validPassword = isValidExportPassword(password);
+  const passwordsMatch = password === confirmation;
 
   const canExport =
     decryptedVault !== null &&
@@ -129,8 +194,7 @@ export default function ExportVaultDialog() {
   }
 
   const exportText = busy ? "Exporting encrypted JSON..." : "Export encrypted JSON";
-  const defaults = decryptedVault && Object.entries(missingExportFields(decryptedVault))
-    .map(([name, value]) => `"${name}": ${JSON.stringify(value)}`).join(" and ");
+
 
   return (
     <Dialog
@@ -155,24 +219,7 @@ export default function ExportVaultDialog() {
         className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
         showCloseButton={!busy}
       >
-        <DialogHeader className="-mx-4 gap-0 border-b">
-          <DialogTitle className="px-5 pb-4 pr-12 text-lg font-semibold">Export encrypted vault</DialogTitle>
-          {exportedCount === null && (
-            <DialogDescription className="border-t px-5 py-4 text-xs">
-              <span className="mb-1 block text-sm font-semibold text-foreground">
-                {currentCounts.total} {currentCounts.total === 1 ? "item" : "items"}
-                {currentCounts.archived > 0 && `, including ${currentCounts.archived} archived ${currentCounts.archived === 1 ? "item" : "items"}`}
-                {" · "}<span className={removedItemCount ? "text-destructive" : undefined}>{removedItemCount} removed</span>
-              </span>
-              All folders included. Your original file stays unchanged.
-              {defaults && (
-                <span className="mt-1 block">
-                  The export adds <code>{defaults}</code> to the vault JSON before encrypting it.
-                </span>
-              )}
-            </DialogDescription>
-          )}
-        </DialogHeader>
+        <ExportHeader complete={exportedCount !== null} />
 
         {limitWarnings.length > 0 && (
           <div role="alert" className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
@@ -255,43 +302,11 @@ export default function ExportVaultDialog() {
               </p>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor={confirmationId}>Confirm password</Label>
-
-              <Input
-                id={confirmationId}
-                type="password"
-                autoComplete="new-password"
-                spellCheck={false}
-                disabled={busy}
-                value={confirmation}
-                aria-describedby={confirmation ? `${confirmationId}-status` : undefined}
-                aria-invalid={
-                  confirmation.length > 0 &&
-                  !passwordsMatch
-                }
-                onChange={(event) => {
-                  setConfirmation(event.target.value);
-                  setError("");
-                }}
-              />
-
-              {confirmation.length > 0 && (
-                <p
-                  id={`${confirmationId}-status`}
-                  role="status"
-                  className={`text-xs ${
-                    passwordsMatch
-                      ? "text-green-700 dark:text-green-400"
-                      : "text-destructive"
-                  }`}
-                >
-                  {passwordsMatch
-                    ? "Passwords match"
-                    : "Passwords do not match"}
-                </p>
-              )}
-            </div>
+            <PasswordConfirmation value={confirmation} matches={passwordsMatch} busy={busy}
+              onChange={value => {
+                setConfirmation(value);
+                setError("");
+              }} />
 
             <Accordion>
               <AccordionItem value="encryption">

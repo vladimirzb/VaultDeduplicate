@@ -1,14 +1,15 @@
-import { parseItemDate, type VaultItem, type VaultUri } from "../openInBitwarden.ts";
-
-import { compatibleRecords, recordIdentity, unmergedFields } from "./additionalData.ts";
+import type { VaultItem, VaultUri } from "../openInBitwarden.ts";
+import { compatibleRecords } from "./additionalData.ts";
 import {
   getNormalizedDomain,
-  getTotpStatus,
   isActiveLogin,
   parseHttpUrl,
   type DuplicateEntry,
   type DuplicateGroup,
 } from "./findDuplicates.ts";
+import { getRevision, getWarnings, type JoinSource } from "./joinSource.ts";
+
+export { extraFieldsWarning, getRevision, normalizeValue, passkeyWarning, type JoinSource } from "./joinSource.ts";
 
 export type JoinUri = {
   record: VaultUri;
@@ -22,9 +23,7 @@ export type JoinSelection = {
   uriIndexes: number[];
 };
 
-export const extraFieldsWarning = "Extra fields won’t transfer";
 export const expandedAutofillWarning = "Expands where this login can autofill";
-export const passkeyWarning = "Contains passkeys";
 export const backupPrefix = { passkey: "Passkey backup · ", totp: "TOTP backup · " };
 
 // Generated backup IDs are the first 13 characters of a random UUID.
@@ -34,20 +33,6 @@ export function backupKind(field: { type?: number | null; name?: string | null }
     : field.name.startsWith(backupPrefix.passkey) ? "passkey" : undefined;
   if (kind && /^[0-9a-f]{8}-[0-9a-f]{4}$/.test(field.name.slice(backupPrefix[kind].length))) return kind;
 }
-
-export type JoinSource = {
-  entry: DuplicateEntry;
-  credentialsMatch: boolean;
-  unmergedFields: ReturnType<typeof unmergedFields>;
-  detailDifference?: string;
-  differingFields: number;
-  totp: "copy" | "identical" | "conflict" | "restricted" | null;
-  passkeys: "copy" | "restricted" | null;
-  information: string[];
-  warnings: string[];
-  urlWarnings: string[];
-  transferBlock?: string;
-};
 
 export type JoinUrl = {
   uri: string;
@@ -75,10 +60,6 @@ export type JoinPlan = {
   sources: JoinSource[];
   ignored: DuplicateEntry[];
 };
-
-export function getRevision(entry: DuplicateEntry): string | null {
-  return parseItemDate(entry.item.revisionDate);
-}
 
 // Identify all entries sharing the latest revision.
 export function getRecentItems(group: DuplicateGroup): Set<number> {
@@ -121,64 +102,25 @@ export function formatItemDate(utc: string | null): string {
 }
 
 // Bitwarden URI match detection labels.
-export function getMatchType(
-  match: number | null
-): string {
-  switch (match) {
-    case null:
-      return "Default";
-    case 0:
-      return "Base domain";
-    case 1:
-      return "Host";
-    case 2:
-      return "Starts with";
-    case 3:
-      return "Exact";
-    case 4:
-      return "Regular expression";
-    case 5:
-      return "Never";
-    default:
-      return "Unknown";
-  }
+const matchTypes = ["Base domain", "Host", "Starts with", "Exact", "Regular expression", "Never"];
+
+export function getMatchType(match: number | null): string {
+  if (match === null) return "Default";
+  return Number.isInteger(match) ? matchTypes[match] ?? "Unknown" : "Unknown";
 }
 
 // Preserve original URLs and match detection rules.
 export function getUrls(item: VaultItem): JoinUri[] {
   const uris = item.login?.uris;
 
-  if (!Array.isArray(uris)) {
-    return [];
-  }
-
+  if (!Array.isArray(uris)) return [];
   const result: JoinUri[] = [];
-
-  uris.forEach((entry, index) => {
-    if (
-      typeof entry?.uri !== "string" ||
-      !entry.uri.trim()
-    ) {
-      return;
-    }
-
-    const match = entry.match ?? null;
-
-    if (
-      match !== null &&
-      (!Number.isInteger(match) || match < 0 || match > 5)
-    ) {
-      return;
-    }
-
-    result.push({
-      record: entry,
-      index,
-      uri: entry.uri,
-      match,
-    });
+  uris.forEach((record, index) => {
+    if (typeof record?.uri !== "string" || !record.uri.trim()) return;
+    const match = record.match ?? null;
+    if (match !== null && (!Number.isInteger(match) || match < 0 || match > 5)) return;
+    result.push({ record, index, uri: record.uri, match });
   });
-
   return result;
 }
 
@@ -224,151 +166,76 @@ function getUrlScopeWarning(
   return covered ? null : expandedAutofillWarning;
 }
 
-// Treat absent and empty values equally.
-export function normalizeValue(value: unknown): unknown {
-  if (
-    value === undefined ||
-    value === null ||
-    value === "" ||
-    (Array.isArray(value) && value.length === 0)
-  ) {
-    return null;
-  }
+type Proposal = { url: JoinUri; source: JoinSource };
 
-  return value;
-}
-
-function areDifferent(a: unknown, b: unknown): boolean {
-  return (
-    JSON.stringify(normalizeValue(a)) !==
-    JSON.stringify(normalizeValue(b))
-  );
-}
-
-// Separate informational, removal and URL security warnings.
-function getWarnings(
+function collectProposals(
   mainEntry: DuplicateEntry,
-  sourceEntry: DuplicateEntry
-): JoinSource {
-  const main = mainEntry.item;
-  const source = sourceEntry.item;
+  remaining: Map<number, DuplicateEntry>,
+  selections: JoinSelection[],
+  existingKeys: Set<string>,
+) {
+  const sources: JoinSource[] = [];
+  const skipped: JoinPlan["skipped"] = [];
 
-  const information: string[] = [];
-  const warnings: string[] = [];
-  const urlWarnings: string[] = [];
+  const proposals: Proposal[] = [];
 
-  // Security differences affect both transfers and removal.
-  function addSecurityWarning(message: string) {
-    warnings.push(message);
-    urlWarnings.push(message);
+  // Removing each selection rejects the kept login and repeated sources.
+  for (const selection of selections) {
+    const sourceEntry = remaining.get(selection.entryIndex);
+    if (!sourceEntry) {
+      throw new Error("Invalid join selection");
+    }
+    remaining.delete(selection.entryIndex);
+
+    const sourceUrls = getUrls(sourceEntry.item);
+    const urlIndexes = new Set(selection.uriIndexes);
+
+    const selectedUrls = sourceUrls.filter(url => urlIndexes.has(url.index));
+
+    if (selectedUrls.length !== urlIndexes.size) {
+      throw new Error("Invalid URL selection");
+    }
+
+    const source = getWarnings(mainEntry, sourceEntry);
+    // Warn if removing an item would discard unselected URLs.
+    if (sourceUrls.some(url => !urlIndexes.has(url.index) && !existingKeys.has(getUrlKey(url)))) {
+      source.warnings.push("Some URLs will not be transferred");
+    }
+
+    const originalUris = sourceEntry.item.login?.uris;
+
+    // Protect items containing unsupported URL records.
+    if (originalUris != null && (!Array.isArray(originalUris) || originalUris.length !== sourceUrls.length)) {
+      source.warnings.push("Contains unsupported URL records");
+      const supported = new Set(sourceUrls.map(url => url.index));
+      if (Array.isArray(originalUris)) originalUris.forEach((record, index) => {
+        if (supported.has(index)) return;
+        skipped.push({
+          url: { uri: record?.uri ?? "", match: record?.match ?? null, records: [record], sources: new Set([source]), warnings: [] },
+          reason: "Unsupported URL record",
+        });
+      });
+    }
+
+    sources.push(source);
+
+    for (const url of selectedUrls) {
+      proposals.push({ url, source });
+    }
   }
+  return { sources, skipped, proposals };
+}
 
-  const missingUsername = !main.login?.username?.trim() || !source.login?.username?.trim();
-  const differentUsername = missingUsername || main.login?.username !== source.login?.username;
-  if (differentUsername) {
-    addSecurityWarning(missingUsername ? "Username comparison unavailable" : "Different username");
+function rulesByAddress(mainRecords: VaultUri[], proposals: Proposal[]) {
+  // Even an unsupported rule on the kept login can conflict with a selected URL.
+  const rulesByUrl = new Map<string, Set<number | null>>();
+  for (const record of [...mainRecords, ...proposals.map(({ url }) => url)]) {
+    if (!record?.uri) continue;
+    const rules = rulesByUrl.get(record.uri) ?? new Set<number | null>();
+    rules.add(record.match ?? null);
+    rulesByUrl.set(record.uri, rules);
   }
-
-  const mainPassword = main.login?.password;
-  const sourcePassword = source.login?.password;
-
-  const comparable = typeof mainPassword === "string" && mainPassword !== "" &&
-    typeof sourcePassword === "string" && sourcePassword !== "";
-  if (!comparable) {
-    addSecurityWarning("Password comparison unavailable");
-  } else if (mainPassword !== sourcePassword) {
-    addSecurityWarning("Different password");
-  }
-
-  const differentAccess =
-    areDifferent(main.organizationId, source.organizationId) ||
-    areDifferent(main.collectionIds, source.collectionIds);
-
-  // Website approval never authorizes moving keys across access boundaries.
-  const differentReprompt = areDifferent(main.reprompt, source.reprompt);
-  if (differentReprompt) addSecurityWarning("Different password reprompt settings");
-  const restrictKeys = differentAccess || differentReprompt || differentUsername;
-  let totp: JoinSource["totp"] = null;
-  const sourceTotp = getTotpStatus(source.login?.totp);
-  if (sourceTotp !== "absent") {
-    if (restrictKeys || sourceTotp === "invalid") totp = "restricted";
-    else if (getTotpStatus(main.login?.totp) === "absent") totp = "copy";
-    else totp = main.login?.totp === source.login?.totp ? "identical" : "conflict";
-
-    urlWarnings.push(totp === "conflict" ? "Different TOTP configuration" : "Contains TOTP");
-  }
-
-  let passkeys: JoinSource["passkeys"] = null;
-  if (source.login?.fido2Credentials?.length) {
-    passkeys = restrictKeys ? "restricted" : "copy";
-    addSecurityWarning(passkeyWarning);
-  }
-
-  // These differences affect removal, not URL transfer.
-  const notesDiffer = areDifferent(main.notes, source.notes);
-  const fieldsDiffer = recordIdentity(main.fields ?? []) !== recordIdentity(source.fields ?? []);
-  const detailDifference = notesDiffer && fieldsDiffer ? "Notes and custom fields differ"
-    : notesDiffer ? "Notes differ" : fieldsDiffer ? "Custom fields differ" : undefined;
-  if (detailDifference) warnings.push(detailDifference);
-
-  if (
-    areDifferent(
-      main.passwordHistory,
-      source.passwordHistory
-    )
-  ) {
-    warnings.push("Different password history");
-  }
-
-  if (differentAccess) {
-    addSecurityWarning(
-      "Different organization or collections"
-    );
-  }
-
-  if (normalizeValue(source.attachments) !== null) {
-    warnings.push("Contains attachments");
-  }
-
-  const fields = unmergedFields(main, source);
-  if (fields.length) warnings.push(extraFieldsWarning);
-
-  // Folder and favorite differences are informational.
-  if (areDifferent(main.folderId, source.folderId)) {
-    information.push("Different folder");
-  }
-
-  if (
-    areDifferent(
-      main.favorite ?? false,
-      source.favorite ?? false
-    )
-  ) {
-    information.push("Different favorite status");
-  }
-
-  // A missing date cannot establish that the source is older.
-  const mainRevision = getRevision(mainEntry);
-  const sourceRevision = getRevision(sourceEntry);
-
-  if (mainRevision === null || sourceRevision === null) {
-    warnings.push("Cannot compare modification dates");
-  } else if (sourceRevision > mainRevision) {
-    warnings.push("Source item was modified more recently");
-  }
-
-  return {
-    entry: sourceEntry,
-    credentialsMatch: comparable && mainPassword === sourcePassword && !restrictKeys,
-    unmergedFields: fields,
-    detailDifference,
-    differingFields: fieldsDiffer ? source.fields?.length ?? 0 : 0,
-    totp,
-    passkeys,
-    information,
-    warnings,
-    urlWarnings,
-  };
+  return rulesByUrl;
 }
 
 export function generateJoinPlan(
@@ -402,105 +269,43 @@ export function generateJoinPlan(
   });
 
   const existingKeys = new Set(mainUrls.map(getUrlKey));
-  const sources: JoinSource[] = [];
-  const skipped: JoinPlan["skipped"] = [];
+  const { sources, skipped, proposals } = collectProposals(mainEntry, remaining, selections, existingKeys);
+  const rulesByUrl = rulesByAddress(mainRecords, proposals);
 
-  const proposals: {
-    url: JoinUri;
-    source: JoinSource;
-  }[] = [];
+  function groupUrls() {
+    const byUrlAndRule = new Map<string, JoinUrl>();
 
-  // Removing each selection rejects the kept login and repeated sources.
-  for (const selection of selections) {
-    const sourceEntry = remaining.get(selection.entryIndex);
-    if (!sourceEntry) {
-      throw new Error("Invalid join selection");
-    }
-    remaining.delete(selection.entryIndex);
+    for (const { url, source } of proposals) {
+      const key = getUrlKey(url);
+      if (existingKeys.has(key) && rulesByUrl.get(url.uri)?.size === 1) {
+        if (!mainUrls.some(kept => matchesUrl(url, kept.record))) {
+          skipped.push({
+            url: { uri: url.uri, match: url.match, records: [url.record], sources: new Set([source]), warnings: [] },
+            reason: "URL properties differ. This login stays active.",
+          });
+        }
+        continue;
+      }
+      const existing = byUrlAndRule.get(key);
 
-    const sourceUrls = getUrls(sourceEntry.item);
-    const urlIndexes = new Set(selection.uriIndexes);
-
-    const selectedUrls = sourceUrls.filter(url => urlIndexes.has(url.index));
-
-    if (selectedUrls.length !== urlIndexes.size) {
-      throw new Error("Invalid URL selection");
-    }
-
-    const source = getWarnings(mainEntry, sourceEntry);
-    if (areDifferent(mainEntry.item.login?.httpAuthenticationEnabled, sourceEntry.item.login?.httpAuthenticationEnabled)) {
-      source.credentialsMatch = false;
-      source.transferBlock = "Different HTTP authentication settings. Keep the URL rules separate.";
-      source.warnings.push(source.transferBlock);
-    }
-
-    // Warn if removing an item would discard unselected URLs.
-    if (sourceUrls.some(url => !urlIndexes.has(url.index) && !existingKeys.has(getUrlKey(url)))) {
-      source.warnings.push("Some URLs will not be transferred");
-    }
-
-    const originalUris = sourceEntry.item.login?.uris;
-
-    // Protect items containing unsupported URL records.
-    if (originalUris != null && (!Array.isArray(originalUris) || originalUris.length !== sourceUrls.length)) {
-      source.warnings.push("Contains unsupported URL records");
-      const supported = new Set(sourceUrls.map(url => url.index));
-      if (Array.isArray(originalUris)) originalUris.forEach((record, index) => {
-        if (supported.has(index)) return;
-        skipped.push({
-          url: { uri: record?.uri ?? "", match: record?.match ?? null, records: [record], sources: new Set([source]), warnings: [] },
-          reason: "Unsupported URL record",
-        });
-      });
-    }
-
-    sources.push(source);
-
-    for (const url of selectedUrls) {
-      proposals.push({ url, source });
-    }
-  }
-
-  // Even an unsupported rule on the kept login can conflict with a selected URL.
-  const rulesByUrl = new Map<string, Set<number | null>>();
-  for (const record of [...mainRecords, ...proposals.map(({ url }) => url)]) {
-    if (!record?.uri) continue;
-    const rules = rulesByUrl.get(record.uri) ?? new Set<number | null>();
-    rules.add(record.match ?? null);
-    rulesByUrl.set(record.uri, rules);
-  }
-
-  const byUrlAndRule = new Map<string, JoinUrl>();
-
-  for (const { url, source } of proposals) {
-    const key = getUrlKey(url);
-    if (existingKeys.has(key) && rulesByUrl.get(url.uri)?.size === 1) {
-      if (!mainUrls.some(kept => matchesUrl(url, kept.record))) {
-        skipped.push({
-          url: { uri: url.uri, match: url.match, records: [url.record], sources: new Set([source]), warnings: [] },
-          reason: "URL properties differ. This login stays active.",
+      if (existing) {
+        existing.sources.add(source);
+        existing.records.push(url.record);
+      } else {
+        byUrlAndRule.set(key, {
+          uri: url.uri,
+          match: url.match,
+          sources: new Set([source]),
+          records: [url.record],
+          warnings: [],
         });
       }
-      continue;
     }
-    const existing = byUrlAndRule.get(key);
-
-    if (existing) {
-      existing.sources.add(source);
-      existing.records.push(url.record);
-    } else {
-      byUrlAndRule.set(key, {
-        uri: url.uri,
-        match: url.match,
-        sources: new Set([source]),
-        records: [url.record],
-        warnings: [],
-      });
-    }
+    return byUrlAndRule.values();
   }
 
   const urlsToAdd: JoinUrl[] = [];
-  for (const url of byUrlAndRule.values()) {
+  function reviewUrl(url: JoinUrl) {
     const contributors = [...url.sources];
     if ((rulesByUrl.get(url.uri)?.size ?? 0) > 1) {
       const reason = "Conflicting URL match detection rules";
@@ -508,16 +313,16 @@ export function generateJoinPlan(
         if (!source.warnings.includes(reason)) source.warnings.push(reason);
       }
       skipped.push({ url, reason });
-      continue;
+      return;
     }
     const reason = contributors.find(source => source.transferBlock)?.transferBlock;
     if (reason) {
       skipped.push({ url, reason });
-      continue;
+      return;
     }
     if (!url.records.every(record => compatibleRecords(url.records[0], record))) {
       skipped.push({ url, reason: "Conflicting additional URL properties" });
-      continue;
+      return;
     }
     const warnings = new Set(contributors.flatMap(source => source.urlWarnings));
     const scopeWarning = getUrlScopeWarning(url, mainScopes);
@@ -526,6 +331,8 @@ export function generateJoinPlan(
     url.warnings = [...warnings];
     urlsToAdd.push(url);
   }
+
+  for (const url of groupUrls()) reviewUrl(url);
 
   return {
     main: mainEntry,

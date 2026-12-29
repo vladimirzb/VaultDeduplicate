@@ -136,7 +136,8 @@ test("exports and reopens a vault larger than 32 MiB", async () => {
 });
 
 test("validates the encrypted envelope", async () => {
-  await assert.rejects(readEncryptedBitwardenExport(new Blob(["{"])), /Unable to read/);
+  await assert.rejects(readEncryptedBitwardenExport(new Blob(["malformed synthetic input"])), error =>
+    error.message === "Unable to read the JSON export." && error.cause === undefined);
   await assert.rejects(
     readEncryptedBitwardenExport(new Blob(['{"encrypted":true,"items":[]}'])),
     /password-protected/

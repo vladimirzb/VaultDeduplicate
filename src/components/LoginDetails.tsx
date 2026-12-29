@@ -17,15 +17,21 @@ export function OpenInBitwardenButton({ itemId }: { itemId: string | null | unde
   );
 }
 
-export function LoginIndicators({ item, latest = false, showTotp = true, showPasskey = true }: {
-  item: VaultItem; latest?: boolean; showTotp?: boolean; showPasskey?: boolean;
-}) {
+function credentialLabels(item: VaultItem, showTotp = true, showPasskey = true) {
   const status = getTotpStatus(item.login?.totp);
   const totp = status === "invalid" ? "Invalid TOTP" : showTotp && status === "configured" && "TOTP";
   const passkeys = item.login?.fido2Credentials?.length ?? 0;
   const passkey = showPasskey && passkeys > 0 && (passkeys > 1 ? `${passkeys} passkeys` : "Passkey");
+  return { totp, passkey };
+}
+
+export function LoginIndicators({ item, latest, showTotp, showPasskey }: {
+  item: VaultItem; latest?: boolean; showTotp?: boolean; showPasskey?: boolean;
+}) {
+  const { totp, passkey } = credentialLabels(item, showTotp, showPasskey);
   const fields = item.fields?.length ?? 0;
-  if (!latest && !totp && !passkey && !fields) return null;
+  const hasKeys = totp || passkey;
+  if (!latest && !hasKeys && !fields) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 align-middle text-xs font-medium text-amber-800 dark:text-amber-300">
       {latest && (
@@ -33,7 +39,7 @@ export function LoginIndicators({ item, latest = false, showTotp = true, showPas
           <Clock3 aria-hidden="true" className="size-3.5" /> Latest
         </span>
       )}
-      {(totp || passkey) && (
+      {hasKeys && (
         <span className="inline-flex items-center gap-1">
           {totp && <><LoginIcons.totp aria-hidden="true" className="size-3.5" />{totp}</>}
           {totp && passkey && " · "}

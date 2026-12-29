@@ -122,6 +122,19 @@ function addTransferIcons(diagram: Element, icons: Icons) {
   }
 }
 
+function transferLink(transfers: JoinSummary["sources"][number]["transfers"]) {
+  if (!transfers.length) return "~~~";
+  // Keep short labels together without wrapping a passkey number onto another line.
+  const rows: string[] = [];
+  for (const { kind, label } of transfers) {
+    const part = markers[kind] ? `${markers[kind]} ${label}` : label;
+    const last = rows.at(-1);
+    if (last && last.length + 3 + part.length <= 26) rows[rows.length - 1] += ` · ${part}`;
+    else rows.push(part);
+  }
+  return `-->|${rows.join("<br/>")}|`;
+}
+
 export function renderJoinDiagram(host: HTMLElement, main: string, sources: JoinSummary["sources"], icons: Icons) {
   // Reserve label space with fixed text. Vault strings must never be parsed as Mermaid or markup.
   const placeholder = "W".repeat(14);
@@ -140,15 +153,7 @@ export function renderJoinDiagram(host: HTMLElement, main: string, sources: Join
   for (const [index, { name, outcome, transfers, reused = [] }] of sources.entries()) {
     const id = `s${index}`;
     const status = statusLabels[outcome];
-    // Keep short labels together without wrapping a passkey number onto another line.
-    const rows: string[] = [];
-    for (const { kind, label } of transfers) {
-      const part = markers[kind] ? `${markers[kind]} ${label}` : label;
-      const last = rows.at(-1);
-      if (last && last.length + 3 + part.length <= 26) rows[rows.length - 1] += ` · ${part}`;
-      else rows.push(part);
-    }
-    const link = transfers.length ? `-->|${rows.join("<br/>")}|` : "~~~";
+    const link = transferLink(transfers);
     if (outcome !== "active") {
       const destination = destinations[outcome];
       destination.names.push(name);
@@ -174,6 +179,10 @@ export function renderJoinDiagram(host: HTMLElement, main: string, sources: Join
   diagram.setAttribute("aria-label", description.join(" "));
   host.replaceChildren(diagram);
   addTransferIcons(diagram, icons);
+  applyLoginNames(diagram, names);
+}
+
+function applyLoginNames(diagram: Element, names: Map<string, string[]>) {
   for (const [id, labels] of names) {
     const node = diagram.querySelector(`.node[data-id="${id}"]`);
     const spans = node?.querySelectorAll("tspan");

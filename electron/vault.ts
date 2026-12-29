@@ -155,6 +155,10 @@ function isVaultLogin(value: unknown): boolean {
   );
 }
 
+function isNullableStringArray(value: unknown) {
+  return value == null || (Array.isArray(value) && value.every(id => typeof id === "string"));
+}
+
 function isVaultItem(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -164,8 +168,7 @@ function isVaultItem(value: unknown): boolean {
     ["id", "folderId", "organizationId", "notes", "revisionDate", "creationDate", "deletedDate"]
       .every((key) => isNullableString(value[key])) &&
     isNullableInteger(value.reprompt) &&
-    (value.collectionIds == null || (Array.isArray(value.collectionIds) &&
-      value.collectionIds.every(id => typeof id === "string"))) &&
+    isNullableStringArray(value.collectionIds) &&
     (value.favorite == null || typeof value.favorite === "boolean") &&
     (value.login == null || isVaultLogin(value.login)) &&
     (value.fields == null || records(value.fields, field =>

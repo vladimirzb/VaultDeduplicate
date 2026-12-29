@@ -16,11 +16,14 @@ Run all commands from the repository root, where `package.json` and `.git` live.
 
 ```bash
 npm ci
+npx eslint src electron --max-warnings=0
 npm test
 npm run dev
 ```
 
 `npm run dev` checks types, builds the React interface with Vite, compiles the desktop bridge with TypeScript and launches Electron. Restart after editing. `npm run build` performs the same checks and writes both outputs to `dist/` without opening a window.
+
+The [ESLint configuration](../eslint.config.js) checks TypeScript and React Hooks. It flags functions above 15 complexity points, blocks nested more than three levels deep and files longer than 400 lines. The command above treats warnings as failures.
 
 `npm test` checks desktop types and runs the unit tests. CI runs `npm run test:unit` followed by `npm run build` so the desktop type check runs once. On Linux with Bash and `jq`, the [release tests](../tests/release.test.mjs) also exercise the workflow’s shell commands using a simulated GitHub CLI.
 
@@ -121,7 +124,7 @@ To follow a request, select **Try the demo vault** and then **Unlock vault**.
 
 ### Code dependencies
 
-Arrows point from a source file to a runtime dependency. **All items** and **Archived** share a table in `VaultPage.tsx` and keep separate searches and page positions. Each search filters the whole list before the table renders up to 200 rows. Opening an item reuses the visible rows. Both views and **Duplicates** use `searchVault.ts` for filtering. `VaultJsonDialog.tsx` reads pages from [jsonView.ts](../src/lib/vault/jsonView.ts), which uses jsdiff's `diffArrays()` on the lines of changed records. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
+Arrows point from a source file to a runtime dependency. **All items** and **Archived** share a table in [VaultItems.tsx](../src/components/VaultItems.tsx) and keep separate searches and page positions. A join, Undo or Reset clears the selection because the item indexes can change. Each search filters the whole list before the table renders up to 200 rows. Opening an item reuses the visible rows. Both views and **Duplicates** use `searchVault.ts` for filtering. `VaultJsonDialog.tsx` reads pages from [jsonView.ts](../src/lib/vault/jsonView.ts), which uses jsdiff's `diffArrays()` on the lines of changed records. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
 
 ```mermaid
 flowchart TB
@@ -142,11 +145,16 @@ flowchart TB
         Ctx --> State["vaultState.ts<br/>Export status"]
         App --> Vault & Demo
         Vault -->|First visit| Dup
-        Vault -->|Join selected| Join
+        Vault --> Items["VaultItems.tsx<br/>All items and archive"]
+        Items -->|Join selected| Join
         Vault --> Progress & Compare & Export
         Dup --> Join
         Dup --> Editor["EditGroupDialog.tsx<br/>Group membership"]
-        Join --> Preview["JoinPreview.tsx<br/>Interactive confirmation"]
+        Join --> Logins["JoinLogins.tsx<br/>Login selection"]
+        Logins --> Verify["VerifyLogin.tsx<br/>Compare logins"]
+        Verify --> Keys["VerifyKeys.tsx<br/>TOTP and passkey choices"]
+        Join --> Review["JoinReview.tsx<br/>Review changes"]
+        Review --> Preview["JoinPreview.tsx<br/>Interactive confirmation"]
         Progress --> Diagram["JoinDiagram.tsx<br/>Applied join history"]
         Preview & Diagram --> Renderer["renderJoinDiagram.ts<br/>Local Mermaid layout"]
     end
@@ -166,6 +174,10 @@ flowchart TB
         JoinUI --> Apply & Plan
         JoinUI --> Summary["joinSummary.ts<br/>Transfer labels and outcomes"]
         Apply -->|Regenerates plan| Plan
+        Apply --> Fields["joinFields.ts<br/>Custom field copies"]
+        Apply --> Keys["joinKeys.ts<br/>TOTP and passkey transfers"]
+        Fields --> Keys
+        Plan --> Source["joinSource.ts<br/>Access checks and warnings"]
         Plan -->|Shares public/private suffix parsing| Find
     end
 ```

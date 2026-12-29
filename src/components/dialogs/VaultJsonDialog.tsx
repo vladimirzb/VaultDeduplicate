@@ -188,7 +188,7 @@ function JsonViewer({
   const { originals } = useJsonImported();
   const reveal = useReveal();
 
-  const [onlyChanges, setOnlyChanges] = useState(true);
+  const [onlyChanges, setOnlyChanges] = useState(original !== null);
   const [page, setPage] = useState(0);
   const region = useRef<HTMLDivElement>(null);
 
@@ -202,7 +202,7 @@ function JsonViewer({
   const side = original ? "modified" : "vault";
   const label = original ? "JSON comparison" : "Vault JSON";
   const start = page * rowsPerPage;
-  const pageCount = Math.ceil((original && onlyChanges ? view.visibleLength : view.length) / rowsPerPage);
+  const pageCount = Math.ceil((onlyChanges ? view.visibleLength : view.length) / rowsPerPage);
   const pageRows = useMemo(() => view.page(onlyChanges, start, rowsPerPage), [view, onlyChanges, start]);
 
   const ids = useMemo(() => {
@@ -233,7 +233,7 @@ function JsonViewer({
     );
   }
 
-  const identical = original && view.added === 0 && view.removed === 0;
+  const identical = original && view.added + view.removed === 0;
   const visibilityNotice = (
     <div className="flex items-start gap-2 text-xs text-muted-foreground">
       <ShieldAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-300" />
@@ -349,13 +349,7 @@ function JsonViewer({
 }
 
 export default function VaultJsonDialog({ compare = false }: { compare?: boolean }) {
-  const {
-    originalVault,
-    decryptedVault,
-    changeCount,
-    newlyArchivedCount,
-    removedItemCount,
-  } = useJsonImported();
+  const { originalVault, decryptedVault, changeCount, newlyArchivedCount, removedItemCount } = useJsonImported();
 
   const [open, setOpen] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
@@ -389,11 +383,7 @@ export default function VaultJsonDialog({ compare = false }: { compare?: boolean
             Read-only. No files are modified.
           </p>
 
-          <DialogClose
-            render={<Button variant="outline" />}
-          >
-            Close
-          </DialogClose>
+          <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
         </DialogFooter>
       </DialogContent>
     </Dialog>

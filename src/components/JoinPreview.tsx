@@ -99,6 +99,70 @@ function JoinMap({ start, main, sources, urlCount, children }: {
   );
 }
 
+type SourceCard = JoinSummary["sources"][number];
+
+function SourceChoice({ name, approved, removing, onChange }: {
+  name: string; approved: boolean; removing: boolean; onChange: (value: boolean) => void;
+}) {
+  return (
+    <div className="mx-auto flex w-fit max-w-full flex-wrap justify-center gap-0.5 rounded-lg border bg-muted p-0.5">
+      <Button variant={approved ? "ghost" : "outline"} size="xs" aria-pressed={!approved} className="px-3 transition-colors aria-pressed:px-1"
+        aria-label={`Keep ${name} active`} onClick={() => approved && onChange(false)}>
+        {!approved && <Check aria-hidden="true" />} Keep active
+      </Button>
+      <Button variant={!approved ? "ghost" : removing ? "destructive" : "default"} size="xs"
+        className="px-3 transition-colors aria-pressed:px-1"
+        aria-pressed={approved} aria-label={`${removing ? "Remove" : "Archive"} ${name}`}
+        onClick={() => !approved && onChange(true)}>
+        {approved && <Check aria-hidden="true" />} {removing ? "Remove" : "Archive"}
+      </Button>
+    </div>
+  );
+}
+
+function SourceNotes({ source, card, result, main, choice }: {
+  source: JoinSource; card: SourceCard; result: JoinResult; main: string; choice: boolean;
+}) {
+  const copyNotes = result.action === "archive" && result.archiveChoices.get(source)?.notes;
+  return (
+    <>
+      {copyNotes && <p>{card.outcome !== "active"
+        ? "The archive keeps the original notes."
+        : `If archived, copy notes to ${main}.`}</p>}
+      {result.totp?.source === source && source.totp === "identical" && !card.removal &&
+        <p>The kept login already has this TOTP key.</p>}
+      {result.action === "remove" && choice && <p className="text-destructive">Removal deletes this login’s copy of the TOTP key from the export.</p>}
+      {source.information.length > 0 && <p>{source.information.join(" · ")}. The main login keeps its folder and favorite settings.</p>}
+    </>
+  );
+}
+
+function Transfers({ card }: { card: SourceCard }) {
+  const { name, transfers, removal, reused } = card;
+  return (
+    <>
+      {removal && removal.omitted.length > 0 && <p className="text-destructive">Excluded with login · {removal.omitted.join(", ")}</p>}
+      {removal && removal.matched.length > 0 && <p>Already on kept login · {removal.matched.join(", ")}</p>}
+      {reused?.map(text => <p key={text} className="text-muted-foreground">{text}</p>)}
+      {!transfers.length && !reused && <p className="text-muted-foreground">Nothing copied</p>}
+      {transfers.length > 0 && (
+        <div className="join-transfers" role="group" aria-label={`Data to copy from ${name}`}>
+          <p aria-hidden="true" className="text-xs text-muted-foreground">To kept login</p>
+          {transfers.map(({ kind, label }) => {
+            const Icon = icons[kind];
+            return (
+              <span key={label} className="flex items-center gap-1.5">
+                <Icon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+                {label === "URL" ? "1 URL" : label}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function JoinPreview({ result, summary, onApprove }: {
   result: JoinResult;
   summary: JoinSummary;
@@ -110,10 +174,11 @@ export default function JoinPreview({ result, summary, onApprove }: {
   const untouchedPasskeys = new Set(result.passkeys.filter(key => key.action === "unchanged").map(key => key.source));
   const backedUp = new Set(result.totpBackups.filter(key => key.selected).map(key => key.source));
 
-  const cards = summary.sources.map(({ name, transfers, outcome, reused, removal }, index) => {
+  const cards = summary.sources.map((card, index) => {
+    const { name, outcome } = card;
     const source = plan.sources[index];
-    const details = action === "archive" ? result.archiveChoices.get(source) : undefined;
-    const choice = details || (action !== "keep" && totp?.canArchiveOrRemove && totp.source === source);
+    const choice = (action === "archive" && result.archiveChoices.has(source)) ||
+      (action !== "keep" && !!totp?.canArchiveOrRemove && totp.source === source);
     const approved = outcome !== "active";
     const reasons = choice ? [] : (retained.get(source) ?? []).filter(reason => {
       if (reason === passkeyWarning) return removing || untouchedPasskeys.has(source);
@@ -126,18 +191,8 @@ export default function JoinPreview({ result, summary, onApprove }: {
           ? "border-amber-600/60 dark:border-amber-300/60" : outcome === "removed" ? "border-destructive" : "border-input"}`}>
         <bdi className="block text-[13px] font-semibold">{name}</bdi>
         {choice ? (
-          <div className="mx-auto flex w-fit max-w-full flex-wrap justify-center gap-0.5 rounded-lg border bg-muted p-0.5">
-            <Button variant={approved ? "ghost" : "outline"} size="xs" aria-pressed={!approved} className="px-3 transition-colors aria-pressed:px-1"
-              aria-label={`Keep ${name} active`} onClick={() => approved && onApprove(source, false)}>
-              {!approved && <Check aria-hidden="true" />} Keep active
-            </Button>
-            <Button variant={!approved ? "ghost" : removing ? "destructive" : "default"} size="xs"
-              className="px-3 transition-colors aria-pressed:px-1"
-              aria-pressed={approved} aria-label={`${removing ? "Remove" : "Archive"} ${name}`}
-              onClick={() => !approved && onApprove(source, true)}>
-              {approved && <Check aria-hidden="true" />} {removing ? "Remove" : "Archive"}
-            </Button>
-          </div>
+          <SourceChoice name={name} approved={approved} removing={removing}
+            onChange={value => onApprove(source, value)} />
         ) : outcome === "archived" ? (
           <p className="flex items-center justify-center gap-1.5 text-muted-foreground"><Archive className="size-3.5" />Will be archived</p>
         ) : outcome === "removed" ? (
@@ -150,31 +205,8 @@ export default function JoinPreview({ result, summary, onApprove }: {
             <Warnings inline reasons={reasons} source={source} />
           </div>
         )}
-        {details?.notes && <p>{approved
-          ? "The archive keeps the original notes."
-          : `If archived, copy notes to ${summary.main}.`}</p>}
-        {totp?.source === source && source.totp === "identical" && !removal &&
-          <p>The kept login already has this TOTP key.</p>}
-        {removing && choice && <p className="text-destructive">Removal deletes this login’s copy of the TOTP key from the export.</p>}
-        {source.information.length > 0 && <p>{source.information.join(" · ")}. The main login keeps its folder and favorite settings.</p>}
-        {removal && removal.omitted.length > 0 && <p className="text-destructive">Excluded with login · {removal.omitted.join(", ")}</p>}
-        {removal && removal.matched.length > 0 && <p>Already on kept login · {removal.matched.join(", ")}</p>}
-        {reused?.map(text => <p key={text} className="text-muted-foreground">{text}</p>)}
-        {!transfers.length && !reused && <p className="text-muted-foreground">Nothing copied</p>}
-        {transfers.length > 0 && (
-          <div className="join-transfers" role="group" aria-label={`Data to copy from ${name}`}>
-            <p aria-hidden="true" className="text-xs text-muted-foreground">To kept login</p>
-            {transfers.map(({ kind, label }) => {
-              const Icon = icons[kind];
-              return (
-                <span key={label} className="flex items-center gap-1.5">
-                  <Icon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-                  {label === "URL" ? "1 URL" : label}
-                </span>
-              );
-            })}
-          </div>
-        )}
+        <SourceNotes source={source} card={card} result={result} main={summary.main} choice={choice} />
+        <Transfers card={card} />
       </div>
     );
   });

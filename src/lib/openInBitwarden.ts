@@ -14,7 +14,8 @@ export async function readEncryptedBitwardenExport(file: Blob): Promise<Bitwarde
     value = parseVaultJson(await file.text());
   } catch (error) {
     if (error instanceof VaultJsonError) throw error;
-    throw new Error("Unable to read the JSON export.");
+    // Parser exceptions can include input fragments. Only propagate a safe vault message.
+    throw new VaultJsonError("Unable to read the JSON export.");
   }
   if (!isEncryptedBitwardenVault(value)) {
     throw new Error("Choose a password-protected Bitwarden JSON export.");

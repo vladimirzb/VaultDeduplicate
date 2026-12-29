@@ -69,13 +69,19 @@ export function originalIndex(vault: DecryptedVault, index: number) {
 export function indexOriginalItems(vault: DecryptedVault | null) {
   const items = vault ? (origins.get(vault)?.original ?? vault).items : [];
   const byId = new Map<string, VaultItem | null>();
+  for (const item of items) {
+    const id = item.id?.toLowerCase();
+    if (id) byId.set(id, byId.has(id) ? null : item);
+  }
+  return { items, byId, displayNames: uniqueDisplayNames(items) };
+}
+
+function uniqueDisplayNames(items: VaultItem[]) {
   const labels = new Map<string, number>();
   const multiKeyNames = new Set<string>();
   const names = items.map(item => item.name.trim().replace(/\s+/g, " ").normalize());
   const labelKey = (name: string) => compactLoginName(name).toLowerCase();
   for (const [index, item] of items.entries()) {
-    const id = item.id?.toLowerCase();
-    if (id) byId.set(id, byId.has(id) ? null : item);
     const keys = item.login?.fido2Credentials?.length ?? 0;
     // Reserve literal and generated labels, including ones shortened in the diagram.
     for (const label of [names[index], numberedName(names[index], index)]) {
@@ -92,9 +98,8 @@ export function indexOriginalItems(vault: DecryptedVault | null) {
       labels.delete(labelKey(name));
     }
   }
-  const displayNames = names.map((name, i) =>
+  return names.map((name, i) =>
     name && labels.get(labelKey(name)) === 1 ? name : numberedName(name, i));
-  return { items, byId, displayNames };
 }
 
 // Original vault, working vault and previous snapshots.

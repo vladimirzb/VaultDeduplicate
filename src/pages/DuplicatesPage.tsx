@@ -215,6 +215,38 @@ function Groups({ groups, mode, differences, active, onEdit }: {
   );
 }
 
+function ScanStatus({ groups, visible, search, retry, edited, clearSearch }: {
+  groups: DuplicateGroup[] | null | undefined;
+  visible: DuplicateGroup[];
+  search: string;
+  retry: () => void;
+  edited: boolean;
+  clearSearch: () => void;
+}) {
+  if (groups === undefined) return <p role="status">Scanning for duplicates…</p>;
+  if (groups === null) return (
+    <div role="alert" className="flex items-center gap-3">
+      Unable to scan this vault.
+      <Button variant="outline" size="sm" onClick={retry}>Try again</Button>
+    </div>
+  );
+  const searching = search.trim().length > 0;
+  if (!visible.length) return (
+    <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
+      <p role="status">{searching ? "No matching duplicate groups."
+        : edited ? "All detected groups are hidden." : "No potential duplicates found."}</p>
+      {searching && <Button variant="outline" size="sm" onClick={clearSearch}>Clear search</Button>}
+    </div>
+  );
+  if (!searching) return null;
+  const { related, protectedCount } = countLogins(visible);
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      {visible.length} of {groups.length} {groups.length === 1 ? "group" : "groups"} · {related} logins · {protectedCount} protected
+    </p>
+  );
+}
+
 export default function DuplicatesPage({ groups, mode, changeMode, active, retry, differences, editGroup, restoreGroups }: {
   groups: DuplicateGroup[] | null | undefined;
   mode: DetectionMode;
@@ -248,7 +280,6 @@ export default function DuplicatesPage({ groups, mode, changeMode, active, retry
   }, [groups, search, sort]);
   const count = visibleGroups.length;
   const { pages, currentPage, start, end } = pageRange(page, count);
-  const filtered = search.trim() && count > 0 ? countLogins(visibleGroups) : null;
 
   return (
     <section className="min-w-0 space-y-4">
@@ -307,26 +338,8 @@ export default function DuplicatesPage({ groups, mode, changeMode, active, retry
           </DialogContent>
         </Dialog>
       )}
-      {groups === undefined && <p role="status">Scanning for duplicates…</p>}
-      {groups === null && (
-        <div role="alert" className="flex items-center gap-3">
-          Unable to scan this vault.
-          <Button variant="outline" size="sm" onClick={retry}>Try again</Button>
-        </div>
-      )}
-      {groups && filtered && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {count} of {groups.length} {groups.length === 1 ? "group" : "groups"} · {filtered.related} logins · {filtered.protectedCount} protected
-        </p>
-      )}
-
-      {groups && count === 0 && (
-        <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
-          <p role="status">{search.trim() ? "No matching duplicate groups."
-            : restoreGroups ? "All detected groups are hidden." : "No potential duplicates found."}</p>
-          {search.trim() && <Button variant="outline" size="sm" onClick={() => setSearch("")}>Clear search</Button>}
-        </div>
-      )}
+      <ScanStatus groups={groups} visible={visibleGroups} search={search} retry={retry}
+        edited={!!restoreGroups} clearSearch={() => setSearch("")} />
 
       {/* Each join, undo or reset invalidates the current comparison and any open plan. */}
       <Groups key={mode + changeCount} mode={mode} groups={visibleGroups.slice(start, end)} active={active}

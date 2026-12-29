@@ -1,74 +1,22 @@
-import { useId, useMemo, type ReactNode } from "react";
+import { useId, useMemo } from "react";
 import { Check, FileText } from "lucide-react";
 import { CompareUrls, type UrlApproval } from "@/components/JoinUrls";
-import FieldValues, { RevealButton } from "@/components/FieldValues";
+import FieldValues from "@/components/FieldValues";
 import Warnings from "@/components/JoinWarnings";
 import { LoginIcons, OpenInBitwardenButton } from "@/components/LoginDetails";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { MatchCheck, MatchedValue, VerifyPasskeys, VerifyTotp, type KeyHandlers } from "@/components/VerifyKeys";
 import { useReveal } from "@/components/useReveal";
 import { parseItemDate } from "@/lib/openInBitwarden";
-import { getFieldKey, skippedFieldsLabel, type JoinResult, type PasskeyOption } from "@/lib/vault/applyJoin";
+import { getFieldKey, skippedFieldsLabel, type JoinResult } from "@/lib/vault/applyJoin";
 import type { DuplicateEntry } from "@/lib/vault/findDuplicates";
 import { customFieldRows, customFieldValues, itemDetails } from "@/lib/vault/itemDetails";
 import { formatItemDate, passkeyWarning, type JoinSource } from "@/lib/vault/joinDuplicates";
-import { summarizeJoin } from "@/lib/vault/joinSummary";
+import { summarizeJoin, type JoinSummary } from "@/lib/vault/joinSummary";
 
-export type KeyAction = "unchanged" | "active" | "backup";
-type ChangeTotp = (source: JoinSource, action: KeyAction, existing: boolean) => void;
-
-function KeySelect({ kind, label, destination, children, action, activeReason, backupReason, reuse, onChange }: {
-  kind: "TOTP" | "Passkey";
-  label: string;
-  destination: string;
-  children?: ReactNode;
-  action: KeyAction;
-  activeReason?: string;
-  backupReason?: string;
-  reuse?: PasskeyOption["reusedBackup"];
-  onChange: (action: KeyAction) => void;
-}) {
-  const id = useId();
-  const items = {
-    unchanged: kind === "Passkey" ? "Don’t copy" : "Leave unchanged",
-    active: kind === "Passkey" ? "Copy for sign-in" : "Use as active TOTP",
-    backup: (
-      <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
-        {reuse === "existing" ? "Use existing backup on" : reuse === "shared" ? "Share backup on" : "Copy backup to"} <bdi>{destination}</bdi>
-        <span className="block text-xs text-muted-foreground">(Hidden custom field)</span>
-      </span>
-    ),
-  };
-  const reasons = { unchanged: undefined, active: activeReason, backup: backupReason };
-  return (
-    <>
-      {children && <Label htmlFor={id} className="text-[13px] leading-5">{children}</Label>}
-      <Select<KeyAction> items={items} value={action} onValueChange={value => value && onChange(value)}>
-        <SelectTrigger id={id} aria-label={`${kind} for ${label}`} className="w-full whitespace-normal data-[size=default]:h-auto">
-          <SelectValue className="min-w-0" />
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false} className="min-w-[min(18rem,90vw)]">
-          {(["unchanged", "active", "backup"] as const).map(value => (
-            <SelectItem key={value} value={value} disabled={!!reasons[value]}
-              className="data-disabled:text-muted-foreground data-disabled:opacity-100">
-              <span className="whitespace-normal">
-                {items[value]}
-                {reasons[value] && <span className="block text-xs">{reasons[value]}</span>}
-                {value === "backup" && !backupReason &&
-                  <span className="block text-xs text-muted-foreground">
-                    {kind === "Passkey" ? "Hidden backups can’t sign in." : "Hidden backups can’t generate codes."}
-                  </span>}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </>
-  );
-}
+export type { KeyAction } from "@/components/VerifyKeys";
 
 const recommended = (
   <span className="rounded bg-emerald-600/10 px-1.5 py-0.5 text-xs font-medium text-emerald-800! dark:text-emerald-300!">
@@ -76,12 +24,10 @@ const recommended = (
   </span>
 );
 
-type ReviewProps = UrlApproval & {
+export type ReviewProps = UrlApproval & KeyHandlers & {
   result: JoinResult;
   selected?: number;
   onSelect: (index: number) => void;
-  onTotp: ChangeTotp;
-  onPasskeys: (id: string, action: KeyAction) => void;
   onField: (key: string, checked: boolean) => void;
 };
 
@@ -127,6 +73,23 @@ export function EntryDetails({ entry, kept, passkeyNumbers }: {
   );
 }
 
+type FieldChoice = ReturnType<JoinResult["customFields"]["get"]>;
+
+function fieldSummary(rows: ReturnType<typeof customFieldRows>, choice: FieldChoice) {
+  const renames = rows.filter(row => row.status === "rename").length;
+  const copying = !!choice?.count;
+  const selected = choice?.comparisons.filter(field => ["new", "rename", "shared"].includes(field.status)).length ?? 0;
+  const matching = rows.filter(row => row.status === "matches").length;
+  const parts = [];
+  if (choice && !choice.blocked) {
+    if (choice.skipped) parts.push(`${selected} of ${selected + choice.skipped} selected`);
+    else if (selected) parts.push(`${selected} selected`);
+  }
+  if (renames) parts.push(`${renames} ${copying ? "to rename" : "same name"}`);
+  if (matching) parts.push(`${matching} matching`);
+  return { renames, copying, summary: parts.join(" · ") || rows.length };
+}
+
 function CustomFields({ source, result, onField }: Pick<ReviewProps, "result" | "onField"> & { source: JoinSource }) {
   const { main } = result.plan;
   const { entry } = source;
@@ -136,13 +99,7 @@ function CustomFields({ source, result, onField }: Pick<ReviewProps, "result" | 
   const fields = customFieldValues(entry.item);
   const kept = customFieldValues(main.item);
   const rows = customFieldRows(main.item, entry.item, choice?.comparisons);
-  const renames = rows.filter(row => row.status === "rename").length;
-  const copying = !!choice?.count;
-  const selected = choice?.comparisons.filter(field => ["new", "rename", "shared"].includes(field.status)).length ?? 0;
-  const matching = rows.filter(row => row.status === "matches").length;
-  const summary = [choice && !choice.blocked && (choice.skipped
-    ? `${selected} of ${selected + choice.skipped} selected` : selected && `${selected} selected`),
-    renames && `${renames} ${copying ? "to rename" : "same name"}`, matching && `${matching} matching`].filter(Boolean).join(" · ");
+  const { renames, copying, summary } = fieldSummary(rows, choice);
   const labels = { new: "New", matches: "Matches", rename: copying ? "Rename" : "Same name", skipped: "Skipped", unavailable: "Blocked", kept: "Kept", shared: "Shared" };
 
   function value(login: DuplicateEntry, index?: number, checkboxId?: string) {
@@ -171,13 +128,30 @@ function CustomFields({ source, result, onField }: Pick<ReviewProps, "result" | 
     );
   }
 
+  function fieldWarnings() {
+    if (!choice) return null;
+    return (
+      <div id={id} aria-live="polite">
+        {copying && renames > 0 && <p className="text-xs text-amber-800 dark:text-amber-300">
+          {renames === 1 ? "Both values will be kept. The incoming field gets a numbered name."
+            : "All values will be kept. Incoming fields with the same name get numbered names."}
+        </p>}
+        {choice.blocked ? <Warnings reasons={[choice.blocked, "No fields copied. This login stays active."]} source={source} />
+          : choice.skipped ? <Warnings reasons={[skippedFieldsLabel(choice.skipped), `${entry.displayName} stays active.`]} />
+          : copying && <p className="text-xs text-muted-foreground">
+            Copy checked fields to <bdi>{main.displayName}</bdi>. Originals stay on <bdi>{entry.displayName}</bdi>.
+          </p>}
+      </div>
+    );
+  }
+
   return (
     <section aria-label="Custom fields" className="border-t">
       <Accordion defaultValue={(choice || !fields.length) && rows.length <= 4 ? ["fields"] : []} onValueChange={reveal.hide}>
         <AccordionItem value="fields">
           <AccordionTrigger className="flex-wrap items-center gap-2">
             <LoginIcons.fields className="size-4 text-primary" aria-hidden="true" /> Custom fields
-            <span className="text-xs font-normal text-muted-foreground">{summary || rows.length}</span>
+            <span className="text-xs font-normal text-muted-foreground">{summary}</span>
             {copying && !choice?.skipped && recommended}
           </AccordionTrigger>
           <AccordionContent>
@@ -205,38 +179,9 @@ function CustomFields({ source, result, onField }: Pick<ReviewProps, "result" | 
           </AccordionContent>
         </AccordionItem>
       </Accordion>
-      {choice && (
-        <div id={id} aria-live="polite">
-          {copying && renames > 0 && <p className="text-xs text-amber-800 dark:text-amber-300">
-            {renames === 1 ? "Both values will be kept. The incoming field gets a numbered name."
-              : "All values will be kept. Incoming fields with the same name get numbered names."}
-          </p>}
-          {choice.blocked ? <Warnings reasons={[choice.blocked, "No fields copied. This login stays active."]} source={source} />
-            : choice.skipped ? <Warnings reasons={[skippedFieldsLabel(choice.skipped), `${entry.displayName} stays active.`]} />
-            : copying && <p className="text-xs text-muted-foreground">
-              Copy checked fields to <bdi>{main.displayName}</bdi>. Originals stay on <bdi>{entry.displayName}</bdi>.
-            </p>}
-        </div>
-      )}
+      {fieldWarnings()}
     </section>
   );
-}
-
-function MatchCheck() {
-  return (
-    <>
-      <Check aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="sr-only">Matches</span>
-    </>
-  );
-}
-
-function MatchedValue({ children, match }: { children: ReactNode; match: boolean }) {
-  return match ? (
-    <span className="join-match inline-flex items-center gap-1">
-      <MatchCheck />{children}
-    </span>
-  ) : children;
 }
 
 function CompareCredentials({ main, source }: { main: DuplicateEntry; source: JoinSource }) {
@@ -272,173 +217,22 @@ function CompareCredentials({ main, source }: { main: DuplicateEntry; source: Jo
   );
 }
 
-function VerifyTotp({ source, result, skipped, onTotp }: Pick<ReviewProps, "result" | "onTotp"> & {
-  source: JoinSource; skipped: boolean;
-}) {
-  const { plan, totp, totpBackups } = result;
-  const mainStatus = plan.main.totpStatus;
-  const eligible = plan.sources.filter(s => s.totp === "copy");
-  const differentKeys = eligible.some(s => s.entry.item.login?.totp !== eligible[0].entry.item.login?.totp);
-  const copying = totp?.source.totp === "copy";
-  const active = totp?.source === source;
-  const backup = totpBackups.find(option => option.source === source);
-  const blocked = source.totp === "restricted" ? "Check the account, access, password reprompt and setup key."
-    : mainStatus === "invalid" ? "The kept login has an invalid TOTP field. No TOTP keys can be transferred." : undefined;
-  const activeReason = blocked ?? (source.totp === "conflict" ? "The kept login already has a different key."
-    : totp && !active ? `Set ${totp.source.entry.displayName} to Leave unchanged first.` : undefined);
-  const backupReason = blocked ?? (backup?.tooLong ? "This key is too long for a custom field."
-    : backup ? undefined
-    : mainStatus === "absent" && !copying ? "Choose an active key first."
-    : active || source.totp === "identical" || (copying && source.entry.totpLabel === totp.source.entry.totpLabel)
-      ? "This key is already active." : "This key is already in a hidden field.");
-  const matches = source.totp === "identical";
-  return (
-    <>
-      <tr>
-        <th scope="row">TOTP</th>
-        <td className={matches ? "join-match" : undefined} aria-live="polite">
-          {plan.main.totpLabel}
-          {copying && <>
-            <span className="font-medium text-primary"> → {totp.source.entry.totpLabel}</span>
-            <p className="text-xs">From <bdi>{totp.source.entry.displayName}</bdi></p>
-          </>}
-        </td>
-        <td className="space-y-1">
-          {source.totp ? (
-            <KeySelect kind="TOTP" label={source.entry.displayName} action={active ? "active" : backup?.selected ? "backup" : "unchanged"}
-              destination={plan.main.displayName} activeReason={activeReason} backupReason={backupReason}
-              reuse={backup?.existing ? "existing" : backup?.shared ? "shared" : undefined}
-              onChange={value => onTotp(source, value, !!backup?.existing)}>
-              <MatchedValue match={matches}>{source.entry.totpLabel}</MatchedValue>
-            </KeySelect>
-          ) : "None"}
-          {backup?.shared && <p className="text-xs text-muted-foreground">
-            {backup.selected ? "No extra field." : "Choose Share backup to include this login in the same backup."}
-          </p>}
-          {skipped && <Warnings reasons={["TOTP won’t be copied. This login stays active."]} />}
-        </td>
-      </tr>
-      {source.totp && !matches && (
-        <tr className="join-hint"><td colSpan={3}>
-          {blocked ? <Warnings reasons={["Transfer blocked", blocked]} />
-            : <p>
-              {mainStatus === "configured" ? "Different key. The kept TOTP stays active."
-                : differentKeys ? "Keys differ. Check which one still works before copying."
-                : eligible.length > 1 ? "Shared key. Choose one source." : "Only copy a key for this account."}
-              {backup?.selected && " Hidden copies can’t generate codes."}
-            </p>}
-          {!blocked && activeReason && backupReason && <Warnings reasons={[backupReason]} />}
-          {active && copying && totpBackups.some(option => option.selected) &&
-            <Warnings reasons={["Resetting the active key clears the TOTP backup choices."]} />}
-        </td></tr>
-      )}
-    </>
-  );
-}
+type SourceSummary = JoinSummary["sources"][number];
 
-function passkeySite(key: Record<string, unknown>) {
-  return typeof key.rpId === "string" && /^[a-z0-9.-]+$/i.test(key.rpId) ? key.rpId : undefined;
-}
-
-function VerifyPasskeys({ source, result, keys, onPasskeys }: Pick<ReviewProps, "result" | "onPasskeys"> & {
-  source: JoinSource; keys: PasskeyOption[];
-}) {
-  const reveal = useReveal();
-  const { main } = result.plan;
-  const kept = main.item.login?.fido2Credentials ?? [];
-  const incoming = source.entry.item.login?.fido2Credentials ?? [];
-  const active = result.passkeys.find(key => key.action === "active");
-  if (!kept.length && !incoming.length && !active) return null;
-  const keptNumbers = new Set(result.keptPasskeyNumbers);
-  const sourceNumbers = new Set(keys.map(key => key.number));
-  const backups = keys.filter(key => key.fieldName).length;
-  const name = source.entry.displayName;
-  const canArchive = result.action === "archive" && result.archiveChoices.has(source);
-  const originals = keys.length === 1 ? "its original passkey" : "its original passkeys";
-  const keptSite = kept.length === 1 && passkeySite(kept[0]);
-  const sameSite = keptSite && incoming.length === 1 && keptSite === passkeySite(incoming[0]);
-  const dates = incoming.map(key => parseItemDate(key.creationDate));
-  const showDates = new Set(dates).size > 1;
-
-  function passkeyValue(entry: DuplicateEntry, index: number) {
-    const isMain = entry === main;
-    const credential = isMain ? kept[index] : incoming[index];
-    const number = isMain ? result.keptPasskeyNumbers[index] : keys[index].number;
-    const match = isMain ? sourceNumbers.has(number) : keptNumbers.has(number);
-    const site = passkeySite(credential);
-    const id = `${entry.index}:${index}`;
-    const repeated = isMain ? keptNumbers.size < kept.length : sourceNumbers.size < keys.length;
-    const description = `passkey ${number} for ${entry.displayName}` + (repeated ? `, entry ${index + 1}` : "");
-    return (
-      <>
-        <div className="flex items-center gap-1">
-          <MatchedValue match={match}>
-            <span>
-              {!match && <LoginIcons.passkey aria-hidden="true" className="mr-1 inline-block size-3.5 align-text-bottom" />}
-              Passkey {number}{site ? ` for ${site}` : " · Unknown site"}
-            </span>
-          </MatchedValue>
-          <RevealButton id={id} description={description} reveal={reveal} />
-        </div>
-        {reveal.visible.has(id) && (
-          <pre role="region" tabIndex={0} aria-label={description} className="my-1 max-h-40 overflow-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">
-            {JSON.stringify(credential, null, 2)}
-          </pre>
-        )}
-      </>
-    );
+function fieldDecision(candidate: JoinSource, fields: FieldChoice, summary: SourceSummary) {
+  const total = candidate.entry.item.fields?.length;
+  if (!total) return;
+  if (fields?.count) return `Copy ${fields.count} field${fields.count === 1 ? "" : "s"}`;
+  if (!fields?.skipped && !summary.fieldActions?.includes("shared")) {
+    return `${total} custom field${total === 1 ? "" : "s"}`;
   }
-  return (
-    <>
-      <tr>
-        <th scope="row">Passkey</th>
-        <td className="space-y-2">
-          {kept.length > 0 ? (
-            <div>
-              {kept.map((_, i) => <div key={i}>{passkeyValue(main, i)}</div>)}
-              <p className="text-xs text-muted-foreground">Kept for sign-in</p>
-            </div>
-          ) : active ? (
-            <div>
-              <span className="font-medium text-primary">Passkey {active.number} for sign-in</span>
-              <p className="text-xs">From {active.source.entry.displayName}</p>
-            </div>
-          ) : <div>No sign-in passkey</div>}
-          {keys.length > 0 && keys.every(key => key.action === "unchanged") && (
-            <p className="text-xs text-muted-foreground">No passkeys copied from {name}.</p>
-          )}
-          {backups > 0 && (
-            <p className="text-xs text-primary">{backups} new hidden backup{backups > 1 && "s"} from {name}</p>
-          )}
-        </td>
-        <td className="space-y-3">
-          {!keys.length && "None"}
-          {keys.map(({ id, label, action, activeReason, backupReason, reusedBackup }, i) => (
-            <div key={id} className="space-y-1">
-              {passkeyValue(source.entry, i)}
-              {showDates && <p className="text-xs text-muted-foreground">{formatItemDate(dates[i])}</p>}
-              <KeySelect kind="Passkey" label={sourceNumbers.size < keys.length ? `${label}, entry ${i + 1}` : label}
-                destination={main.displayName} reuse={reusedBackup}
-                action={action} activeReason={activeReason} backupReason={backupReason} onChange={value => onPasskeys(id, value)} />
-              {action === "backup" && reusedBackup && <p className="text-xs text-muted-foreground">No extra field.</p>}
-              {activeReason && backupReason && <Warnings reasons={[...new Set([activeReason, backupReason])]} />}
-            </div>
-          ))}
-        </td>
-      </tr>
-      {keys.length > 0 && (
-        <tr className="join-hint"><td colSpan={3}>
-          <div aria-live="polite">
-            {sameSite && !keptNumbers.has(keys[0].number) && !keys[0].backupReason && "Passkey records differ. "}
-            {canArchive
-              ? <>You can archive {name} in the next step. It keeps {originals}.</>
-              : <>{name} stays active with {originals}.</>}
-            {keys.some(key => key.action === "backup") && " Hidden backups can’t sign in."}
-          </div>
-        </td></tr>
-      )}
-    </>
-  );
+}
+
+function transferSummary({ transfers, outcome }: SourceSummary) {
+  if (transfers.length) return transfers.map(t => t.label).join(" · ");
+  if (outcome === "archived") return "Nothing to copy · Will be archived";
+  if (outcome === "removed") return "Nothing to copy · Will be removed";
+  return "Nothing to copy · Stays active";
 }
 
 export default function VerifyLogin({ result, selected, onSelect, onTotp, onPasskeys, onField, ...approval }: ReviewProps) {
@@ -454,6 +248,21 @@ export default function VerifyLogin({ result, selected, onSelect, onTotp, onPass
   const selectedPasskeys = new Set(result.passkeys.filter(key => key.action !== "unchanged").map(key => key.source));
   const warnings = source.warnings.filter(reason => reason !== passkeyWarning && reason !== source.detailDifference
     && reason !== result.customFields.get(source)?.blocked);
+
+  function keyDecisions(candidate: JoinSource, { transfers, reused = [], skipped }: SourceSummary) {
+    const { entry: other } = candidate;
+    const active = result.totp?.source === candidate;
+    const decisions = transfers.filter(t => t.kind === "totp" || t.kind === "passkey").map(t => t.label);
+    decisions.push(...reused);
+    if (candidate.totp && !skipped?.totp && !selectedTotp.has(candidate) && !active) {
+      decisions.unshift(`TOTP · ${other.totpLabel}`);
+    }
+    if (active && candidate.totp === "identical") decisions.unshift("Matches active TOTP");
+    const passkeys = other.item.login?.fido2Credentials?.length;
+    if (passkeys && !selectedPasskeys.has(candidate)) decisions.push(passkeys > 1 ? `${passkeys} passkeys` : "Passkey");
+    return decisions;
+  }
+
   return (
     <div className="join-sources">
       <nav aria-label="Source logins">
@@ -461,22 +270,12 @@ export default function VerifyLogin({ result, selected, onSelect, onTotp, onPass
         {sources.map((candidate, i) => {
           const { entry: other } = candidate;
           const fields = result.customFields.get(candidate);
-          const { transfers, reused = [], outcome, skipped } = summary.sources[i];
-          const noTransfer = outcome === "archived" ? "Nothing to copy · Will be archived"
-            : outcome === "removed" ? "Nothing to copy · Will be removed" : "Nothing to copy · Stays active";
-          const decisions = transfers.filter(t => t.kind === "totp" || t.kind === "passkey").map(t => t.label);
-          decisions.push(...reused);
-          if (candidate.totp && !skipped?.totp && !selectedTotp.has(candidate) && result.totp?.source !== candidate) {
-            decisions.unshift(`TOTP · ${other.totpLabel}`);
-          }
-          if (result.totp?.source === candidate && candidate.totp === "identical") decisions.unshift("Matches active TOTP");
-          const passkeys = other.item.login?.fido2Credentials?.length;
-          if (passkeys && !selectedPasskeys.has(candidate)) decisions.push(passkeys > 1 ? `${passkeys} passkeys` : "Passkey");
-          const total = other.item.fields?.length;
-          if (total) {
-            if (fields?.count) decisions.push(`Copy ${fields.count} field${fields.count === 1 ? "" : "s"}`);
-            else if (!fields?.skipped && !summary.sources[i].fieldActions?.includes("shared")) decisions.push(`${total} custom field${total === 1 ? "" : "s"}`);
-          }
+          const details = summary.sources[i];
+          const { skipped = {} } = details;
+          const decisions = keyDecisions(candidate, details);
+          const field = fieldDecision(candidate, fields, details);
+          if (field) decisions.push(field);
+          const showTransfers = !decisions.length && !skipped.urls && !skipped.totp && !fields?.skipped;
           return (
             <Button key={other.index} variant="ghost" aria-label={`Review ${other.displayName}`}
               aria-describedby={`${id}-summary-${i}`}
@@ -485,9 +284,9 @@ export default function VerifyLogin({ result, selected, onSelect, onTotp, onPass
               <bdi className="font-semibold">{other.displayName}</bdi>
               <span id={`${id}-summary-${i}`} className="grid gap-0.5 text-xs">
                 {decisions.length > 0 && <span className="text-primary">{decisions.join(" · ")}</span>}
-                {skipped?.totp && <span className="text-amber-800 dark:text-amber-300">{skipped.totp}</span>}
-                {skipped?.urls ? <span className="text-amber-800 dark:text-amber-300">{skipped.urls}</span>
-                  : !decisions.length && !skipped?.totp && !fields?.skipped && <span className="text-muted-foreground">{transfers.map(t => t.label).join(" · ") || noTransfer}</span>}
+                {skipped.totp && <span className="text-amber-800 dark:text-amber-300">{skipped.totp}</span>}
+                {skipped.urls && <span className="text-amber-800 dark:text-amber-300">{skipped.urls}</span>}
+                {showTransfers && <span className="text-muted-foreground">{transferSummary(details)}</span>}
                 {!!fields?.skipped && <span className="text-amber-800 dark:text-amber-300">
                   {skippedFieldsLabel(fields.skipped)}
                 </span>}

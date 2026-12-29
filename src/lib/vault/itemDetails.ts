@@ -1,4 +1,4 @@
-import { parseItemDate, type VaultItem } from "../openInBitwarden.ts";
+import { parseItemDate, type VaultItem, type VaultLogin } from "../openInBitwarden.ts";
 import { additionalData, recordIdentity } from "./additionalData.ts";
 import type { FieldComparison } from "./applyJoin.ts";
 import { backupLabel, type CellValue } from "./compareLogins.ts";
@@ -12,22 +12,20 @@ type FieldRow = { keptIndex?: number; sourceIndex?: number; status: FieldCompari
 export function customFieldRows(main: VaultItem, source: VaultItem, comparisons?: FieldComparison[]) {
   const kept = (main.fields ?? []).map(recordIdentity);
   const remaining = new Set(kept.keys());
-  const rows: FieldRow[] = [];
-  for (const [sourceIndex, field] of (source.fields ?? []).entries()) {
-    const status = comparisons?.[sourceIndex]?.status ?? "matches";
-    let keptIndex;
-    if (status === "matches" || status === "unavailable") {
-      const identity = recordIdentity(field);
-      for (const index of remaining) {
-        if (kept[index] === identity) {
-          keptIndex = index;
-          remaining.delete(index);
-          break;
-        }
-      }
+  function reserveMatch(identity: string) {
+    for (const index of remaining) {
+      if (kept[index] !== identity) continue;
+      remaining.delete(index);
+      return index;
     }
-    rows.push({ keptIndex, sourceIndex, status });
   }
+
+  const rows = (source.fields ?? []).map<FieldRow>((field, sourceIndex) => {
+    const status = comparisons?.[sourceIndex]?.status ?? "matches";
+    const keptIndex = status === "matches" || status === "unavailable"
+      ? reserveMatch(recordIdentity(field)) : undefined;
+    return { keptIndex, sourceIndex, status };
+  });
   // Reserve exact matches before pairing a conflict with the same name or an earlier numbered copy.
   for (const [i, row] of rows.entries()) {
     if (row.keptIndex !== undefined) continue;
@@ -61,21 +59,22 @@ export function itemDetails(item: VaultItem) {
     if (typeof detail === "string" && detail) add(name, { id: name, label: "••••••••", detail });
   }
 
-  const login = item.type === 1 ? item.login : null;
-  if (login?.username) add("Username", { label: login.username });
-  masked("Password", login?.password);
-  masked("TOTP", login?.totp);
-  const passkeys = login?.fido2Credentials ?? [];
-  add(passkeys.length > 1 ? "Passkeys" : "Passkey", passkeys.map((key, i) => ({
-    id: `passkey-${i}`, label: passkeys.length > 1 ? `Passkey ${i + 1}` : "••••••••", detail: key,
-  })));
-  const urls = login?.uris ?? [];
-  add(urls.length > 1 ? "URLs" : "URL", urls.map(({ uri, match }, i) => {
-    const rule = getMatchType(match ?? null);
-    if (!uri) return { label: `Empty URL · ${rule}` };
-    const host = parseHttpUrl(uri)?.hostname ?? "Other URL";
-    return { label: `${host} · ${rule}`, id: `url-${i}`, detail: `${uri} · ${rule}` };
-  }));
+  function loginDetails(login: VaultLogin) {
+    if (login.username) add("Username", { label: login.username });
+    masked("Password", login.password);
+    masked("TOTP", login.totp);
+    const passkeys = login.fido2Credentials ?? [];
+    add(passkeys.length > 1 ? "Passkeys" : "Passkey", passkeys.map((key, i) => ({
+      id: `passkey-${i}`, label: passkeys.length > 1 ? `Passkey ${i + 1}` : "••••••••", detail: key,
+    })));
+    const urls = login.uris ?? [];
+    add(urls.length > 1 ? "URLs" : "URL", urls.map(({ uri, match }, i) => {
+      const rule = getMatchType(match ?? null);
+      if (!uri) return { label: `Empty URL · ${rule}` };
+      const host = parseHttpUrl(uri)?.hostname ?? "Other URL";
+      return { label: `${host} · ${rule}`, id: `url-${i}`, detail: `${uri} · ${rule}` };
+    }));
+  }
 
   // Non-login payloads are untyped. Other properties are available in the full item JSON.
   function fields(record: unknown, labels: Record<string, string>) {
@@ -84,21 +83,26 @@ export function itemDetails(item: VaultItem) {
       masked(label, (record as Record<string, unknown>)[key]);
     }
   }
-  if (item.type === 3) fields(item.card, {
-    cardholderName: "Cardholder", brand: "Brand", number: "Card number",
-    expMonth: "Expiry month", expYear: "Expiry year", code: "Security code",
-  });
-  if (item.type === 4) fields(item.identity, {
-    title: "Title", firstName: "First name", middleName: "Middle name", lastName: "Last name",
-    username: "Username", company: "Company", email: "Email", phone: "Phone",
-    address1: "Address", address2: "Address 2", address3: "Address 3", city: "City",
-    state: "State", postalCode: "Postal code", country: "Country", ssn: "SSN",
-    passportNumber: "Passport number", licenseNumber: "License number",
-  });
-  if (item.type === 5) fields(item.sshKey, {
-    keyFingerprint: "Fingerprint", publicKey: "Public key", privateKey: "Private key",
-  });
+  function otherDetails() {
+    if (item.type === 3) fields(item.card, {
+      cardholderName: "Cardholder", brand: "Brand", number: "Card number",
+      expMonth: "Expiry month", expYear: "Expiry year", code: "Security code",
+    });
+    if (item.type === 4) fields(item.identity, {
+      title: "Title", firstName: "First name", middleName: "Middle name", lastName: "Last name",
+      username: "Username", company: "Company", email: "Email", phone: "Phone",
+      address1: "Address", address2: "Address 2", address3: "Address 3", city: "City",
+      state: "State", postalCode: "Postal code", country: "Country", ssn: "SSN",
+      passportNumber: "Passport number", licenseNumber: "License number",
+    });
+    if (item.type === 5) fields(item.sshKey, {
+      keyFingerprint: "Fingerprint", publicKey: "Public key", privateKey: "Private key",
+    });
+  }
 
+  const login = item.type === 1 ? item.login : null;
+  if (login) loginDetails(login);
+  else otherDetails();
   masked("Notes", item.notes);
   add("Custom fields", customFieldValues(item));
   item.passwordHistory?.forEach((entry, i) => {
