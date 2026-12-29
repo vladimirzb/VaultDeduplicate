@@ -124,16 +124,15 @@ function JsonCell({ line, reveal, side }: {
 
   const { nameState } = line;
   let style = lineStyles[line.type];
+  let symbol = lineSymbols[line.type];
 
   // Give affected item names stronger visual emphasis.
   if (nameState === "removed") {
-    style =
-      "bg-red-500/20 font-semibold text-red-700 dark:text-red-300";
-  }
-
-  if (nameState === "modified") {
-    style =
-      "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300";
+    style = "bg-red-500/20 font-semibold text-red-700 dark:text-red-300";
+    symbol = "-";
+  } else if (nameState === "modified") {
+    style = "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300";
+    symbol = "~";
   }
 
   const id = revealId(side, line);
@@ -149,11 +148,7 @@ function JsonCell({ line, reveal, side }: {
         </span>
 
         {side !== "vault" && <span className="w-5 shrink-0 select-none py-1 text-center">
-          {nameState === "removed"
-            ? "-"
-            : nameState === "modified"
-              ? "~"
-              : lineSymbols[line.type]}
+          {symbol}
         </span>}
 
         {/* JSON content */}

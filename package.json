@@ -14,6 +14,7 @@
     "build": "tsc --noEmit && npm run check:desktop && vite build && npm run build:preload",
     "build:preload": "tsc --ignoreConfig electron/desktopBridge.cts --outDir dist --noResolve --noCheck",
     "check:desktop": "tsc -p tsconfig.electron.json",
+    "lint": "eslint src electron --max-warnings=0",
     "test": "npm run check:desktop && npm run test:unit",
     "test:unit": "node --test --test-isolation=none tests/*.test.mjs",
     "test:ui": "node --test tests/ui/*.test.mjs",

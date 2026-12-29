@@ -20,6 +20,12 @@ const duplicateActions = {
   remove: "Remove duplicates from export",
 };
 
+const actionDescriptions = {
+  archive: "Archived logins keep their keys. Future scans skip them. A paid plan is required.",
+  keep: "All sources stay active and can appear in future duplicate scans.",
+  remove: "Removal excludes the entire source login from the new export. Keep your original backup.",
+};
+
 type ReviewProps = {
   result: JoinResult;
   summary: JoinSummary;
@@ -49,9 +55,7 @@ function OriginalLogins({ result, onActionChange }: Pick<ReviewProps, "result" |
         </SelectContent>
       </Select>
       <p aria-live="polite" className={`min-w-0 flex-1 basis-56 text-xs ${removing ? "font-medium text-destructive" : "text-muted-foreground"}`}>
-        {removing ? "Removal excludes the entire source login from the new export. Keep your original backup."
-          : action === "keep" ? "All sources stay active and can appear in future duplicate scans."
-          : "Archived logins keep their keys. Future scans skip them. A paid plan is required."}
+        {actionDescriptions[action]}
       </p>
     </div>
   );
@@ -60,14 +64,15 @@ function OriginalLogins({ result, onActionChange }: Pick<ReviewProps, "result" |
 function ActiveKeys({ result }: { result: JoinResult }) {
   const { plan, passkeys } = result;
   const active = result.totp?.source;
+  const copyingTotp = active?.totp === "copy";
+  const keptTotpStatus = plan.main.totpStatus === "absent" ? "None" : "Unchanged";
   const activePasskey = passkeys.find(key => key.action === "active");
   const showKey = plan.main.totpStatus !== "absent" || plan.sources.some(source => source.totp);
   return (
     <>
       {showKey && <>
-        <dt>Active TOTP{active?.totp === "copy" && " from"}</dt>
-        <dd className="font-semibold">{active?.totp === "copy" ? active.entry.displayName
-          : plan.main.totpStatus === "absent" ? "None" : "Unchanged"}</dd>
+        <dt>Active TOTP{copyingTotp && " from"}</dt>
+        <dd className="font-semibold">{copyingTotp ? active.entry.displayName : keptTotpStatus}</dd>
       </>}
       {(activePasskey || plan.main.hasPasskey) && <>
         <dt>Active passkey</dt>

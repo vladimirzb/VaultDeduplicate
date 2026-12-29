@@ -187,8 +187,9 @@ function preparePasskeys(plan: JoinPlan, choices: ReadonlyMap<string, PasskeyCho
     const identity = recordIdentity(key);
     const number = numberFor(identity, complete);
     const label = source.entry.displayName + (multiple ? ` · Passkey ${number}` : "");
-    const blocked = source.passkeys === "restricted" ? "Different account, access or password reprompt settings."
-      : !complete ? "Incomplete passkey data." : undefined;
+    let blocked: string | undefined;
+    if (source.passkeys === "restricted") blocked = "Different account, access or password reprompt settings.";
+    else if (!complete) blocked = "Incomplete passkey data.";
     const backupReason = blocked ?? (tooLongForField(value) ? "This passkey is too large for a hidden field." : undefined);
     const activeReason = blocked ?? (selected && selected !== id ? "Clear the other active passkey first."
       : activePasskeyBlock(plan.main, source.entry, key));

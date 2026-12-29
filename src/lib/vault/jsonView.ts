@@ -206,8 +206,8 @@ export function buildJsonView(original: DecryptedVault | null, modified: Decrypt
         start -= count;
         continue;
       }
-      if (!range) rows.push(null);
-      else appendRange(range.start + start, range.end);
+      if (range) appendRange(range.start + start, range.end);
+      else rows.push(null);
       start = 0;
     }
     return rows;

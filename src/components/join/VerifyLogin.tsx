@@ -98,7 +98,28 @@ function CustomFields({ source, result, onField }: Pick<ReviewProps, "result" | 
   const kept = customFieldValues(main.item);
   const rows = customFieldRows(main.item, entry.item, choice?.comparisons);
   const { renames, copying, summary } = fieldSummary(rows, choice);
-  const labels = { new: "New", matches: "Matches", rename: copying ? "Rename" : "Same name", skipped: "Skipped", unavailable: "Blocked", kept: "Kept", shared: "Shared" };
+  const labels = {
+    new: "New",
+    matches: "Matches",
+    rename: copying ? "Rename" : "Same name",
+    skipped: "Skipped",
+    unavailable: "Blocked",
+    kept: "Kept",
+    shared: "Shared",
+  };
+
+  function statusLabel(status: keyof typeof labels) {
+    const warning = status === "rename" || status === "skipped";
+    let className = "text-xs";
+    if (warning) className = "text-xs text-amber-800 dark:text-amber-300";
+    if (status === "matches") className = "join-match inline-flex items-center gap-1 text-xs";
+    return (
+      <span className={className}>
+        {status === "matches" && <Check aria-hidden="true" className="size-3.5" />}
+        {labels[status]}
+      </span>
+    );
+  }
 
   function value(login: DuplicateEntry, index?: number, checkboxId?: string) {
     if (index === undefined) return <span className="text-muted-foreground">—</span>;
@@ -128,17 +149,26 @@ function CustomFields({ source, result, onField }: Pick<ReviewProps, "result" | 
 
   function fieldWarnings() {
     if (!choice) return null;
+    let notice;
+    if (choice.blocked) {
+      notice = <Warnings reasons={[choice.blocked, "No fields copied. This login stays active."]} source={source} />;
+    } else if (choice.skipped) {
+      notice = <Warnings reasons={[skippedFieldsLabel(choice.skipped), `${entry.displayName} stays active.`]} />;
+    } else if (copying) {
+      notice = (
+        <p className="text-xs text-muted-foreground">
+          Copy checked fields to <bdi>{main.displayName}</bdi>. Originals stay on <bdi>{entry.displayName}</bdi>.
+        </p>
+      );
+    }
+
     return (
       <div id={id} aria-live="polite">
         {copying && renames > 0 && <p className="text-xs text-amber-800 dark:text-amber-300">
           {renames === 1 ? "Both values will be kept. The incoming field gets a numbered name."
             : "All values will be kept. Incoming fields with the same name get numbered names."}
         </p>}
-        {choice.blocked ? <Warnings reasons={[choice.blocked, "No fields copied. This login stays active."]} source={source} />
-          : choice.skipped ? <Warnings reasons={[skippedFieldsLabel(choice.skipped), `${entry.displayName} stays active.`]} />
-          : copying && <p className="text-xs text-muted-foreground">
-            Copy checked fields to <bdi>{main.displayName}</bdi>. Originals stay on <bdi>{entry.displayName}</bdi>.
-          </p>}
+        {notice}
       </div>
     );
   }
@@ -162,12 +192,7 @@ function CustomFields({ source, result, onField }: Pick<ReviewProps, "result" | 
               <tbody>
                 {rows.map((row, i) => (
                   <tr key={i}>
-                    <th scope="row">
-                      <span className={row.status === "rename" || row.status === "skipped" ? "text-xs text-amber-800 dark:text-amber-300"
-                        : row.status === "matches" ? "join-match inline-flex items-center gap-1 text-xs" : "text-xs"}>
-                        {row.status === "matches" && <Check aria-hidden="true" className="size-3.5" />}{labels[row.status]}
-                      </span>
-                    </th>
+                    <th scope="row">{statusLabel(row.status)}</th>
                     <td>{value(main, row.keptIndex)}</td>
                     <td>{incoming(row.sourceIndex)}</td>
                   </tr>

@@ -70,7 +70,10 @@ function JoinMap({ start, main, sources, urlCount, children }: {
     map.toggleAttribute("data-layout", true);
     for (const node of map.querySelectorAll("[data-node], .join-transfers")) observer.observe(node);
     draw();
-    return () => { cancelled = true; observer.disconnect(); };
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
   }, [renderer, sources, start]);
 
   return (
@@ -104,18 +107,49 @@ type SourceCard = JoinSummary["sources"][number];
 function SourceChoice({ name, approved, removing, onChange }: {
   name: string; approved: boolean; removing: boolean; onChange: (value: boolean) => void;
 }) {
+  const action = removing ? "Remove" : "Archive";
+  const approvedVariant = removing ? "destructive" : "default";
   return (
     <div className="mx-auto flex w-fit max-w-full flex-wrap justify-center gap-0.5 rounded-lg border bg-muted p-0.5">
       <Button variant={approved ? "ghost" : "outline"} size="xs" aria-pressed={!approved} className="px-3 transition-colors aria-pressed:px-1"
         aria-label={`Keep ${name} active`} onClick={() => approved && onChange(false)}>
         {!approved && <Check aria-hidden="true" />} Keep active
       </Button>
-      <Button variant={!approved ? "ghost" : removing ? "destructive" : "default"} size="xs"
+      <Button variant={approved ? approvedVariant : "ghost"} size="xs"
         className="px-3 transition-colors aria-pressed:px-1"
-        aria-pressed={approved} aria-label={`${removing ? "Remove" : "Archive"} ${name}`}
+        aria-pressed={approved} aria-label={`${action} ${name}`}
         onClick={() => !approved && onChange(true)}>
-        {approved && <Check aria-hidden="true" />} {removing ? "Remove" : "Archive"}
+        {approved && <Check aria-hidden="true" />} {action}
       </Button>
+    </div>
+  );
+}
+
+function SourceStatus({ outcome, reasons, source }: {
+  outcome: SourceCard["outcome"];
+  reasons: string[];
+  source: JoinSource;
+}) {
+  if (outcome === "archived") {
+    return (
+      <p className="flex items-center justify-center gap-1.5 text-muted-foreground">
+        <Archive className="size-3.5" />Will be archived
+      </p>
+    );
+  }
+  if (outcome === "removed") {
+    return (
+      <p className="flex items-center justify-center gap-1.5 text-destructive">
+        <Trash2 className="size-3.5" />Will be removed
+      </p>
+    );
+  }
+  return (
+    <div className={reasons.length ? "text-amber-800 dark:text-amber-300" : "text-muted-foreground"}>
+      <p className="flex items-center justify-center gap-1 font-medium">
+        {reasons.length > 0 && <ShieldCheck className="size-3.5" />}Stays active
+      </p>
+      <Warnings inline reasons={reasons} source={source} />
     </div>
   );
 }
@@ -126,9 +160,9 @@ function SourceNotes({ source, card, result, main, choice }: {
   const copyNotes = result.action === "archive" && result.archiveChoices.get(source)?.notes;
   return (
     <>
-      {copyNotes && <p>{card.outcome !== "active"
-        ? "The archive keeps the original notes."
-        : `If archived, copy notes to ${main}.`}</p>}
+      {copyNotes && <p>{card.outcome === "active"
+        ? `If archived, copy notes to ${main}.`
+        : "The archive keeps the original notes."}</p>}
       {result.totp?.source === source && source.totp === "identical" && !card.removal &&
         <p>The kept login already has this TOTP key.</p>}
       {result.action === "remove" && choice && <p className="text-destructive">Removal deletes this login’s copy of the TOTP key from the export.</p>}
@@ -185,25 +219,19 @@ export default function JoinPreview({ result, summary, onApprove }: {
       if (reason === "Contains TOTP") return removing || !backedUp.has(source);
       return true;
     });
+    let border = "border-input";
+    if (reasons.length) border = "border-amber-600/60 dark:border-amber-300/60";
+    else if (outcome === "removed") border = "border-destructive";
+
     return (
       <div key={source.entry.index} role="group" aria-label={name} data-node={`s${index % groupSize}`}
-        className={`join-source space-y-1.5 rounded-xl border bg-card px-2 py-3 text-center text-xs ${reasons.length
-          ? "border-amber-600/60 dark:border-amber-300/60" : outcome === "removed" ? "border-destructive" : "border-input"}`}>
+        className={`join-source space-y-1.5 rounded-xl border bg-card px-2 py-3 text-center text-xs ${border}`}>
         <bdi className="block text-[13px] font-semibold">{name}</bdi>
         {choice ? (
           <SourceChoice name={name} approved={approved} removing={removing}
             onChange={value => onApprove(source, value)} />
-        ) : outcome === "archived" ? (
-          <p className="flex items-center justify-center gap-1.5 text-muted-foreground"><Archive className="size-3.5" />Will be archived</p>
-        ) : outcome === "removed" ? (
-          <p className="flex items-center justify-center gap-1.5 text-destructive"><Trash2 className="size-3.5" />Will be removed</p>
         ) : (
-          <div className={reasons.length ? "text-amber-800 dark:text-amber-300" : "text-muted-foreground"}>
-            <p className="flex items-center justify-center gap-1 font-medium">
-              {reasons.length > 0 && <ShieldCheck className="size-3.5" />}Stays active
-            </p>
-            <Warnings inline reasons={reasons} source={source} />
-          </div>
+          <SourceStatus outcome={outcome} reasons={reasons} source={source} />
         )}
         <SourceNotes source={source} card={card} result={result} main={summary.main} choice={choice} />
         <Transfers card={card} />

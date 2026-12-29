@@ -28,6 +28,12 @@ function count(value: unknown) {
   return Array.isArray(value) ? String(value.length) : "—";
 }
 
+function repromptLabel(value: unknown) {
+  if (value === 1) return "Required";
+  if (value === 0) return "Off";
+  return "Other";
+}
+
 export type CellValue = { label: string; id?: string; detail?: unknown };
 
 // The group comparison shows only these labels. Individual item details can reveal the values.
@@ -100,8 +106,7 @@ export function comparisonRows({ entries, username }: DuplicateGroup, onlyDiffer
     row("Custom fields", items.map(item => item.fields), (_, i) => `Field ${i + 1}`, { reveal: true, variants: true }),
     row("Password history", items.map(item => item.passwordHistory), (_, i) => `Entry ${i + 1}`, { reveal: true, variants: true }),
     row("Folder", items.map(item => item.folderId), () => "Assigned", { variants: true }),
-    row("Password reprompt", items.map(item => item.reprompt),
-      value => value === 1 ? "Required" : value === 0 ? "Off" : "Other", { variants: true }),
+    row("Password reprompt", items.map(item => item.reprompt), repromptLabel, { variants: true }),
     row("HTTP authentication", items.map(item => item.login?.httpAuthenticationEnabled),
       value => value ? "Enabled" : "Disabled"),
     row("Organization", items.map(item => item.organizationId), () => "Assigned", { variants: true }),

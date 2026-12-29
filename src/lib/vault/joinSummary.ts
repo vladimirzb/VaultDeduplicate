@@ -9,6 +9,7 @@ type Transfer = {
 };
 
 type SkippedTransfers = { urls?: string; totp?: string; passkeys?: string };
+type SourceOutcome = "archived" | "removed" | "active";
 
 export type JoinSummary = {
   main: string;
@@ -17,7 +18,7 @@ export type JoinSummary = {
   removed: number;
   sources: {
     name: string;
-    outcome: "archived" | "removed" | "active";
+    outcome: SourceOutcome;
     transfers: Transfer[];
     reused?: string[];
     skipped?: SkippedTransfers;
@@ -110,8 +111,11 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
       skipped.totp = `TOTP skipped · ${source.entry.totpLabel}`;
     }
     const repeated = new Set(keys.map(key => key.number)).size < keys.length;
-    const untouched = keys.flatMap((key, index) => key.action === "unchanged"
-      ? [repeated ? `${key.number} (entry ${index + 1})` : key.number] : []);
+    const untouched = keys.flatMap((key, index) => {
+      if (key.action !== "unchanged") return [];
+      const label = repeated ? `${key.number} (entry ${index + 1})` : key.number;
+      return [label];
+    });
     if (untouched.length) skipped.passkeys = `Passkey${untouched.length === 1 ? "" : "s"} ${untouched.join(", ")} skipped`;
     return skipped;
   }
@@ -168,7 +172,9 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
     archived: archived.size,
     removed: removed.size,
     sources: result.plan.sources.map(source => {
-      const outcome = archived.has(source) ? "archived" : removed.has(source) ? "removed" : "active";
+      let outcome: SourceOutcome = "active";
+      if (archived.has(source)) outcome = "archived";
+      else if (removed.has(source)) outcome = "removed";
       const skipped = skippedTransfers(source);
       const transfers: Transfer[] = [];
       const add: AddTransfer = (kind, label) => transfers.push({ kind, label });

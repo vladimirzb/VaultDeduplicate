@@ -17,6 +17,12 @@ export type KeyHandlers = {
   onPasskeys: (id: string, action: KeyAction) => void;
 };
 
+const backupLabels = {
+  existing: "Use existing backup on",
+  shared: "Share backup on",
+  new: "Copy backup to",
+};
+
 function KeySelect({ kind, label, destination, children, action, activeReason, backupReason, reuse, onChange }: {
   kind: "TOTP" | "Passkey";
   label: string;
@@ -34,7 +40,7 @@ function KeySelect({ kind, label, destination, children, action, activeReason, b
     active: kind === "Passkey" ? "Copy for sign-in" : "Use as active TOTP",
     backup: (
       <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
-        {reuse === "existing" ? "Use existing backup on" : reuse === "shared" ? "Share backup on" : "Copy backup to"} <bdi>{destination}</bdi>
+        {backupLabels[reuse ?? "new"]} <bdi>{destination}</bdi>
         <span className="block text-xs text-muted-foreground">(Hidden custom field)</span>
       </span>
     ),
@@ -92,6 +98,12 @@ function totpAdvice({ main, sources }: JoinResult["plan"]) {
   return eligible.length > 1 ? "Shared key. Choose one source." : "Only copy a key for this account.";
 }
 
+function totpActiveReason(source: JoinSource, result: JoinResult) {
+  if (source.totp === "conflict") return "The kept login already has a different key.";
+  const active = result.totp?.source;
+  if (active && active !== source) return `Set ${active.entry.displayName} to Leave unchanged first.`;
+}
+
 function totpBackupReason(source: JoinSource, result: JoinResult, backup?: JoinResult["totpBackups"][number]) {
   if (backup?.tooLong) return "This key is too long for a custom field.";
   if (backup) return;
@@ -105,16 +117,19 @@ function totpBackupReason(source: JoinSource, result: JoinResult, backup?: JoinR
 }
 
 function totpOptions(source: JoinSource, result: JoinResult) {
-  const { totp, totpBackups } = result;
-  const mainStatus = result.plan.main.totpStatus;
-  const active = totp?.source === source;
-  const backup = totpBackups.find(option => option.source === source);
-  const blocked = source.totp === "restricted" ? "Check the account, access, password reprompt and setup key."
-    : mainStatus === "invalid" ? "The kept login has an invalid TOTP field. No TOTP keys can be transferred." : undefined;
-  const activeReason = blocked ?? (source.totp === "conflict" ? "The kept login already has a different key."
-    : totp && !active ? `Set ${totp.source.entry.displayName} to Leave unchanged first.` : undefined);
+  const backup = result.totpBackups.find(option => option.source === source);
+  let blocked;
+  if (source.totp === "restricted") {
+    blocked = "Check the account, access, password reprompt and setup key.";
+  } else if (result.plan.main.totpStatus === "invalid") {
+    blocked = "The kept login has an invalid TOTP field. No TOTP keys can be transferred.";
+  }
+  const activeReason = blocked ?? totpActiveReason(source, result);
   const backupReason = blocked ?? totpBackupReason(source, result, backup);
-  const action: KeyAction = active ? "active" : backup?.selected ? "backup" : "unchanged";
+
+  let action: KeyAction = "unchanged";
+  if (result.totp?.source === source) action = "active";
+  else if (backup?.selected) action = "backup";
   return { action, backup, blocked, activeReason, backupReason };
 }
 
@@ -125,6 +140,9 @@ export function VerifyTotp({ source, result, skipped, onTotp }: Pick<KeyHandlers
   const { action, backup, blocked, activeReason, backupReason } = totpOptions(source, result);
   const copying = totp?.source.totp === "copy";
   const matches = source.totp === "identical";
+  let reuse: PasskeyOption["reusedBackup"];
+  if (backup?.existing) reuse = "existing";
+  else if (backup?.shared) reuse = "shared";
 
   function hint() {
     if (!source.totp || matches) return null;
@@ -157,7 +175,7 @@ export function VerifyTotp({ source, result, skipped, onTotp }: Pick<KeyHandlers
           {source.totp ? (
             <KeySelect kind="TOTP" label={source.entry.displayName} action={action}
               destination={plan.main.displayName} activeReason={activeReason} backupReason={backupReason}
-              reuse={backup?.existing ? "existing" : backup?.shared ? "shared" : undefined}
+              reuse={reuse}
               onChange={value => onTotp(source, value, !!backup?.existing)}>
               <MatchedValue match={matches}>{source.entry.totpLabel}</MatchedValue>
             </KeySelect>
@@ -240,22 +258,31 @@ export function VerifyPasskeys({ source, result, keys, onPasskeys }: Pick<KeyHan
       </>
     );
   }
+
+  function signInPasskeys() {
+    if (kept.length > 0) {
+      return (
+        <div>
+          {kept.map((_, i) => <div key={i}>{passkeyValue(main, i)}</div>)}
+          <p className="text-xs text-muted-foreground">Kept for sign-in</p>
+        </div>
+      );
+    }
+    if (!active) return <div>No sign-in passkey</div>;
+    return (
+      <div>
+        <span className="font-medium text-primary">Passkey {active.number} for sign-in</span>
+        <p className="text-xs">From {active.source.entry.displayName}</p>
+      </div>
+    );
+  }
+
   return (
     <>
       <tr>
         <th scope="row">Passkey</th>
         <td className="space-y-2">
-          {kept.length > 0 ? (
-            <div>
-              {kept.map((_, i) => <div key={i}>{passkeyValue(main, i)}</div>)}
-              <p className="text-xs text-muted-foreground">Kept for sign-in</p>
-            </div>
-          ) : active ? (
-            <div>
-              <span className="font-medium text-primary">Passkey {active.number} for sign-in</span>
-              <p className="text-xs">From {active.source.entry.displayName}</p>
-            </div>
-          ) : <div>No sign-in passkey</div>}
+          {signInPasskeys()}
           {keys.length > 0 && keys.every(key => key.action === "unchanged") && (
             <p className="text-xs text-muted-foreground">No passkeys copied from {name}.</p>
           )}

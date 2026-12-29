@@ -11,7 +11,10 @@ import {
 } from "@/components/ui/dialog";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
-import { prepareAutomaticJoin, withdrawArchiveApproval, type DuplicateAction, type JoinResult, type PasskeyChoice, type TotpChoice } from "@/lib/vault/applyJoin";
+import {
+  prepareAutomaticJoin, withdrawArchiveApproval,
+  type DuplicateAction, type JoinResult, type PasskeyChoice, type TotpChoice,
+} from "@/lib/vault/applyJoin";
 import { selectedLoginGroup, type DuplicateEntry, type DuplicateGroup } from "@/lib/vault/findDuplicates";
 import { summarizeJoin } from "@/lib/vault/joinSummary";
 import { compactLoginName, countVaultItems, describeItemChange } from "@/lib/vault/vaultState";
@@ -42,7 +45,9 @@ function revisionWarning(main: DuplicateEntry | undefined, latest: Set<number>) 
 function StepHeader({ step }: { step: Step }) {
   const title = titles[step];
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, [title]);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [title]);
 
   return (
     <DialogHeader className="shrink-0 flex-row items-center justify-between border-b py-5 pr-14 pl-6">
@@ -100,6 +105,11 @@ function JoinFlow({ group, vault, close }: {
     }
   }, [current, vault, currentCounts, group, main, selections, verified, excludedUrls, selecting, action, totpChoice,
     backupSources, passkeys, excludedFields, archiveApprovals]);
+
+  function selectedAction(entry: DuplicateEntry): LoginAction {
+    if (entry === main) return "Keep";
+    return selections.has(entry) ? "Join" : "Ignore";
+  }
 
   function choose(entry: DuplicateEntry, action: LoginAction) {
     if (action === "Keep") setMain(entry);
@@ -176,8 +186,10 @@ function JoinFlow({ group, vault, close }: {
   }
 
   function apply() {
-    if (!confirming || !hasChanges || !current || !result || !summary ||
-        decryptedVault !== result.expectedVault || (result.removed.length && removalReview !== result)) return;
+    if (!confirming || !hasChanges || !result || !summary) return;
+    if (!current || decryptedVault !== result.expectedVault) return;
+    if (result.removed.length > 0 && removalReview !== result) return;
+
     applyVaultChanges(result, summary);
     close();
   }
@@ -273,7 +285,7 @@ function JoinFlow({ group, vault, close }: {
             </p>
             {group.entries.map(entry => (
               <SelectLogin key={entry.index} entry={entry} latest={isLatest(entry)} showUsername={!group.username}
-                action={entry === main ? "Keep" : selections.has(entry) ? "Join" : "Ignore"}
+                action={selectedAction(entry)}
                 warning={entry === main ? keptWarning : undefined} source={selectedSources?.get(entry)}
                 choose={action => choose(entry, action)} />
             ))}

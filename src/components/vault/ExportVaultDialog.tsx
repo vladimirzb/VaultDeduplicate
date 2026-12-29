@@ -138,13 +138,14 @@ export default function ExportVaultDialog() {
 
   const validPassword = isValidExportPassword(password);
   const passwordsMatch = password === confirmation;
+  const exportComplete = exportedCount !== null;
 
   const canExport =
     decryptedVault !== null &&
     validPassword &&
     passwordsMatch &&
     !busy &&
-    exportedCount === null;
+    !exportComplete;
 
   // Clear credentials and export messages.
   function reset() {
@@ -219,7 +220,7 @@ export default function ExportVaultDialog() {
         className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
         showCloseButton={!busy}
       >
-        <ExportHeader complete={exportedCount !== null} />
+        <ExportHeader complete={exportComplete} />
 
         {limitWarnings.length > 0 && (
           <div role="alert" className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
@@ -231,7 +232,7 @@ export default function ExportVaultDialog() {
           </div>
         )}
 
-        {exportedCount !== null ? (
+        {exportComplete ? (
           <>
             {/* Successful export */}
             <div

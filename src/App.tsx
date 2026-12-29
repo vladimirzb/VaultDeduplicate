@@ -22,17 +22,20 @@ const demos = [
 ];
 
 function ImportHeading({ file }: { file: { isDemo: boolean } | null }) {
+  let title = "Open a Bitwarden vault";
+  let instructions = "Find duplicate logins and merge them into a new encrypted copy.";
+  if (file?.isDemo) {
+    title = "Unlock the demo vault";
+    instructions = "Choose a sample vault. The demo password is already filled in.";
+  } else if (file) {
+    title = "Unlock your export";
+    instructions = "Use the password you chose when exporting this file.";
+  }
+
   return (
     <>
-      <h1 className="text-[1.75rem] font-semibold tracking-tight">
-        {file?.isDemo ? "Unlock the demo vault" : file ? "Unlock your export" : "Open a Bitwarden vault"}
-      </h1>
-      <p className="mt-1.5 mb-6 text-sm leading-relaxed text-muted-foreground">
-        {!file ? "Find duplicate logins and merge them into a new encrypted copy."
-          : file.isDemo
-            ? "Choose a sample vault. The demo password is already filled in."
-            : "Use the password you chose when exporting this file."}
-      </p>
+      <h1 className="text-[1.75rem] font-semibold tracking-tight">{title}</h1>
+      <p className="mt-1.5 mb-6 text-sm leading-relaxed text-muted-foreground">{instructions}</p>
     </>
   );
 }
@@ -146,7 +149,10 @@ function ImportVault() {
                 event.target.value = "";
               }} />
             <div className="drop-zone" data-dragging={dragging}
-              onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+              onDragOver={event => {
+                event.preventDefault();
+                setDragging(true);
+              }}
               onDragLeave={() => setDragging(false)}
               onDrop={(event) => {
                 event.preventDefault();

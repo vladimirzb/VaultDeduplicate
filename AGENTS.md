@@ -9,6 +9,14 @@ Vault Deduplicate is an Electron, React and TypeScript desktop app for reviewing
 - Prefer simple code, descriptive names and existing dependencies. Add abstractions or dependencies only when they solve a concrete problem.
 - Use comments to explain decisions that would be hard to infer from the code.
 
+## Readability
+
+- Use names that make each value’s role clear, such as `keptLogin`, `sourceLogin` and `approvedAction`.
+- Return early for invalid or missing input. Drop the `else` after a return. When both branches matter, put the positive case first. Keep ternaries simple and never nest them.
+- Name decisions before rendering JSX. Keep display labels and warnings near the choices they describe. Format sensitive values only after checking visibility.
+- Keep related logic together. Split functions when they handle different jobs. Avoid adding helpers or moving code solely to meet a line limit.
+- Run `npm run lint` from the repository root after editing application code. Fix warnings at the source and keep the existing complexity, depth and file limits. Leave `src/components/ui/` out of readability refactors.
+
 ## Security and privacy
 
 - Keep the Electron sandbox and context isolation enabled. Keep Node integration disabled in the renderer.

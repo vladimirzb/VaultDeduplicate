@@ -87,8 +87,10 @@ function compareAccess(main: VaultItem, source: VaultItem) {
 function compareDetails(main: VaultItem, source: VaultItem) {
   const notesDiffer = areDifferent(main.notes, source.notes);
   const fieldsDiffer = recordIdentity(main.fields ?? []) !== recordIdentity(source.fields ?? []);
-  const detailDifference = notesDiffer && fieldsDiffer ? "Notes and custom fields differ"
-    : notesDiffer ? "Notes differ" : fieldsDiffer ? "Custom fields differ" : undefined;
+  let detailDifference: string | undefined;
+  if (notesDiffer && fieldsDiffer) detailDifference = "Notes and custom fields differ";
+  else if (notesDiffer) detailDifference = "Notes differ";
+  else if (fieldsDiffer) detailDifference = "Custom fields differ";
   const differingFields = fieldsDiffer ? source.fields?.length ?? 0 : 0;
   const information: string[] = [];
   if (areDifferent(main.folderId, source.folderId)) information.push("Different folder");

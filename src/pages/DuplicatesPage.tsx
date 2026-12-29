@@ -41,13 +41,17 @@ function ScanStatus({ groups, visible, search, retry, edited, clearSearch }: {
     </div>
   );
   const searching = search.trim().length > 0;
-  if (!visible.length) return (
-    <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
-      <p role="status">{searching ? "No matching duplicate groups."
-        : edited ? "All detected groups are hidden." : "No potential duplicates found."}</p>
-      {searching && <Button variant="outline" size="sm" onClick={clearSearch}>Clear search</Button>}
-    </div>
-  );
+  if (!visible.length) {
+    let message = "No potential duplicates found.";
+    if (searching) message = "No matching duplicate groups.";
+    else if (edited) message = "All detected groups are hidden.";
+    return (
+      <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
+        <p role="status">{message}</p>
+        {searching && <Button variant="outline" size="sm" onClick={clearSearch}>Clear search</Button>}
+      </div>
+    );
+  }
   if (!searching) return null;
   const { related, protectedCount } = countLogins(visible);
   return (
@@ -84,8 +88,9 @@ export default function DuplicatesPage({ groups, mode, changeMode, active, retry
     const matches = groups.filter(group => group.entries.some(entry => matchesSearch(entry.item, search, entry.displayName)));
     return matches.sort((a, b) => {
       const bySize = a.entries.length - b.entries.length;
-      const order = sort === "desc" ? -bySize : sort === "asc" ? bySize : 0;
-      return order || a.entries[0].item.name.localeCompare(b.entries[0].item.name);
+      if (bySize && sort === "desc") return -bySize;
+      if (bySize && sort === "asc") return bySize;
+      return a.entries[0].item.name.localeCompare(b.entries[0].item.name);
     });
   }, [groups, search, sort]);
   const count = visibleGroups.length;
@@ -156,7 +161,10 @@ export default function DuplicatesPage({ groups, mode, changeMode, active, retry
         differences={differences} onEdit={setEditing} />
       {editing && groups?.includes(editing) && (
         <EditGroupDialog group={editing} onClose={() => setEditing(undefined)}
-          onSave={indexes => { editGroup(editing, indexes); setEditing(undefined); }} />
+          onSave={indexes => {
+            editGroup(editing, indexes);
+            setEditing(undefined);
+          }} />
       )}
     </section>
   );

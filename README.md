@@ -515,6 +515,7 @@ npm run dev
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Build and open the desktop app. |
+| `npm run lint` | Check application code with ESLint and fail on warnings. |
 | `npm run build` | Check types and build the interface and desktop bridge in `dist/` without launching Electron. |
 | `npm test` | Run the tests, including encrypted files generated with the Bitwarden SDK using PBKDF2 and Argon2id. |
 | `npm run test:ui` | After building, check the demo join, encrypted save and reopen, Undo and a large synthetic vault in Electron. |

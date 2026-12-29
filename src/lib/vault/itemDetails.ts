@@ -37,14 +37,19 @@ export function customFieldRows(main: VaultItem, source: VaultItem, comparisons?
   return rows;
 }
 
+function linkedFieldName(id: unknown) {
+  if (id === 100) return "Username";
+  if (id === 101) return "Password";
+  return `ID ${id}`;
+}
+
 export function customFieldValues(item: VaultItem): CellValue[] {
   return (item.fields ?? []).map((field, i) => {
     const type = backupLabel(field) ?? fieldTypes[field.type ?? -1] ?? "Unknown";
-    const link = field.linkedId;
-    const target = link === 100 ? "Username" : link === 101 ? "Password" : `ID ${link}`;
+    const link = field.linkedId != null && `Linked to ${linkedFieldName(field.linkedId)}`;
     const named = field.name?.trim();
     const label = `${named ? "Field" : "Unnamed field"} ${i + 1} · ${type}`;
-    const detail = [named && field.name, field.value, link != null && `Linked to ${target}`].filter(Boolean).join(" · ");
+    const detail = [named && field.name, field.value, link].filter(Boolean).join(" · ");
     return { label, id: detail ? `field-${i}` : undefined, detail };
   });
 }

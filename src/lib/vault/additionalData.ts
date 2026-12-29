@@ -14,7 +14,10 @@ function extraFields(record: Record<string, unknown>, known: Set<string>) {
 
 export function additionalData(item: VaultItem) {
   // Property order is incidental. Preserve the order of arrays inside each field.
-  const byName = ([a]: [string, unknown], [b]: [string, unknown]) => a < b ? -1 : a > b ? 1 : 0;
+  function byName([a]: [string, unknown], [b]: [string, unknown]) {
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
+  }
   const fields = extraFields(item, itemFields).sort(byName);
   const login = extraFields(item.login ?? {}, loginFields).sort(byName);
   return fields.length || login.length ? { fields, login } : null;

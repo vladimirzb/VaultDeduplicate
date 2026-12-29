@@ -19,14 +19,23 @@ export function OpenInBitwardenButton({ itemId }: { itemId: string | null | unde
 
 function credentialLabels(item: VaultItem, showTotp = true, showPasskey = true) {
   const status = getTotpStatus(item.login?.totp);
-  const totp = status === "invalid" ? "Invalid TOTP" : showTotp && status === "configured" && "TOTP";
-  const passkeys = item.login?.fido2Credentials?.length ?? 0;
-  const passkey = showPasskey && passkeys > 0 && (passkeys > 1 ? `${passkeys} passkeys` : "Passkey");
+  let totp;
+  if (status === "invalid") totp = "Invalid TOTP";
+  else if (showTotp && status === "configured") totp = "TOTP";
+
+  const passkeyCount = item.login?.fido2Credentials?.length ?? 0;
+  let passkey;
+  if (showPasskey && passkeyCount > 0) {
+    passkey = passkeyCount === 1 ? "Passkey" : `${passkeyCount} passkeys`;
+  }
   return { totp, passkey };
 }
 
 export function LoginIndicators({ item, latest, showTotp, showPasskey }: {
-  item: VaultItem; latest?: boolean; showTotp?: boolean; showPasskey?: boolean;
+  item: VaultItem;
+  latest?: boolean;
+  showTotp?: boolean;
+  showPasskey?: boolean;
 }) {
   const { totp, passkey } = credentialLabels(item, showTotp, showPasskey);
   const fields = item.fields?.length ?? 0;

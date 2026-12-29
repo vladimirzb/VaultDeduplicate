@@ -179,15 +179,21 @@ function VaultHeader({ goBack, tab }: Props & { tab: Tab }) {
     if (confirmation === "back") goBack();
   }
 
+  let changeSummary = "";
+  if (hasChanges) {
+    const status = hasUnexportedChanges ? "Unexported changes" : "Exported";
+    changeSummary = `${status} · ${describeItemChange(originalCounts, currentCounts)}`;
+  } else if (hasUnexportedChanges) {
+    changeSummary = "Original vault restored · Different from your last export";
+  }
+
   return (
     <>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{isDemo ? "Demo vault" : "Bitwarden vault"}</h1>
           <p className="whitespace-pre-line text-sm text-muted-foreground not-empty:mt-1" role="status">
-            {hasChanges
-              ? `${hasUnexportedChanges ? "Unexported changes" : "Exported"} · ${describeItemChange(originalCounts, currentCounts)}`
-              : hasUnexportedChanges && "Original vault restored · Different from your last export"}
+            {changeSummary}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

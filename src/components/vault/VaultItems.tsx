@@ -66,6 +66,15 @@ function VaultTableHeader({ archivedOnly, showActions }: { archivedOnly: boolean
   );
 }
 
+function ItemStatus({ item }: { item: VaultItem }) {
+  if (!isArchivedItem(item)) return item.deletedDate ? "In trash" : "Active";
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+      <Archive aria-hidden="true" className="size-3.5" /> Archived
+    </span>
+  );
+}
+
 function EmptyItems({ archivedOnly, search, clear }: {
   archivedOnly: boolean; search: string; clear: () => void;
 }) {
@@ -103,7 +112,9 @@ export default function VaultItems({ vault, tab }: { vault: DecryptedVault; tab:
     const container = table?.parentElement;
     if (!container || !tab) return;
     container.scrollLeft = tableScrollLeft.current[tab];
-    return () => { tableScrollLeft.current[tab] = container.scrollLeft; };
+    return () => {
+      tableScrollLeft.current[tab] = container.scrollLeft;
+    };
   }, [tab]);
 
   const filteredItems = useMemo(() => {
@@ -116,7 +127,12 @@ export default function VaultItems({ vault, tab }: { vault: DecryptedVault; tab:
       if (!matchesSearch(item, search, name)) continue;
       rows.push({ item, index, position, name, archivedAt: archivedOnly ? parseItemDate(item.archivedDate)! : "" });
     }
-    if (archivedOnly) rows.sort((a, b) => a.archivedAt < b.archivedAt ? 1 : a.archivedAt > b.archivedAt ? -1 : 0);
+    if (archivedOnly) {
+      rows.sort((a, b) => {
+        if (a.archivedAt === b.archivedAt) return 0;
+        return a.archivedAt > b.archivedAt ? -1 : 1;
+      });
+    }
     return rows;
   }, [tab, archivedOnly, vault, originals, search]);
 
@@ -147,11 +163,7 @@ export default function VaultItems({ vault, tab }: { vault: DecryptedVault; tab:
         </TableCell>
         {!archivedOnly && (
           <TableCell className="text-muted-foreground">
-            {isArchivedItem(item) ? (
-              <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
-                <Archive aria-hidden="true" className="size-3.5" /> Archived
-              </span>
-            ) : item.deletedDate ? "In trash" : "Active"}
+            <ItemStatus item={item} />
           </TableCell>
         )}
         <TableCell className="text-muted-foreground">{getItemType(item.type)}</TableCell>
