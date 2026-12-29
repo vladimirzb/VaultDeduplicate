@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronRight, FileInput } from "lucide-react";
-import JoinDiagram from "@/components/JoinDiagram";
+import JoinDiagram from "@/components/join/diagram/JoinDiagram";
 import { Button } from "@/components/ui/button";
 import { useJsonImported } from "@/context/jsonImportedContext";
 

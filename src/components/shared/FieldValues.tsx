@@ -2,7 +2,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { useReveal } from "@/components/useReveal";
+import type { useReveal } from "./useReveal";
 import type { CellValue } from "@/lib/vault/compareLogins";
 
 export function RevealButton({ id, description, reveal }: {

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Eye, EyeOff, FileLock2, FolderOpen, Loader2, LockKeyhole, X } from "lucide-react";
-import { useReveal } from "@/components/useReveal";
+import { useReveal } from "@/components/shared/useReveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

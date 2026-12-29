@@ -1,11 +1,11 @@
 import { useMemo, useRef } from "react";
 import { Braces } from "lucide-react";
-import FieldValues from "@/components/FieldValues";
-import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
-import RevealAllButton from "@/components/RevealAllButton";
+import FieldValues from "@/components/shared/FieldValues";
+import { LoginIndicators, OpenInBitwardenButton } from "@/components/shared/LoginDetails";
+import RevealAllButton from "@/components/shared/RevealAllButton";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useReveal } from "@/components/useReveal";
+import { useReveal } from "@/components/shared/useReveal";
 import { parseItemDate, type VaultItem } from "@/lib/openInBitwarden";
 import { itemDetails } from "@/lib/vault/itemDetails";
 import { formatItemDate } from "@/lib/vault/joinDuplicates";

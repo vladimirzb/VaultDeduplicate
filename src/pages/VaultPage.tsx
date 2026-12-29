@@ -8,15 +8,15 @@ import {
 import type { DecryptedVault } from "@/lib/openInBitwarden";
 import { describeItemChange } from "@/lib/vault/vaultState";
 import ProgressPage from "@/pages/ProgressPage";
-import VaultItems from "@/components/VaultItems";
+import VaultItems from "@/components/vault/VaultItems";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose,
 } from "@/components/ui/dialog";
-import VaultJsonDialog from "@/components/dialogs/VaultJsonDialog";
-import ExportVaultDialog from "@/components/dialogs/ExportVaultDialog";
+import VaultJsonDialog from "@/components/vault/VaultJsonDialog";
+import ExportVaultDialog from "@/components/vault/ExportVaultDialog";
 
 const DuplicatesPage = lazy(() => import("@/pages/DuplicatesPage"));
 

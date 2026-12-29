@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { LoginIcons } from "./LoginDetails";
+import { LoginIcons } from "@/components/shared/LoginDetails";
 import JoinFieldDetails from "./JoinFieldDetails";
 import { Button } from "@/components/ui/button";
 import type { JoinSummary } from "@/lib/vault/joinSummary";

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
-import { LoginIndicators } from "@/components/LoginDetails";
-import { PageControls, pageRange } from "@/components/PageControls";
+import { LoginIndicators } from "@/components/shared/LoginDetails";
+import { PageControls, pageRange } from "@/components/shared/PageControls";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";

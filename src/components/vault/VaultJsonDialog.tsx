@@ -13,8 +13,8 @@ import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
 import { buildJsonView, type ItemChanges, type JsonLine } from "@/lib/vault/jsonView";
 
-import RevealAllButton from "@/components/RevealAllButton";
-import { useReveal } from "@/components/useReveal";
+import RevealAllButton from "@/components/shared/RevealAllButton";
+import { useReveal } from "@/components/shared/useReveal";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 

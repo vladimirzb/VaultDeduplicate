@@ -116,7 +116,12 @@ To follow a request, select **Try the demo vault** and then **Unlock vault**.
 | [src/context](../src/context) | Editing session, undo and reset |
 | [src/lib/vault/vaultState.ts](../src/lib/vault/vaultState.ts) | Tracks the last successful export and checks for unsaved changes |
 | [src/lib/vault](../src/lib/vault) | Duplicate detection, URL matching, join plans, search and synthetic demo data |
-| [src/pages](../src/pages) and [src/components/dialogs](../src/components/dialogs) | Item review, comparison, joins and export |
+| [src/pages](../src/pages) | Page navigation, search, filters and progress |
+| [components/vault](../src/components/vault) | Item list, item details, JSON and export dialogs |
+| [components/duplicates](../src/components/duplicates) | Duplicate groups, side-by-side comparisons and group editing |
+| [components/join](../src/components/join) | Login selection, transfer choices, warnings and confirmation |
+| [join/diagram](../src/components/join/diagram) | Preview and history diagrams, field details and Mermaid rendering |
+| [components/shared](../src/components/shared) | Login indicators, field values, masking controls and pagination |
 | [.github/workflows/release.yml](../.github/workflows/release.yml) | GitHub Actions triggers, build jobs and draft release checks |
 | [.github/ci/package.mjs](../.github/ci/package.mjs) | Signing options and installer checks for manual and tagged builds |
 | [.github/ci/collect-dependencies.mjs](../.github/ci/collect-dependencies.mjs) | Frontend package sources and the release dependency inventory |
@@ -124,7 +129,7 @@ To follow a request, select **Try the demo vault** and then **Unlock vault**.
 
 ### Code dependencies
 
-Arrows point from a source file to a runtime dependency. **All items** and **Archived** share a table in [VaultItems.tsx](../src/components/VaultItems.tsx) and keep separate searches and page positions. A join, Undo or Reset clears the selection because the item indexes can change. Each search filters the whole list before the table renders up to 200 rows. Opening an item reuses the visible rows. Both views and **Duplicates** use `searchVault.ts` for filtering. `VaultJsonDialog.tsx` reads pages from [jsonView.ts](../src/lib/vault/jsonView.ts), which uses jsdiff's `diffArrays()` on the lines of changed records. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
+Arrows point from a source file to a runtime dependency. **All items** and **Archived** share a table in [VaultItems.tsx](../src/components/vault/VaultItems.tsx) and keep separate searches and page positions. A join, Undo or Reset clears the selection because the item indexes can change. Each search filters the whole list before the table renders up to 200 rows. Opening an item reuses the visible rows. Both views and **Duplicates** use `searchVault.ts` for filtering. `VaultJsonDialog.tsx` reads pages from [jsonView.ts](../src/lib/vault/jsonView.ts), which uses jsdiff's `diffArrays()` on the lines of changed records. Pages and dialogs read from `jsonImportedContext.tsx`, where the join dialog also submits new vault snapshots.
 
 ```mermaid
 flowchart TB
@@ -148,7 +153,7 @@ flowchart TB
         Vault --> Items["VaultItems.tsx<br/>All items and archive"]
         Items -->|Join selected| Join
         Vault --> Progress & Compare & Export
-        Dup --> Join
+        Dup --> Groups["DuplicateGroups.tsx<br/>Login comparison"] --> Join
         Dup --> Editor["EditGroupDialog.tsx<br/>Group membership"]
         Join --> Logins["JoinLogins.tsx<br/>Login selection"]
         Logins --> Verify["VerifyLogin.tsx<br/>Compare logins"]
@@ -214,7 +219,7 @@ Exact matches take priority. For example, 500 logins with the same username and 
 
 **Why grouped?** lists the login names and the hostname, domain or shared text for each retained link. Rebuild the links when switching modes. Filtering completed groups could discard two exact pairs linked by a single fuzzy match. Switching modes asks for confirmation when the current scan has edited or hidden groups.
 
-**Duplicates** filters and sorts the full set before showing up to 200 groups per page. Search, sort and mode changes return to the first page. All three searchable views share [page controls](../src/components/PageControls.tsx) and reserve item numbers case-insensitively so a pasted label identifies one item.
+**Duplicates** filters and sorts the full set before showing up to 200 groups per page. Search, sort and mode changes return to the first page. All three searchable views share [page controls](../src/components/shared/PageControls.tsx) and reserve item numbers case-insensitively so a pasted label identifies one item.
 
 **Edit group** lists current members first and searches all active logins. Each edit belongs to the current scan. `selectedLoginGroup()` rebuilds the comparison and join inputs from the checked indexes. The original group ID stays stable even if the first login changes. Groups can overlap, so search totals count distinct login indexes. Fewer than two checked logins hides the suggestion. **Restore detected groups** returns to the scanner’s results. Editing a group leaves vault data and join history untouched.
 
@@ -258,15 +263,15 @@ TOTP numbers follow the full duplicate group before any source is ignored. For a
 
 Number passkeys once per join, starting with the kept login and continuing through all sources in plan order. Compare all properties recursively, ignoring object property order while preserving array order and values. Use this comparison for passkey numbers, set comparisons and backup reuse. Preserve the original record in the export. Records missing a credential ID, site or key value always get separate numbers. Keep choices and reveals independent by login and position even when two records share a number.
 
-[JoinPreview](../src/components/JoinPreview.tsx) shows all sources in a continuous scroll. Each group of up to four repeats the kept login so arrowheads stay separate and the destination stays close to its sources. Solid arrows show copies. Dashed arrows on the opposite side lead to a list of originals marked for archiving or removal. A source with no transfers can still appear on that list.
+[JoinPreview](../src/components/join/diagram/JoinPreview.tsx) shows all sources in a continuous scroll. Each group of up to four repeats the kept login so arrowheads stay separate and the destination stays close to its sources. Solid arrows show copies. Dashed arrows on the opposite side lead to a list of originals marked for archiving or removal. A source with no transfers can still appear on that list.
 
-The preview sends only generated IDs, card dimensions and connections to the bundled [Mermaid renderer](../src/components/renderJoinDiagram.ts). Each group follows [Mermaid’s React integration](https://mermaid.js.org/config/usage.html). It mounts one diagram, calls `update` when choices or measurements change, and calls `destroy` on unmount. React [measures the cards before paint](https://react.dev/reference/react/useLayoutEffect) and keeps their names, controls, warnings and transfer labels in reading order.
+The preview sends only generated IDs, card dimensions and connections to the bundled [Mermaid renderer](../src/components/join/diagram/renderJoinDiagram.ts). Each group follows [Mermaid’s React integration](https://mermaid.js.org/config/usage.html). It mounts one diagram, calls `update` when choices or measurements change, and calls `destroy` on unmount. React [measures the cards before paint](https://react.dev/reference/react/useLayoutEffect) and keeps their names, controls, warnings and transfer labels in reading order.
 
 Mermaid’s [extension hooks](https://mermaid.js.org/community/plugin-makers-guide.html) reserve space for the cards with `label.box`, reverse routes to the left-hand destination in `postLayout`, and position the cards and labels in `afterMount`. Invisible links preserve source order and reserve the destination column before the first approval so the controls stay in place. In narrow windows, transfer labels move inside each source card. Below 28 rem of available width or if rendering fails, the cards stack with all controls and warnings intact.
 
 Each protected source that qualifies for archiving or removal starts on **Keep active**. Its own **Archive** or **Remove** button approves that source independently. The destination lists count the originals in each group, and the footer covers the entire join. **Review removal** opens a separate confirmation before a join can exclude any login from the export.
 
-[JoinDiagram](../src/components/JoinDiagram.tsx) uses the same Mermaid renderer for **Progress**. Each page shows up to four sources from the selected join. Dashed arrows show which of those logins were archived or removed. Removal details separate lost source metadata from matching data already on the kept login. Different notes, custom fields or password histories block removal.
+[JoinDiagram](../src/components/join/diagram/JoinDiagram.tsx) uses the same Mermaid renderer for **Progress**. Each page shows up to four sources from the selected join. Dashed arrows show which of those logins were archived or removed. Removal details separate lost source metadata from matching data already on the kept login. Different notes, custom fields or password histories block removal.
 
 The group assigns item numbers before pagination so shortened names stay distinct. Only generated identifiers, numbers and fixed labels enter Mermaid syntax. After layout, the renderer inserts login names as plain text and places Lucide icons beside transfer labels. The accessible description includes full labels. The history diagram omits URL values, usernames, field values and credentials. If rendering fails, **Progress** shows the source names, outcomes and transfers as text.
 
@@ -371,9 +376,9 @@ Original and working snapshots initially share an object reference. Joins create
 
 Ambiguous item identities are not guessed. The diff is computed before masking values, so hidden changes remain detectable. Item names and property names are visible by default. Original and modified line numbers stay global. Switching pages or toggling **Only changes** clears revealed values.
 
-[`useReveal`](../src/components/useReveal.ts) tracks visible fields by identifier. Each item dialog, expanded duplicate group and JSON page has its own reveal selection. **Reveal all** applies only to that selection's view. Select a value again to hide it, or press **Escape** to hide all revealed values. The app also masks them when the window loses focus or the page becomes hidden.
+[`useReveal`](../src/components/shared/useReveal.ts) tracks visible fields by identifier. Each item dialog, expanded duplicate group and JSON page has its own reveal selection. **Reveal all** applies only to that selection's view. Select a value again to hide it, or press **Escape** to hide all revealed values. The app also masks them when the window loses focus or the page becomes hidden.
 
-**All items** and **Archived** open a single [read-only dialog](../src/components/dialogs/ItemDetailsDialog.tsx) for the selected working item. [Item details](../src/lib/vault/itemDetails.ts) gives each credential and key backup an independent reveal control. **Reveal all** includes those values in this dialog. **Reveal JSON** replaces the field list with the selected item's complete JSON, rendered as plain text. Both views use the same masking controls. Hiding the JSON returns to masked fields. The group comparison continues to withhold keys and generated backup values.
+**All items** and **Archived** open a single [read-only dialog](../src/components/vault/ItemDetailsDialog.tsx) for the selected working item. [Item details](../src/lib/vault/itemDetails.ts) gives each credential and key backup an independent reveal control. **Reveal all** includes those values in this dialog. **Reveal JSON** replaces the field list with the selected item's complete JSON, rendered as plain text. Both views use the same masking controls. Hiding the JSON returns to masked fields. The group comparison continues to withhold keys and generated backup values.
 
 ## Import and export
 

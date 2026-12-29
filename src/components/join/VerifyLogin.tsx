@@ -1,22 +1,20 @@
 import { useId, useMemo } from "react";
 import { Check, FileText } from "lucide-react";
-import { CompareUrls, type UrlApproval } from "@/components/JoinUrls";
-import FieldValues from "@/components/FieldValues";
-import Warnings from "@/components/JoinWarnings";
-import { LoginIcons, OpenInBitwardenButton } from "@/components/LoginDetails";
+import { CompareUrls, type UrlApproval } from "./JoinUrls";
+import FieldValues from "@/components/shared/FieldValues";
+import Warnings from "./JoinWarnings";
+import { LoginIcons, OpenInBitwardenButton } from "@/components/shared/LoginDetails";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MatchCheck, MatchedValue, VerifyPasskeys, VerifyTotp, type KeyHandlers } from "@/components/VerifyKeys";
-import { useReveal } from "@/components/useReveal";
+import { MatchCheck, MatchedValue, VerifyPasskeys, VerifyTotp, type KeyHandlers } from "./VerifyKeys";
+import { useReveal } from "@/components/shared/useReveal";
 import { parseItemDate } from "@/lib/openInBitwarden";
 import { getFieldKey, skippedFieldsLabel, type JoinResult } from "@/lib/vault/applyJoin";
 import type { DuplicateEntry } from "@/lib/vault/findDuplicates";
 import { customFieldRows, customFieldValues, itemDetails } from "@/lib/vault/itemDetails";
 import { formatItemDate, passkeyWarning, type JoinSource } from "@/lib/vault/joinDuplicates";
 import { summarizeJoin, type JoinSummary } from "@/lib/vault/joinSummary";
-
-export type { KeyAction } from "@/components/VerifyKeys";
 
 const recommended = (
   <span className="rounded bg-emerald-600/10 px-1.5 py-0.5 text-xs font-medium text-emerald-800! dark:text-emerald-300!">

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Mounted } from "@mermaid-js/mermaid-base";
 import { Archive, Check, FileText, Link2, ShieldCheck, Trash2, UserCheck } from "lucide-react";
-import { LoginIcons } from "@/components/LoginDetails";
+import { LoginIcons } from "@/components/shared/LoginDetails";
 import JoinFieldDetails from "./JoinFieldDetails";
-import Warnings from "@/components/JoinWarnings";
+import Warnings from "../JoinWarnings";
 import { Button } from "@/components/ui/button";
 import type { JoinResult } from "@/lib/vault/applyJoin";
 import { passkeyWarning, type JoinSource } from "@/lib/vault/joinDuplicates";

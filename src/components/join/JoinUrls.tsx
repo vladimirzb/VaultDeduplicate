@@ -1,10 +1,10 @@
 import { useId, type ReactNode } from "react";
 import { Check, Link2 } from "lucide-react";
-import { RevealButton } from "@/components/FieldValues";
-import Warnings from "@/components/JoinWarnings";
+import { RevealButton } from "@/components/shared/FieldValues";
+import Warnings from "./JoinWarnings";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { useReveal } from "@/components/useReveal";
+import { useReveal } from "@/components/shared/useReveal";
 import type { JoinResult } from "@/lib/vault/applyJoin";
 import { maskUrlCredentials } from "@/lib/vault/urlDisplay";
 import {

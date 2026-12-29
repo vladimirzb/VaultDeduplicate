@@ -1,6 +1,6 @@
 import { Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { useReveal } from "@/components/useReveal";
+import type { useReveal } from "./useReveal";
 
 export default function RevealAllButton({ ids, reveal, paged }: {
   paged?: boolean;

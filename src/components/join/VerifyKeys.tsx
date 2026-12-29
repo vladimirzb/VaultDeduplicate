@@ -1,11 +1,11 @@
 import { useId, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import { RevealButton } from "@/components/FieldValues";
-import Warnings from "@/components/JoinWarnings";
-import { LoginIcons } from "@/components/LoginDetails";
+import { RevealButton } from "@/components/shared/FieldValues";
+import Warnings from "./JoinWarnings";
+import { LoginIcons } from "@/components/shared/LoginDetails";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useReveal } from "@/components/useReveal";
+import { useReveal } from "@/components/shared/useReveal";
 import { parseItemDate } from "@/lib/openInBitwarden";
 import type { JoinResult, PasskeyOption } from "@/lib/vault/applyJoin";
 import type { DuplicateEntry } from "@/lib/vault/findDuplicates";

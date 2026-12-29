@@ -12,10 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SearchInput } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import ItemDetailsDialog from "@/components/dialogs/ItemDetailsDialog";
-import JoinDuplicatesDialog from "@/components/dialogs/JoinDuplicatesDialog";
-import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
-import { PageControls, pageRange } from "@/components/PageControls";
+import ItemDetailsDialog from "./ItemDetailsDialog";
+import JoinDuplicatesDialog from "@/components/join/JoinDuplicatesDialog";
+import { LoginIndicators, OpenInBitwardenButton } from "@/components/shared/LoginDetails";
+import { PageControls, pageRange } from "@/components/shared/PageControls";
 
 const itemTypes: Record<number, string> = {
   1: "Login",

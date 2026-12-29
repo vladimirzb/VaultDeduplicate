@@ -1,8 +1,8 @@
 import { Check, UserCheck } from "lucide-react";
-import VerifyLogin, { EntryDetails, type ReviewProps } from "@/components/VerifyLogin";
-import { UrlText, VerifyUrls } from "@/components/JoinUrls";
-import Warnings from "@/components/JoinWarnings";
-import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
+import VerifyLogin, { EntryDetails, type ReviewProps } from "./VerifyLogin";
+import { UrlText, VerifyUrls } from "./JoinUrls";
+import Warnings from "./JoinWarnings";
+import { LoginIndicators, OpenInBitwardenButton } from "@/components/shared/LoginDetails";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";

@@ -1,8 +1,8 @@
 import { ArrowRight, Link2, LockKeyhole, ShieldCheck } from "lucide-react";
-import { Login } from "@/components/JoinLogins";
-import { SkippedUrls, UrlDetails } from "@/components/JoinUrls";
-import JoinPreview from "@/components/JoinPreview";
-import { OpenInBitwardenButton } from "@/components/LoginDetails";
+import { Login } from "./JoinLogins";
+import { SkippedUrls, UrlDetails } from "./JoinUrls";
+import JoinPreview from "./diagram/JoinPreview";
+import { OpenInBitwardenButton } from "@/components/shared/LoginDetails";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";

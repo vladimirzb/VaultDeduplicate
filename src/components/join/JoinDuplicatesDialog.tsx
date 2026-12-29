@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Merge } from "lucide-react";
 
-import { SelectLogin, VerifyAccess, type LoginAction } from "@/components/JoinLogins";
-import ReviewChanges, { count } from "@/components/JoinReview";
-import type { KeyAction } from "@/components/VerifyLogin";
-import Warnings from "@/components/JoinWarnings";
+import { SelectLogin, VerifyAccess, type LoginAction } from "./JoinLogins";
+import ReviewChanges, { count } from "./JoinReview";
+import type { KeyAction } from "./VerifyKeys";
+import Warnings from "./JoinWarnings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
