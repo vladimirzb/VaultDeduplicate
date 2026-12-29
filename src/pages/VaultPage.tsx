@@ -457,7 +457,7 @@ export default function VaultPage({ goBack }: Props) {
 
             <DialogDescription>
               {confirmation === "reset"
-                ? "All automatic joins will be undone and the original vault will be restored."
+                ? "All joins will be undone and the original vault will be restored."
                 : "Closing the vault will discard your unexported changes."}
             </DialogDescription>
           </DialogHeader>

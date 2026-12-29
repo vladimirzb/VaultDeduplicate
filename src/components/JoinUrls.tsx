@@ -12,11 +12,10 @@ import {
   type JoinPlan, type JoinSource, type JoinUri, type JoinUrl,
 } from "@/lib/vault/joinDuplicates";
 
-export function UrlText({ uri, children, checkboxId, reveal: shared }: {
-  uri: string; children?: ReactNode; checkboxId?: string; reveal?: ReturnType<typeof useReveal>;
+export function UrlText({ uri, children, checkboxId }: {
+  uri: string; children?: ReactNode; checkboxId?: string;
 }) {
-  const local = useReveal();
-  const reveal = shared ?? local;
+  const reveal = useReveal();
   const masked = maskUrlCredentials(uri);
   const address = reveal.visible.has(uri) ? uri : masked ?? uri;
   const details = <><span className="select-text break-all">{address}</span>{children}</>;
@@ -32,16 +31,14 @@ export function UrlText({ uri, children, checkboxId, reveal: shared }: {
   );
 }
 
-export function UrlDetails({ url, showTotp, checkboxId, reveal }: {
-  url: JoinUrl; showTotp?: boolean; checkboxId?: string; reveal?: ReturnType<typeof useReveal>;
+export function UrlDetails({ url, checkboxId }: {
+  url: JoinUrl; checkboxId?: string;
 }) {
   return (
     <div className="min-w-0 font-medium">
-      <UrlText uri={url.uri.trim() ? url.uri : "Empty URL"} checkboxId={checkboxId} reveal={reveal}>
+      <UrlText uri={url.uri.trim() ? url.uri : "Empty URL"} checkboxId={checkboxId}>
         <span className="mt-1 block text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">
-          {url.sharedNumber && `Shared URL ${url.sharedNumber} · `}{getMatchType(url.match)} · {Array.from(url.sources, ({ entry, totp }) =>
-            showTotp && totp ? `${entry.displayName} (TOTP)` : entry.displayName
-          ).join(", ")}
+          {url.sharedNumber && `Shared URL ${url.sharedNumber} · `}{getMatchType(url.match)} · {Array.from(url.sources, ({ entry }) => entry.displayName).join(", ")}
         </span>
       </UrlText>
     </div>
@@ -88,7 +85,7 @@ function Destination({ url, verified, excludedUrls, onVerify, inline, warnings }
               Shared by {url.sources.size} logins · One approval
             </span>}
           </UrlText>
-        ) : <UrlDetails url={url} showTotp checkboxId={checkboxId} />}
+        ) : <UrlDetails url={url} checkboxId={checkboxId} />}
         <Warnings reasons={warnings} />
       </div>
       {!inline && skipped}
@@ -103,8 +100,10 @@ export function VerifyUrls({ plan, ...approval }: UrlApproval & { plan: JoinPlan
     ? urlWarnings(plan.urlsToAdd[0]).filter(reason => plan.urlsToAdd.every(url => url.warnings.includes(reason)))
     : [];
   return (
-    <section aria-label="URLs">
-      <h3><Link2 aria-hidden="true" className="text-primary" /> URLs</h3>
+    <section aria-label="URLs" className="py-5">
+      <h3 className="mb-1 flex items-center gap-2 text-[15px] font-semibold">
+        <Link2 aria-hidden="true" className="size-4 text-primary" /> URLs
+      </h3>
       {plan.urlsToAdd.some(requiresReview) && (
         <p className="text-[13px] leading-5 text-muted-foreground">Check each URL and match rule before allowing autofill.</p>
       )}

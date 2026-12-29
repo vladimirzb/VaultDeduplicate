@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 import { backupLabel, comparisonRows } from "../src/lib/vault/compareLogins.ts";
 import { findDuplicates, selectedLoginGroup } from "../src/lib/vault/findDuplicates.ts";
-import { generateJoinPlan, getUrlKey, prepareManualReview } from "../src/lib/vault/joinDuplicates.ts";
+import { generateJoinPlan, getUrlKey } from "../src/lib/vault/joinDuplicates.ts";
 import { summarizeJoin } from "../src/lib/vault/joinSummary.ts";
 
 function login(name, credentials) {
@@ -31,7 +31,7 @@ test("TOTP labels follow the entire group when the kept login changes or another
   }
 });
 
-test("a shared active TOTP explains field approval and manual review still uses the original empty slot", () => {
+test("a shared active TOTP explains field approval and is recognized on the next join", () => {
   const vault = { items: [
     login("Main"), login("Phone", { totp: "shared" }), login("Laptop", { totp: "shared" }),
   ] };
@@ -41,8 +41,9 @@ test("a shared active TOTP explains field approval and manual review still uses 
   assert.match(fromPhone.customFields.get(fromPhone.plan.sources[1]).blocked, /active TOTP source/);
   const fromLaptop = join(vault, { totp: { sourceIndex: 2 } });
   assert.equal(fromLaptop.newVault.items[0].fields.length, 1);
-  const manual = generateJoinPlan(findDuplicates(fromLaptop.newVault)[0], 0, [{ entryIndex: 1, uriIndexes: [0] }], "manual");
-  assert.equal(manual.main.totpLabel, "None");
+  const next = generateJoinPlan(findDuplicates(fromLaptop.newVault)[0], 0, [{ entryIndex: 1, uriIndexes: [0] }]);
+  assert.equal(next.main.totpLabel, "Key 1");
+  assert.equal(next.sources[0].totp, "identical");
 });
 
 test("a website copied by an earlier join cannot qualify either login for a passkey", () => {
@@ -66,7 +67,7 @@ test("a website copied by an earlier join cannot qualify either login for a pass
   }
 });
 
-test("different reprompt settings require URL approval in both join modes and keep the source active", () => {
+test("different reprompt settings require URL approval and keep the source active", () => {
   const main = login("Main");
   const source = login("Work", { uris: [{ uri: "https://work.example.com", match: 0 }] });
   main.reprompt = 0;
@@ -78,12 +79,9 @@ test("different reprompt settings require URL approval in both join modes and ke
   assert.ok(plan.urlsToAdd[0].warnings.includes("Different password reprompt settings"));
   for (const approved of [false, true]) {
     const verified = new Set(approved ? [getUrlKey(source.login.uris[0])] : []);
-    const auto = prepareAutomaticJoin(vault, group, 0, selected, verified);
-    const manual = prepareManualReview(plan, verified);
-    assert.equal(auto.addedUrls.length, Number(approved));
-    assert.equal(manual.urls.length, Number(approved));
-    assert.equal(manual.candidates.length, 0);
-    assert.ok(auto.newVault.items[1] === source);
+    const result = prepareAutomaticJoin(vault, group, 0, selected, verified);
+    assert.equal(result.addedUrls.length, Number(approved));
+    assert.ok(result.newVault.items[1] === source);
   }
 });
 

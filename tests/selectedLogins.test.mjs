@@ -3,7 +3,7 @@ import test from "node:test";
 import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 import { comparisonRows, countLogins } from "../src/lib/vault/compareLogins.ts";
 import { findDuplicates, selectedLoginGroup } from "../src/lib/vault/findDuplicates.ts";
-import { generateJoinPlan, getUrlKey, prepareManualReview } from "../src/lib/vault/joinDuplicates.ts";
+import { generateJoinPlan, getUrlKey } from "../src/lib/vault/joinDuplicates.ts";
 import { indexOriginalItems, workingCopy } from "../src/lib/vault/vaultState.ts";
 
 const login = (domain, username = "demo") => ({
@@ -38,7 +38,6 @@ test("selected logins bypass detection but a new site still requires approval", 
   assert.equal(group.matches.length, 0);
   assert.ok(prepareAutomaticJoin(vault, group, 0, selected).newVault === vault);
   const plan = generateJoinPlan(group, 0, selected);
-  assert.equal(prepareManualReview(plan, new Set()).urls.length, 0);
   const approved = new Set(plan.urlsToAdd.map(getUrlKey));
   const result = prepareAutomaticJoin(vault, group, 0, selected, approved);
   assert.equal(result.newVault.items[0].login.uris.length, 2);
@@ -64,7 +63,6 @@ test("different or missing usernames keep key and removal restrictions after URL
     assert.equal(result.plan.sources[0].totp, "restricted");
     assert.equal(result.plan.sources[0].passkeys, "restricted");
     assert.ok(result.newVault.items[1] === source);
-    assert.equal(prepareManualReview(generateJoinPlan(group, 0, selected), verified).candidates.length, 0);
   }
 });
 
@@ -78,21 +76,23 @@ test("missing or blank usernames cannot authorize archiving a login without URLs
     const result = prepareAutomaticJoin(vault, group, 0, [{ entryIndex: 1, uriIndexes: [] }]);
     assert.equal(result.plan.sources[0].credentialsMatch, false);
     assert.ok(result.newVault === vault);
-    assert.equal(prepareManualReview(result.plan, new Set()).candidates.length, 0);
   }
 });
 
 test("selection binds current indexes to original labels, even for blank usernames or missing websites", () => {
   const original = { items: [login("demo.net"), login("demo.net", " "), login("example.com", null)] };
-  original.items[2].id = original.items[0].id;
+  original.items[2].id = original.items[0].id.toUpperCase();
   delete original.items[1].login.uris;
   const items = [...original.items];
   items[2] = { ...items[2], notes: "Local change" };
   const current = workingCopy(original, items, new Set([0]));
-  const group = selectedLoginGroup(current, [1, 0], indexOriginalItems(original));
+  const originals = indexOriginalItems(original);
+  assert.equal(originals.byId.get(original.items[0].id), null);
+  assert.equal(originals.byId.get(original.items[1].id), original.items[1]);
+  const group = selectedLoginGroup(current, [1, 0], originals);
   assert.equal(group.username, "");
-  assert.deepEqual(group.entries.map(e => [e.index, e.displayName, e.uniqueId]), [
-    [1, "Sample · Item 3", false], [0, "Sample · Item 2", true],
+  assert.deepEqual(group.entries.map(e => [e.index, e.displayName]), [
+    [1, "Sample · Item 3"], [0, "Sample · Item 2"],
   ]);
   assert.ok(group.entries[0].original === original.items[2]);
   assert.ok(group.entries[0].item === current.items[1]);

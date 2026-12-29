@@ -1,6 +1,6 @@
 # Developer guide
 
-[Back to Vault Deduplicate](../README.md) · [Run and test](#development-and-testing) · [Architecture](#architecture) · [Matching](#duplicate-detection) · [Joins](#manual-and-automatic-joining) · [Security](#security-and-limitations) · [Releases](#releases)
+[Back to Vault Deduplicate](../README.md) · [Run and test](#development-and-testing) · [Architecture](#architecture) · [Matching](#duplicate-detection) · [Joins](#local-joins) · [Security](#security-and-limitations) · [Releases](#releases)
 
 Vault Deduplicate uses Electron, React and TypeScript. Run the built-in demo to explore the review and export flows without using real credentials.
 
@@ -24,7 +24,7 @@ npm run dev
 
 `npm test` checks desktop types and runs the unit tests. CI runs `npm run test:unit` followed by `npm run build` so the desktop type check runs once. On Linux with Bash and `jq`, the [release tests](../tests/release.test.mjs) also exercise the workflow’s shell commands using a simulated GitHub CLI.
 
-After `npm run build`, run `npm run test:ui` in a desktop session. The [Playwright tests](../tests/ui/vault.test.mjs) launch the built interface in sandboxed Electron with temporary profiles. They check the demo join, URL verification, masking, Undo, a manual review after a local join and an encrypted 2,500-item vault. The save tests supply a temporary destination or cancellation in place of the OS picker. They reopen an encrypted export and check that closing the window after canceling a save still warns about unsaved work. Linux CI uses `xvfb-run -a npm run test:ui` for a virtual display.
+After `npm run build`, run `npm run test:ui` in a desktop session. The [Playwright tests](../tests/ui/vault.test.mjs) launch the built interface in sandboxed Electron with temporary profiles. They check the demo join, URL verification, masking, Undo and an encrypted 2,500-item vault. The save tests supply a temporary destination or cancellation in place of the OS picker. They reopen an encrypted export and check that closing the window after canceling a save still warns about unsaved work. Linux CI uses `xvfb-run -a npm run test:ui` for a virtual display.
 
 The main process, encryption worker and unit tests use [Node’s built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping). Use relative paths with explicit `.ts` extensions for runtime imports in desktop code and the vault modules that tests load directly. Run `npm run check:desktop` to check the desktop code, including the bridge, without writing any files.
 
@@ -158,7 +158,7 @@ flowchart TB
         View["VaultPage.tsx<br/>Deferred duplicate scan"]
         JoinUI["JoinDuplicatesDialog.tsx<br/>Join review"]
         Find["findDuplicates.ts<br/>Duplicate detection"]
-        Apply["applyJoin.ts<br/>Automatic preview"]
+        Apply["applyJoin.ts<br/>Join preview"]
         Plan["joinDuplicates.ts<br/>Join planning and URL scope"]
 
         View --> Find
@@ -210,7 +210,7 @@ Exact matches take priority. For example, 500 logins with the same username and 
 
 Give each step one accessible title and a short progress indicator. Keep the chosen login visible and identify same-name entries by their item number. Use a single outcome per source and omit empty categories. Put timestamps, field names and other supporting details in keyboard-accessible disclosures when they do not affect a decision.
 
-In **Verify access**, group automatic key and custom field choices by source login. List all sources beside the selected login’s comparison with the kept login. Stack the list above the comparison in narrow windows. Keep choices when switching sources and mask sensitive values in **Entry details**.
+In **Verify access**, group key and custom field choices by source login. List all sources beside the selected login’s comparison with the kept login. Stack the list above the comparison in narrow windows. Keep choices when switching sources and mask sensitive values in **Entry details**.
 
 Keep TOTP and passkey backups separate from the source’s **Custom fields**. Align the field columns with the login comparison. Show only fields that each login currently owns, pairing matches and conflicts. Give each eligible source field its own checkbox, checked by default. Show **Recommended** in green when all eligible fields are selected. Mark unchecked fields **Skipped** in yellow and show the skipped count in the source list and preview. Keep warnings visible when the field list is collapsed. Reveal the proposed name only with its source field.
 
@@ -220,7 +220,7 @@ In **Compare logins**, show both usernames and give each password and passkey it
 
 Each passkey starts on **Don’t copy**. Distinguish **Copy for sign-in** from backup actions. For both passkeys and TOTP, show the kept login’s name and **(Hidden custom field)** in the menu and the selected value. Identify existing or shared backups before selection. Only selected backups count in the join summary. The source keeps its original keys and stays active unless it qualifies for archiving and the user approves it in the next step.
 
-Show the selected source’s URLs and match rules beside the kept login’s. Each proposed destination has one checkbox shared by its contributing sources. Both the address and the rule label the checkbox. Mask embedded credentials in labels and visible addresses. Require a separate reveal before copying a protected URL in manual mode. Flag skipped URLs in the source list. Keep the separate URL list for URL-only detector matches and manual review. Automatic joins from **All items** always show the side-by-side credential comparison.
+Show the selected source’s URLs and match rules beside the kept login’s. Each proposed destination has one checkbox shared by its contributing sources. Both the address and the rule label the checkbox. Mask embedded credentials in labels and visible addresses. Flag skipped URLs in the source list. Keep the separate URL list for URL-only detector matches. Joins from **All items** always show the side-by-side credential comparison.
 
 Use green text and a check mark for matches. Compare complete URL records including match rules and additional properties. Compare stored TOTP values and complete passkey records. A shared site alone cannot establish that two keys match.
 
@@ -228,19 +228,19 @@ Put shared warnings beside the affected controls and exceptions beside the speci
 
 Keep sensitive values masked. Show which keys become active and which are stored as hidden fields. Keep general guidance about revealing and autofilling backup fields in the README. Keep approval for a key's source separate from the final join confirmation. Show the consequences of archiving, removing, or importing before the user commits. When testing a layout change, check keyboard navigation, zoom, long labels, skipped transfers and changes to an approved plan.
 
-## Manual and automatic joining
+## Local joins
 
-Local joins never change Bitwarden. Manual review uses the main login’s original import position, even if an earlier removal shifted its position in the working copy. A locally edited source stays under review until you undo the change or import a fresh export. Manual archive recommendations require valid, unique item IDs on both logins. Repeated IDs also disable item links across the session. Check the live entries for attachments and later edits.
+Each join uses the current working copy. The original export and live Bitwarden entries stay unchanged. Check the live entries for attachments and later edits.
 
 **Join selected** builds a group directly from two or more active logins in **All items**. The selection spans searches and pages. Its indexes refer to the current working copy and clear whenever that copy changes. `selectedLoginGroup()` validates the indexes and reuses the scanner’s original item bindings without running the worker. Users can select logins with different domains or usernames. A missing, blank or different username blocks key transfers, archiving and removal and requires approval for new URLs.
 
 The dialog has three steps.
 
 1. **Select** shows all logins together in **Choose logins to join**. Logins checked in **All items** or **Edit group** start on **Join**. Untouched detector matches start on **Ignore**. **Review join** requires exactly one **Keep** and at least one **Join**. Choosing a new **Keep** returns the previous one to **Ignore** and preserves all other **Join** choices. URLs and match rules are read-only here.
-2. **Verify** is the only step for choosing which URLs to transfer. `generateJoinPlan()` identifies proposed destinations and warnings. Each proposed URL and match rule pair starts selected unless it requires explicit verification. In manual mode, `prepareManualReview()` filters copyable URLs and archive candidates. In automatic mode, `prepareAutomaticJoin()` accepts an optional active TOTP source, TOTP backups, individual passkey actions and custom field exclusions keyed by source and field index. Clearing a newly selected active TOTP clears dependent TOTP backups. Switching methods clears key choices while preserving custom field exclusions.
-3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The automatic action defaults to **Archive duplicates**. Changing the action or going back to Verify clears source approvals. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL, key and custom field choices.
+2. **Verify** is the only step for choosing which URLs to transfer. `generateJoinPlan()` identifies proposed destinations and warnings. Each proposed URL and match rule pair starts selected unless it requires explicit verification. `prepareAutomaticJoin()` accepts an optional active TOTP source, TOTP backups, individual passkey actions and custom field exclusions keyed by source and field index. Clearing a newly selected active TOTP clears dependent TOTP backups.
+3. **Confirm** shows skipped URLs, the resulting counts and reasons to keep sources active. If the vault already has archived items, the preview separates newly archived items from the total. The action defaults to **Archive duplicates**. Changing the action or going back to Verify clears source approvals. Back preserves **Keep duplicates active** and resets **Remove duplicates from export** to **Archive duplicates**. Returning to Select also clears URL, key and custom field choices.
 
-The automatic preview and **Progress** share [summarizeJoin](../src/lib/vault/joinSummary.ts). It reads the same `JoinResult` as the approval controls and keeps display names, outcomes, counts, generated labels and per-field decisions in source order. Only added URLs receive shared numbers. The total counts distinct additions across the whole join. The planner includes unsupported URL records and conflicting metadata in skipped transfers. History stores per-source skipped URL counts and generated key labels. Repeated identical URL records on one source are counted separately from shared URLs across sources. The join records note order as it appends distinct notes and identifies reused paragraphs.
+The preview and **Progress** share [summarizeJoin](../src/lib/vault/joinSummary.ts). It reads the same `JoinResult` as the approval controls and keeps display names, outcomes, counts, generated labels and per-field decisions in source order. Only added URLs receive shared numbers. The total counts distinct additions across the whole join. The planner includes unsupported URL records and conflicting metadata in skipped transfers. History stores per-source skipped URL counts and generated key labels. Repeated identical URL records on one source are counted separately from shared URLs across sources. The join records note order as it appends distinct notes and identifies reused paragraphs.
 
 TOTP numbers follow the full duplicate group before any source is ignored. For a matching TOTP or passkey backup, the first selected source supplies the new hidden field. Other sources can explicitly share it without inheriting archive approval. A checked custom field containing the same generated backup shares that copy. Fields with extra metadata stay separate. Field and passkey comparisons ignore object property order while preserving array order.
 
@@ -264,10 +264,7 @@ Archiving sets only [`archivedDate`](https://github.com/bitwarden/clients/blob/m
 flowchart TD
     Selection["JoinDuplicatesDialog.tsx<br/>Choose the kept login and source logins"]
     Plan["joinDuplicates.ts<br/>generateJoinPlan() returns proposed URLs and warnings"]
-    Mode{"JoinDuplicatesDialog.tsx<br/>Mode selected by the user"}
-    Scope["Verify access<br/>Choose URLs and verify flagged destinations and match rules"]
-    Manual["Manual review<br/>Copy eligible and verified URLs"]
-    Online["Bitwarden web vault<br/>User edits and tests the entry, then reviews archive candidates"]
+    Scope["Verify access<br/>Check URL rules and choose URLs, keys and custom fields"]
     Prepare["applyJoin.ts<br/>prepareAutomaticJoin() builds an immutable candidate"]
     Preview["JoinPreview.tsx<br/>Shows transfers, outcomes and source approvals"]
     Removal["Review removal<br/>Confirm which logins leave the export"]
@@ -275,9 +272,7 @@ flowchart TD
     Commit["jsonImportedContext.tsx<br/>applyVaultChanges() checks snapshot identity and records undo"]
     Unchanged["Application state<br/>Working vault stays as-is"]
 
-    Selection --> Plan --> Scope --> Mode
-    Mode -->|Manual| Manual --> Online
-    Mode -->|Automatic| Prepare --> Preview
+    Selection --> Plan --> Scope --> Prepare --> Preview
     Preview -->|Archive or keep active| Confirm
     Preview -->|Remove from export| Removal --> Confirm
     Preview -->|Action or approval changes| Prepare
@@ -285,7 +280,7 @@ flowchart TD
     Confirm -->|No| Unchanged
 ```
 
-| Condition | Automatic join behavior |
+| Condition | Join behavior |
 | --- | --- |
 | Eligible selected URL | Copy the full record and retain its match rule. Skip identical URL and rule pairs. |
 | New destination or uncertain match scope | Require per-URL verification. This covers fuzzy and transitive matches, unfamiliar auxiliary URLs, unsupported URI forms, and Default, Starts with, Regex and Never match rules. |
@@ -297,7 +292,7 @@ flowchart TD
 | Active passkey | Copy a single complete record into an empty `login.fido2Credentials` list. Check the passkey username if present. Require a matching [relying party ID](https://www.w3.org/TR/webauthn-3/#relying-party-identifier) on the original imported HTTPS sites of both logins, excluding Regex and Never rules. Websites copied in this or an earlier local join cannot qualify a credential. |
 | Optional passkey backups | Serialize each selected record in full, including unknown properties. Reuse matching app-generated passkey backups. Block an individual backup if it lacks a nonblank `credentialId`, `rpId` or `keyValue`, or exceeds the field limit. |
 | Passkey or backup source archive | Require separate approval per login, all passkeys and any TOTP copied as active or backed up, and all other retention checks passed. Reject stale approvals. A passkey source can never be removed. |
-| Different notes or custom fields | Checked fields copy even for active sources. Skipping any field keeps that source active. Distinct notes require archive approval. Differences block removal. Manual review keeps the source active. |
+| Different notes or custom fields | Checked fields copy even for active sources. Skipping any field keeps that source active. Distinct notes require archive approval. Differences block removal. |
 | Differences in password history or reprompt settings, attachments, a newer source, or an unknown modification date on either login | Preserve the source for review. |
 | Untransferred, unsupported or conflicting URLs, or differences in unknown properties | Keep the affected sources and skip incompatible transfers. |
 | Different folder or favorite status | Explain the difference and keep the main item's settings. |
@@ -311,9 +306,9 @@ Preserve absent, null, empty and whitespace-only field names exactly. Compare th
 
 A new field with a final name or value over 3,600 UTF-8 bytes blocks the source transfer. Check each source’s notes against the kept login’s 7,200-byte combined limit. If two sources fit separately but exceed the limit together, the second archive is blocked and its field copies remain. Withdrawing an approval clears any dependent approvals that would require additional notes. These thresholds leave space for encryption within [Bitwarden’s import limits](https://bitwarden.com/help/import-data/#field-length-limits).
 
-Both modes check the kept login’s existing URL records, including unknown match rules. If the same address has conflicting rules, both previews count the skipped transfer and show its reason. Verifying a website cannot override the conflict.
+The planner checks the kept login’s existing URL records, including unknown match rules. If the same address has conflicting rules, the preview counts the skipped transfer and shows its reason. Verifying a website cannot override the conflict.
 
-Both modes check for extra item, login and URL properties before suggesting archive or removal. For example, a URL might have an extra property that Bitwarden adds in a future version. Manual copy transfers the address and match rule, so the source must stay if the kept login lacks that property. Automatic joins can transfer the complete record when all selected copies agree. Revision checks, item details and archive sorting use the same timestamp parser. It requires a valid calendar date, time and zone, normalizes offsets to UTC and preserves fractional seconds beyond milliseconds. An unknown revision on either login keeps the source active.
+The planner checks for extra item, login and URL properties before allowing archive or removal. It can transfer a complete URL record with extra properties when all selected copies agree. Revision checks, item details and archive sorting use the same timestamp parser. It requires a valid calendar date, time and zone, normalizes offsets to UTC and preserves fractional seconds beyond milliseconds. An unknown revision on either login keeps the source active.
 
 Existing explicit Base domain rules cover supported destinations on the same registrable domain. An explicit Host rule covers matching origins with a Host or Exact rule. Group membership and matching passwords do not establish a site's identity. Using a website verification checkbox approves only that URL and match-rule pair. Archiving and removal both require separate retention checks and confirmation of the exact preview. Review any source metadata that would be lost.
 
@@ -389,11 +384,11 @@ The worker uses the open source [Bitwarden SDK](https://github.com/bitwarden/sdk
 
 ## Security and limitations
 
-- The renderer has no Node integration. Context isolation, the Chromium sandbox and web security stay enabled. The preload exposes four specific operations. The main process denies navigation, popups, downloads, clipboard reads and unexpected permissions. Manual joins can copy text to the system clipboard.
+- The renderer has no Node integration. Context isolation, the Chromium sandbox and web security stay enabled. The preload exposes four specific operations. The main process denies navigation, popups, downloads and all permission requests, including clipboard access.
 - The custom protocol only serves packaged UI assets. A content security policy with `connect-src 'none'` and a session request filter block renderer network requests. There is no analytics or update client. These restrictions do not impose an OS firewall on the Electron main process or Node workers.
 - The [Flatpak configuration](../.github/ci/electron-builder.yml#L34-L42) requests Wayland, fallback X11, shared IPC and graphics access. It omits network and home-directory permissions. File selection uses [desktop portals](https://docs.flatpak.org/en/latest/sandbox-permissions.html#portals). For other packages, use OS network controls if you need enforced isolation.
-- **Open in Bitwarden** requires confirmation and opens the system browser at a fixed Bitwarden web vault URL with the selected UUID. The browser runs outside the app's network policy. The demo disables these links.
-- Plaintext snapshots, passwords, undo history, diffs and IPC messages may be present in memory. The worker clears mutable key buffers and exits after each operation. JavaScript strings, garbage collection, swap and crash dumps prevent a guarantee of complete erasure. Clipboard managers may retain copied URLs.
+- **Open in Bitwarden** requires confirmation and opens the system browser at a fixed Bitwarden web vault URL with the selected UUID. The browser runs outside the app's network policy. Links are disabled in demos and for missing, invalid or repeated item IDs across the original export.
+- Plaintext snapshots, passwords, undo history, diffs and IPC messages may be present in memory. The worker clears mutable key buffers and exits after each operation. JavaScript strings, garbage collection, swap and crash dumps prevent a guarantee of complete erasure.
 - Normal saves sync an encrypted temporary file and hard-link it into place without overwriting. Choose a filesystem that supports hard links. Linux document portals grant access to the selected destination, so those saves use exclusive creation directly. If a save fails after creating the portal file, the app warns that it may be incomplete and asks you to save under a new name. It leaves the file in place because deleting it by name could remove a replacement. A crash can still leave an encrypted temporary file or an incomplete portal export. New files request mode `0600` on Unix. Windows uses the destination ACL.
 - Changes stay local. Normal close requests protect unsaved work, but a forced quit, crash or shutdown can lose it. Keep the original backup and test with synthetic data before using real credentials.
 

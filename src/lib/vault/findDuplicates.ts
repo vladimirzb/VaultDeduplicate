@@ -1,5 +1,5 @@
 import { parse } from "tldts";
-import { isValidId, type DecryptedVault, type VaultItem } from "../openInBitwarden.ts";
+import type { DecryptedVault, VaultItem } from "../openInBitwarden.ts";
 import { indexOriginalItems, originalIndex } from "./vaultState.ts";
 
 type NormalizedDomain = {
@@ -18,7 +18,6 @@ export type DuplicateEntry = {
   item: VaultItem;
   displayName: string;
   original: VaultItem;
-  uniqueId: boolean;
   totpStatus: "absent" | "invalid" | "configured";
   totpLabel: string;
   hasPasskey: boolean;
@@ -284,7 +283,6 @@ export function duplicateGroups(vault: DecryptedVault, groups: ScanGroup[], orig
         index, item,
         displayName: originals.displayNames[position],
         original: originals.items[position],
-        uniqueId: isValidId(item.id) && !!originals.byId.get(item.id.toLowerCase()),
         totpStatus,
         totpLabel: key ? totpLabels.get(key) ?? "Invalid" : "None",
         hasPasskey: !!item.login?.fido2Credentials?.length,

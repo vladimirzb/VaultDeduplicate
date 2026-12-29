@@ -354,7 +354,7 @@ function preparePasskeys(plan: JoinPlan, choices: ReadonlyMap<string, PasskeyCho
   return { options, active, fields, covered, keptNumbers };
 }
 
-// Prepare an automatic join without modifying the original vault.
+// Prepare a join without modifying the original vault.
 export function prepareAutomaticJoin(
   vault: DecryptedVault,
   group: DuplicateGroup,
@@ -376,7 +376,7 @@ export function prepareAutomaticJoin(
     throw new Error("The vault has changed. Review the duplicate group again.");
   }
 
-  const plan = generateJoinPlan(group, mainIndex, selections, "automatic");
+  const plan = generateJoinPlan(group, mainIndex, selections);
 
   const main = plan.main.item;
 

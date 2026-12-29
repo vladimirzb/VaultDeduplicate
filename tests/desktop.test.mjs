@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { runCryptoInWorker } from "../electron/cryptoWorker.ts";
-import { bitwardenURL, csp, entryURL, localAsset } from "../electron/windowSecurity.ts";
+import { bitwardenURL, csp, entryURL, localAsset, restrictSession } from "../electron/windowSecurity.ts";
 import { saveEncrypted } from "../electron/save.ts";
 import { isDecryptedVault, missingExportFields } from "../electron/vault.ts";
 import { readEncryptedBitwardenExport } from "../src/lib/openInBitwarden.ts";
@@ -279,6 +279,22 @@ test("a failed portal export warns about incomplete data and never unlinks the d
   failure = "";
   assert.equal((await saveEncrypted(portal, "data")).ok, true);
   assert.equal(await readFile(path, "utf8"), "data");
+});
+
+test("the vault window cannot request clipboard access", () => {
+  const contents = { getURL: () => entryURL };
+  let check, request;
+  restrictSession({
+    setPermissionCheckHandler(handler) { check = handler; },
+    setPermissionRequestHandler(handler) { request = handler; },
+    on() {}, webRequest: { onBeforeRequest() {} }, protocol: { handle() {} },
+  }, ".");
+  for (const permission of ["clipboard-read", "clipboard-sanitized-write"]) {
+    assert.equal(check(contents, permission), false);
+    let granted;
+    request(contents, permission, value => { granted = value; }, { isMainFrame: true });
+    assert.equal(granted, false);
+  }
 });
 
 test("allowlists local UI assets and exact Bitwarden item IDs only", () => {

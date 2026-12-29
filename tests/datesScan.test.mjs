@@ -5,9 +5,9 @@ import { prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 import { comparisonRows } from "../src/lib/vault/compareLogins.ts";
 import { findDuplicates, scanDuplicates, scanInput } from "../src/lib/vault/findDuplicates.ts";
 import { itemDetails } from "../src/lib/vault/itemDetails.ts";
-import { formatItemDate, generateJoinPlan, prepareManualReview } from "../src/lib/vault/joinDuplicates.ts";
+import { formatItemDate } from "../src/lib/vault/joinDuplicates.ts";
 
-test("unknown modification times keep the source active in both join modes", () => {
+test("unknown modification times block archiving and removal", () => {
   const selected = [{ entryIndex: 1, uriIndexes: [0] }];
   for (const date of ["2025-02-28", "2025-02-28T23:00:00", "2025-02-30T00:00:00Z"]) {
     const items = ["2025-03-01T00:00:00Z", date].map((revisionDate, i) => ({
@@ -16,10 +16,9 @@ test("unknown modification times keep the source active in both join modes", () 
     }));
     const vault = { items };
     const [group] = findDuplicates(vault);
-    const manual = prepareManualReview(generateJoinPlan(group, 0, selected), new Set());
-    assert.deepEqual(manual.retained[0].reasons, ["Cannot compare modification dates"]);
     for (const action of ["archive", "remove"]) {
       const join = prepareAutomaticJoin(vault, group, 0, selected, new Set(), { action });
+      assert.deepEqual(join.retained[0].reasons, ["Cannot compare modification dates"]);
       assert.equal(join.newVault, vault);
     }
     const modified = itemDetails(items[1]).find(row => row.name === "Last modified");

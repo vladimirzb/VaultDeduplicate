@@ -10,7 +10,7 @@ import { comparisonRows, countLogins } from "../src/lib/vault/compareLogins.ts";
 import { itemDetails } from "../src/lib/vault/itemDetails.ts";
 import { matchesSearch } from "../src/lib/vault/searchVault.ts";
 import {
-  generateJoinPlan, getUrlKey, prepareManualReview, getRecentItems, getRevision, requiresReview,
+  generateJoinPlan, getUrlKey, getRecentItems, getRevision, requiresReview,
 } from "../src/lib/vault/joinDuplicates.ts";
 import { getFieldKey, prepareAutomaticJoin } from "../src/lib/vault/applyJoin.ts";
 import { summarizeJoin } from "../src/lib/vault/joinSummary.ts";
@@ -228,7 +228,7 @@ test("pasting a numbered label cannot select another item with different capital
   }
 });
 
-test("numbered labels stay searchable across removals, earlier snapshots and manual review", () => {
+test("numbered labels stay searchable across removals and earlier snapshots", () => {
   for (const ids of [[null, null, null, null], ["Case", "case", "CASE", "case"]]) {
     const vault = createUrlTestVault();
     const [main, source] = vault.items;
@@ -245,12 +245,6 @@ test("numbered labels stay searchable across removals, earlier snapshots and man
     const survivor = group.entries[1];
     assert.ok(matchesSearch(survivor.item, survivor.displayName, survivor.displayName));
     assert.ok(!matchesSearch(survivor.item, "Work login · Item 3", survivor.displayName));
-    const manual = prepareManualReview(generateJoinPlan(group, 0, [{ entryIndex: 1, uriIndexes: [0] }]), new Set());
-    assert.equal(manual.urls.length, 1);
-    assert.equal(manual.candidates.length, 0);
-    assert.match(manual.retained[0].reasons.join(" "), /item ID/);
-    const reverse = generateJoinPlan(group, 1, [{ entryIndex: 0, uriIndexes: [0, 1] }]);
-    assert.equal(reverse.urlsToAdd.length, 0);
     assert.equal(findDuplicates(first.newVault)[0].entries[1].displayName, "Work login · Item 3");
     assert.ok(before === JSON.stringify(vault));
   }
@@ -287,8 +281,6 @@ test("whitespace-only TOTP is visibly protected and cannot be moved or overwritt
   assert.deepEqual(row.cells.flat(), [{ label: "—" }, { label: "Invalid" }]);
 
   const selected = [{ entryIndex: 1, uriIndexes: [0] }];
-  const plan = generateJoinPlan(group, 0, selected);
-  assert.equal(prepareManualReview(plan, new Set()).candidates.length, 0);
   assert.equal(checkArchiveAndRemoval(vault, group, selected, []).newVault, vault);
   const move = () => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected,
     new Set(), { action: "remove", totp: { sourceIndex: 1, approvedAction: "remove" } });
@@ -312,7 +304,6 @@ test("joining both demo TOTP logins copies at most one key and protects the othe
   const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
   const plan = generateJoinPlan(group, 0, selection);
   const approved = new Set(plan.urlsToAdd.map(getUrlKey));
-  assert.equal(prepareManualReview(plan, approved).candidates.length, 0);
   const join = (totp, action) => prepareAutomaticJoin(vault, group, 0, selection, approved, { action, totp });
   const unchanged = join();
   assert.equal(unchanged.addedUrls.length, 2);
@@ -446,34 +437,16 @@ test("item details mask credentials and give every key and backup its own reveal
   }
 });
 
-test("manual review excludes unverified URLs and protects their sources until every URL is verified", () => {
-  const [group] = findDuplicates(createDemoVault(), "broad");
-  const plan = generateJoinPlan(group, 0, [{ entryIndex: 2, uriIndexes: [0, 1] }]);
-  const [first, second] = plan.urlsToAdd.map(getUrlKey);
-  const pending = prepareManualReview(plan, new Set([first]));
-  assert.equal(pending.urls.length, 1);
-  assert.equal(pending.skipped.length, 1);
-  assert.equal(pending.candidates.length, 0);
-  assert.equal(pending.retained.length, 1);
-  const verified = prepareManualReview(plan, new Set([first, second]));
-  assert.equal(verified.candidates.length, 1);
-  assert.equal(verified.urls.length, 2);
-});
-
-test("excluding a shared same-site URL keeps every contributor active in both modes", () => {
+test("excluding a shared same-site URL keeps every contributor active", () => {
   const vault = createUrlTestVault();
   vault.items[2].login.uris = structuredClone(vault.items[1].login.uris);
   const [group] = findDuplicates(vault);
   const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
   const plan = generateJoinPlan(group, 0, selected);
   const excludedUrls = new Set(plan.urlsToAdd.map(getUrlKey));
-  const verified = new Set();
-  assert.equal(prepareManualReview(plan, verified).candidates.length, 2);
-  const manual = prepareManualReview(plan, verified, excludedUrls);
-  assert.equal(manual.urls.length, 0);
-  assert.equal(manual.retained.length, 2);
+  checkArchiveAndRemoval(vault, group, selected, [1, 2]);
   for (const action of ["archive", "remove"]) {
-    const result = prepareAutomaticJoin(vault, group, 0, selected, verified, { action, excludedUrls });
+    const result = prepareAutomaticJoin(vault, group, 0, selected, new Set(), { action, excludedUrls });
     assert.equal(result.newVault, vault);
     assert.equal(result.retained.length, 2);
     assert.equal(result.omittedUrls[0].reason, "Excluded from this join");
@@ -481,7 +454,7 @@ test("excluding a shared same-site URL keeps every contributor active in both mo
   }
 });
 
-test("manual instructions use the imported main login even after a partial local join and index shift", () => {
+test("join plans use the current URLs after a partial join and index shift", () => {
   const vault = createUrlTestVault();
   const [main, source, other] = vault.items;
   vault.items = [other, main, source];
@@ -493,15 +466,10 @@ test("manual instructions use the imported main login even after a partial local
   assert.equal(local.items.length, 2);
   const [group] = duplicateGroups(local, scanDuplicates(scanInput(local)), indexOriginalItems(vault));
   const selected = [{ entryIndex: 1, uriIndexes: [0, 1] }];
-  const manual = prepareManualReview(generateJoinPlan(group, 0, selected), new Set());
-  assert.equal(manual.urls.length, 2);
-  assert.equal(manual.candidates.length, 1);
-  assert.equal(prepareAutomaticJoin(local, group, 0, selected).addedUrls.length, 1);
+  const next = prepareAutomaticJoin(local, group, 0, selected);
+  assert.deepEqual(next.addedUrls.map(url => url.uri), [source.login.uris[1].uri]);
   const reversed = generateJoinPlan(group, 1, [{ entryIndex: 0, uriIndexes: [0, 1] }]);
-  const blocked = prepareManualReview(reversed, new Set());
-  assert.equal(blocked.candidates.length, 0);
-  assert.equal(blocked.urls.length, 0);
-  assert.match(blocked.retained[0].reasons.join(" "), /local changes/);
+  assert.deepEqual(reversed.urlsToAdd.map(url => url.uri), [main.login.uris[0].uri]);
   assert.equal(main.login.uris.length, 1);
 });
 
@@ -589,38 +557,13 @@ test("HTTP authentication differences block URL transfers and removal even with 
     source.login.httpAuthenticationEnabled = b;
     const [group] = findDuplicates(vault);
     assert.ok(comparisonRows(group, true).some(row => row.name === "HTTP authentication"));
-    const manual = prepareManualReview(generateJoinPlan(group, 0, selected), verified);
-    const automatic = checkArchiveAndRemoval(vault, group, selected, [], verified);
-    assert.equal(automatic.plan.sources[0].credentialsMatch, false);
-    assert.equal(automatic.newVault, vault);
-    assert.equal(manual.urls.length + manual.candidates.length, 0);
-    for (const skipped of [manual.skipped, automatic.omittedUrls]) {
-      assert.match(skipped[0].reason, /HTTP authentication/);
-    }
+    const result = checkArchiveAndRemoval(vault, group, selected, [], verified);
+    assert.equal(result.plan.sources[0].credentialsMatch, false);
+    assert.equal(result.newVault, vault);
+    assert.match(result.omittedUrls[0].reason, /HTTP authentication/);
   }
   source.login.httpAuthenticationEnabled = true;
   checkArchiveAndRemoval(vault, findDuplicates(vault)[0], selected, [1]);
-});
-
-test("missing, malformed or duplicate IDs anywhere in the export prevent unsafe manual archive advice", () => {
-  for (const index of [0, 1]) {
-    const vault = createUrlTestVault();
-    const check = () => {
-      const plan = generateJoinPlan(findDuplicates(vault)[0], 0, [{ entryIndex: 1, uriIndexes: [0] }]);
-      const review = prepareManualReview(plan, new Set());
-      assert.equal(review.candidates.length, 0);
-      assert.match(review.retained[0].reasons.join(" "), /item ID/);
-    };
-    vault.items[index].id = "aaaaaaaa-1111-4111-8111-111111111111";
-    vault.items[4].id = vault.items[index].id.toUpperCase();
-    check();
-    delete vault.items[index].id;
-    check();
-    for (const id of ["   ", "abcd"]) {
-      vault.items[index].id = id;
-      check();
-    }
-  }
 });
 
 test("scope review is per URL and keeps each match rule and the original vault", () => {
@@ -649,6 +592,7 @@ test("scope review is per URL and keeps each match rule and the original vault",
     "https://account.example.com", "https://example.org/account",
   ]);
   assert.deepEqual(partial.retained.map(({ source }) => source.entry.index), [2]);
+  assert.deepEqual(partial.omittedUrls.map(({ url }) => url.uri), ["https://example.net"]);
   assert.equal(partial.newVault.items[0].login.uris.at(-1).match, 3);
 
   const allVerified = new Set(plan.urlsToAdd.map(getUrlKey));
@@ -729,7 +673,7 @@ test("requires review for unknown or broad scope, and keeps hosts separate", () 
 });
 
 for (const reason of ["Contains TOTP", "Contains passkeys"]) {
-  test(`${reason}: both modes require URL approval and keep the source active`, () => {
+  test(`${reason}: URLs require approval and the source stays active`, () => {
     const vault = createDemoVault();
     // This same-domain login has no other reason to require review or prevent removal.
     const source = vault.items[1];
@@ -741,14 +685,9 @@ for (const reason of ["Contains TOTP", "Contains passkeys"]) {
     const selection = [{ entryIndex: 1, uriIndexes: [0] }];
     const plan = generateJoinPlan(group, 0, selection);
     assert.deepEqual(plan.urlsToAdd[0].warnings, [reason]);
-    assert.equal(prepareManualReview(plan, new Set()).urls.length, 0);
     assert.ok(prepareAutomaticJoin(vault, group, 0, selection).newVault === vault);
 
     const verified = new Set([getUrlKey(plan.urlsToAdd[0])]);
-    const manual = prepareManualReview(plan, verified);
-    assert.equal(manual.urls.length, 1);
-    assert.equal(manual.candidates.length, 0);
-    assert.deepEqual(manual.retained[0].reasons, [reason]);
     const result = checkArchiveAndRemoval(vault, group, selection, [], verified);
     assert.equal(result.addedUrls.length, 1);
     assert.deepEqual(result.retained[0].reasons, [reason]);
@@ -770,7 +709,6 @@ test("only nonempty passkey lists protect a source even when URLs and passkeys m
     const plan = generateJoinPlan(group, 0, selection);
     assert.equal(plan.urlsToAdd.length, 0);
     const eligible = credentials?.length ? [] : [1];
-    assert.equal(prepareManualReview(plan, new Set()).candidates.length, eligible.length);
     checkArchiveAndRemoval(vault, group, selection, eligible);
   }
 });
@@ -985,8 +923,6 @@ test("a TOTP-only join copies the exact setup URI and keeps the source by defaul
   const original = structuredClone(vault);
   const [group] = findDuplicates(vault);
   const selection = [{ entryIndex: 1, uriIndexes: [] }];
-  const plan = generateJoinPlan(group, 0, selection);
-  assert.equal(prepareManualReview(plan, new Set()).candidates.length, 0);
   assert.equal(prepareAutomaticJoin(vault, group, 0, selection).newVault, vault);
 
   const copy = prepareAutomaticJoin(vault, group, 0, selection, new Set(), { totp: { sourceIndex: 1 } });
@@ -1065,7 +1001,7 @@ test("only a selected TOTP can transfer and no existing key or access boundary i
   }), /TOTP backup/);
 });
 
-test("both previews count the skipped conflict alongside the added URL and preserve unsupported rules", () => {
+test("the preview counts the skipped conflict alongside the added URL and preserves unsupported rules", () => {
   const vault = createUrlTestVault();
   const [main, source] = vault.items;
   const uri = main.login.uris[0].uri;
@@ -1076,14 +1012,10 @@ test("both previews count the skipped conflict alongside the added URL and prese
   const [group] = findDuplicates(vault);
   const selection = [{ entryIndex: 1, uriIndexes: [0, 1] }];
   const result = checkArchiveAndRemoval(vault, group, selection, []);
-  const manual = prepareManualReview(generateJoinPlan(group, 0, selection), new Set());
   assert.equal(result.addedUrls.length, 1);
-  assert.equal(manual.urls.length, 1);
-  for (const skipped of [manual.skipped, result.omittedUrls]) {
-    assert.equal(skipped.length, 2);
-    assert.equal(skipped.find(s => s.url.uri === uri).reason, "Conflicting URL match detection rules");
-    assert.equal(skipped.find(s => s.url.match === 99).reason, "Unsupported URL record");
-  }
+  assert.equal(result.omittedUrls.length, 2);
+  assert.equal(result.omittedUrls.find(s => s.url.uri === uri).reason, "Conflicting URL match detection rules");
+  assert.equal(result.omittedUrls.find(s => s.url.match === 99).reason, "Unsupported URL record");
   assert.equal(result.newVault.items[1], source);
   assert.ok(result.retained[0].reasons.includes("Conflicting URL match detection rules"));
   assert.ok(result.retained[0].reasons.includes("Contains unsupported URL records"));
@@ -1124,12 +1056,9 @@ test("URL property conflicts count only the source whose record differs", () => 
   const selected = [{ entryIndex: 1, uriIndexes: [0, 1] }, { entryIndex: 2, uriIndexes: [0] }];
   const [group] = findDuplicates(vault);
   const result = checkArchiveAndRemoval(vault, group, selected, [2]);
-  const manual = prepareManualReview(generateJoinPlan(group, 0, selected), new Set());
-  for (const skipped of [manual.skipped, result.omittedUrls]) {
-    assert.equal(skipped.length, 1);
-    assert.match(skipped[0].reason, /URL properties differ/);
-    assert.deepEqual([...skipped[0].url.sources].map(s => s.entry.index), [1]);
-  }
+  assert.equal(result.omittedUrls.length, 1);
+  assert.match(result.omittedUrls[0].reason, /URL properties differ/);
+  assert.deepEqual([...result.omittedUrls[0].url.sources].map(s => s.entry.index), [1]);
 });
 
 test("shared URL numbers identify each distinct addition across all sources", () => {
@@ -1150,7 +1079,7 @@ test("shared URL numbers identify each distinct addition across all sources", ()
   assert.deepEqual(groupSummary(["a", "b", "a", "b"]), ["Shared URL 1", "Shared URL 2", "Shared URL 1", "Shared URL 2"]);
 });
 
-test("both join modes block an address with an unsupported rule on the kept login", () => {
+test("an unsupported rule on the kept login blocks the same address", () => {
   const vault = createUrlTestVault();
   const [main, source] = vault.items;
   const address = source.login.uris[0];
@@ -1158,14 +1087,10 @@ test("both join modes block an address with an unsupported rule on the kept logi
   const selected = [{ entryIndex: 1, uriIndexes: [0] }];
   const verified = new Set([getUrlKey(address)]);
   const [group] = findDuplicates(vault);
-  const manual = prepareManualReview(generateJoinPlan(group, 0, selected), verified);
-  const automatic = checkArchiveAndRemoval(vault, group, selected, [], verified);
-  assert.equal(manual.urls.length, 0);
-  assert.equal(manual.candidates.length, 0);
-  assert.equal(automatic.newVault, vault);
-  for (const review of [manual, automatic]) {
-    assert.ok(review.retained[0].reasons.includes("Conflicting URL match detection rules"));
-  }
+  const result = checkArchiveAndRemoval(vault, group, selected, [], verified);
+  assert.equal(result.addedUrls.length, 0);
+  assert.equal(result.newVault, vault);
+  assert.ok(result.retained[0].reasons.includes("Conflicting URL match detection rules"));
 });
 
 test("repeated URL records must agree within a source and across sources", () => {
@@ -1224,7 +1149,7 @@ test("undo and repeat a saved removal only warns when the resulting JSON differs
   assert.equal(hasUnexportedVaultChanges({ original, lastExportedVault, current: changedFolders }), true);
 });
 
-test("manual review, archive and removal account for additional item, login and URL properties", () => {
+test("archive and removal account for additional item, login and URL properties", () => {
   const selected = [{ entryIndex: 1, uriIndexes: [0] }];
   for (const location of ["item", "login", "existing URL", "new URL", "matching URL"]) {
     const vault = createUrlTestVault();
@@ -1234,18 +1159,15 @@ test("manual review, archive and removal account for additional item, login and 
     record.extra = { preserve: true };
     if (location === "matching URL") main.login.uris[0].extra = structuredClone(record.extra);
     const [group] = findDuplicates(vault);
-    const plan = generateJoinPlan(group, 0, selected);
-    const manual = prepareManualReview(plan, new Set());
-    assert.equal(manual.candidates.length, Number(location === "matching URL"), location);
     const eligible = ["new URL", "matching URL"].includes(location) ? [1] : [];
-    const automatic = checkArchiveAndRemoval(vault, group, selected, eligible);
+    const result = checkArchiveAndRemoval(vault, group, selected, eligible);
     if (location === "new URL") {
-      assert.deepEqual(automatic.newVault.items[0].login.uris.at(-1), record);
+      assert.deepEqual(result.newVault.items[0].login.uris.at(-1), record);
     }
   }
 });
 
-test("source data that would be lost blocks manual advice, archive and removal", () => {
+test("source data that would be lost blocks archive and removal", () => {
   const selected = [{ entryIndex: 1, uriIndexes: [0] }];
   for (const data of [
     { notes: "Only on this login" },
@@ -1261,8 +1183,6 @@ test("source data that would be lost blocks manual advice, archive and removal",
     Object.assign(source, data);
     const [group] = findDuplicates(vault);
     const verified = new Set([getUrlKey(source.login.uris[0])]);
-    const manual = prepareManualReview(generateJoinPlan(group, 0, selected), verified);
-    assert.equal(manual.candidates.length, 0, Object.keys(data)[0]);
     checkArchiveAndRemoval(vault, group, selected, [], verified);
   }
 });
@@ -1458,8 +1378,6 @@ test("sub-millisecond revisions protect newer sources and equivalent instants ti
   assert.deepEqual([...getRecentItems(group)], [1]);
   const dates = comparisonRows(group, true).find(row => row.name === "Last modified");
   assert.notEqual(dates.cells[0][0].label, dates.cells[1][0].label);
-  const plan = generateJoinPlan(group, 0, selected);
-  assert.equal(prepareManualReview(plan, new Set()).candidates.length, 0);
   checkArchiveAndRemoval(vault, group, selected, []);
   source.revisionDate = "2026-06-20T12:00:00.1231+02:00";
   assert.deepEqual([...getRecentItems(group)], [0, 1]);
@@ -1470,10 +1388,8 @@ test("sub-millisecond revisions protect newer sources and equivalent instants ti
   for (const [a, b] of [[main.revisionDate, "invalid"], [main.revisionDate, "2026-02-30T00:00:00Z"], [undefined, main.revisionDate]]) {
     main.revisionDate = a;
     source.revisionDate = b;
-    const manual = prepareManualReview(generateJoinPlan(group, 0, selected), new Set());
-    assert.equal(manual.candidates.length, 0);
-    assert.match(manual.retained[0].reasons.join(" "), /modification dates/);
-    checkArchiveAndRemoval(vault, group, selected, []);
+    const result = checkArchiveAndRemoval(vault, group, selected, []);
+    assert.match(result.retained[0].reasons.join(" "), /modification dates/);
   }
 });
 

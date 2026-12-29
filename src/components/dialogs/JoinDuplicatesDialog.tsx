@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Copy, Link2, LockKeyhole, Merge, ShieldCheck, UserCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Link2, LockKeyhole, Merge, ShieldCheck, UserCheck } from "lucide-react";
 
 import VerifyLogin, { EntryDetails, type KeyAction } from "@/components/VerifyLogin";
 import { SkippedUrls, UrlDetails, UrlText, VerifyUrls } from "@/components/JoinUrls";
@@ -7,7 +7,6 @@ import JoinPreview from "@/components/JoinPreview";
 import Warnings from "@/components/JoinWarnings";
 import { LoginIndicators, OpenInBitwardenButton } from "@/components/LoginDetails";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
@@ -15,17 +14,15 @@ import {
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useReveal } from "@/components/useReveal";
 import { useJsonImported } from "@/context/jsonImportedContext";
 import type { DecryptedVault } from "@/lib/openInBitwarden";
 import { prepareAutomaticJoin, withdrawArchiveApproval, type DuplicateAction, type JoinResult, type PasskeyChoice, type TotpChoice } from "@/lib/vault/applyJoin";
 import { parseHttpUrl, selectedLoginGroup, type DuplicateEntry, type DuplicateGroup } from "@/lib/vault/findDuplicates";
 import { summarizeJoin, type JoinSummary } from "@/lib/vault/joinSummary";
-import { maskUrlCredentials } from "@/lib/vault/urlDisplay";
 import { compactLoginName, countVaultItems, describeItemChange } from "@/lib/vault/vaultState";
 import {
   formatRevision, generateJoinPlan, getMatchType, getRecentItems, getRevision,
-  getUrlKey, getUrls, passkeyWarning, prepareManualReview, type JoinPlan, type JoinSource,
+  getUrlKey, getUrls, passkeyWarning, type JoinSource,
 } from "@/lib/vault/joinDuplicates";
 
 const steps = ["Select", "Verify", "Confirm"] as const;
@@ -36,7 +33,6 @@ const loginActions = [
 ] as const;
 type LoginAction = typeof loginActions[number]["value"];
 type Step = typeof steps[number];
-type Mode = "manual" | "automatic";
 
 function count(n: number, noun: string) {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -157,38 +153,25 @@ function SelectLogin({ entry, latest, action, warning, source, choose, showUsern
   );
 }
 
-type Review = ReturnType<typeof prepareManualReview>;
-
 const duplicateActions = {
   archive: "Archive duplicates",
   keep: "Keep duplicates active",
   remove: "Remove duplicates from export",
 };
 
-function ReviewChanges({ plan, review, automatic, summary, latest, onActionChange, onApprove }: {
-  plan: JoinPlan;
-  review: Review;
-  automatic?: JoinResult;
-  summary?: JoinSummary;
+function ReviewChanges({ result, summary, latest, onActionChange, onApprove }: {
+  result: JoinResult;
+  summary: JoinSummary;
   latest: Set<number>;
   onActionChange: (action: DuplicateAction) => void;
   onApprove: (source: JoinSource, approved: boolean) => void;
 }) {
-  const [message, setMessage] = useState("");
-  const { urls, skipped, candidates, retained } = review;
-  const reveal = useReveal();
-  const sensitive = !automatic ? urls.filter(url => maskUrlCredentials(url.uri)) : [];
-  const hidden = sensitive.some(url => !reveal.visible.has(url.uri));
-  const active = automatic?.totp?.source;
-  const action = automatic?.action;
+  const { plan, action, addedUrls: urls, omittedUrls: skipped, passkeys } = result;
+  const active = result.totp?.source;
   const removing = action === "remove";
-  const showActions = automatic && (action !== "archive" || candidates.length > 0 ||
-    automatic.totp?.canArchiveOrRemove || automatic.archiveChoices.size > 0);
-  const kept = retained.length === 1 ? retained[0].source.entry.displayName
-    : !automatic && retained.length === 2 && !candidates.length ? "both logins"
-    : count(retained.length, "login");
-  const backups = automatic?.totpBackups.filter(option => option.selected) ?? [];
-  const passkeys = automatic?.passkeys ?? [];
+  const showActions = action !== "archive" || result.archived.length > 0 ||
+    result.totp?.canArchiveOrRemove || result.archiveChoices.size > 0;
+  const backups = result.totpBackups.filter(option => option.selected);
   const activePasskey = passkeys.find(key => key.action === "active");
   const fields = [...backups, ...passkeys].filter(key => key.fieldName);
   const totpSources = new Map(backups.map(option => [option.source, option]));
@@ -201,8 +184,7 @@ function ReviewChanges({ plan, review, automatic, summary, latest, onActionChang
     passkeyBackups.set(key.source, summary);
   }
   const showKey = plan.main.totpStatus !== "absent" || plan.sources.some(source => source.totp);
-  const copies = automatic ? [...automatic.customFields].filter(([, fields]) => fields.count > 0) : [];
-  const manualCheck = "Save and test the main login in Bitwarden, even if it’s newer. Check for attachments and changes made since the export. Attachment files are excluded.";
+  const copies = [...result.customFields].filter(([, fields]) => fields.count > 0);
 
   function backupSummary(source: JoinSource) {
     const keys = passkeyBackups.get(source);
@@ -218,122 +200,39 @@ function ReviewChanges({ plan, review, automatic, summary, latest, onActionChang
     );
   }
 
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setMessage("Copied to clipboard.");
-    } catch {
-      setMessage("Unable to access the clipboard. Copy the URL manually.");
-    }
-  }
-
   return (
-    <div className="join-review [overflow-wrap:anywhere]">
-      {automatic && summary && (
-        <>
-          {showActions && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-3">
-              <Label htmlFor="duplicate-action" className="sr-only">Original logins</Label>
-              <Select<DuplicateAction> items={duplicateActions} value={action}
-                onValueChange={value => value && onActionChange(value)}>
-                <SelectTrigger id="duplicate-action" className={removing ? "max-w-full text-destructive" : "max-w-full"}><SelectValue /></SelectTrigger>
-                <SelectContent alignItemWithTrigger={false} align="start" className="min-w-64">
-                  {Object.entries(duplicateActions).map(([value, label]) => (
-                    <SelectItem key={value} value={value} className={value === "remove" ? "text-destructive" : ""}>
-                      <span className="whitespace-normal">{label}</span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p aria-live="polite" className={`min-w-0 flex-1 basis-56 text-xs ${removing ? "font-medium text-destructive" : "text-muted-foreground"}`}>
-                {removing ? "Removal excludes the entire source login from the new export. Keep your original backup."
-                  : action === "keep" ? "All sources stay active and can appear in future duplicate scans."
-                  : "Archived logins keep their keys. Future scans skip them. A paid plan is required."}
-              </p>
-            </div>
-          )}
-          <SkippedUrls skipped={skipped} />
-          <JoinPreview result={automatic} summary={summary} onApprove={onApprove} />
-        </>
+    <>
+      {showActions && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-3">
+          <Label htmlFor="duplicate-action" className="sr-only">Original logins</Label>
+          <Select<DuplicateAction> items={duplicateActions} value={action}
+            onValueChange={value => value && onActionChange(value)}>
+            <SelectTrigger id="duplicate-action" className={removing ? "max-w-full text-destructive" : "max-w-full"}><SelectValue /></SelectTrigger>
+            <SelectContent alignItemWithTrigger={false} align="start" className="min-w-64">
+              {Object.entries(duplicateActions).map(([value, label]) => (
+                <SelectItem key={value} value={value} className={value === "remove" ? "text-destructive" : ""}>
+                  <span className="whitespace-normal">{label}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p aria-live="polite" className={`min-w-0 flex-1 basis-56 text-xs ${removing ? "font-medium text-destructive" : "text-muted-foreground"}`}>
+            {removing ? "Removal excludes the entire source login from the new export. Keep your original backup."
+              : action === "keep" ? "All sources stay active and can appear in future duplicate scans."
+              : "Archived logins keep their keys. Future scans skip them. A paid plan is required."}
+          </p>
+        </div>
       )}
-      {!automatic && (
-        <section>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3>{urls.length ? "Copy each URL and set its match rule" : "No URLs to copy"}</h3>
-            {urls.length > 1 && (
-              <Button variant="outline" disabled={hidden} onClick={() => copy(urls.map(url => url.uri).join("\n"))}>
-                <Copy /> Copy {skipped.length ? "available" : "all"} URLs
-              </Button>
-            )}
-          </div>
-          {sensitive.length > 0 && <Warnings reasons={[
-            "Copying includes embedded credentials. Clipboard history may retain them.",
-            ...(hidden ? ["Reveal each protected URL before copying it."] : []),
-          ]} />}
-          <div className="divide-y">
-            {urls.map(url => {
-              const masked = maskUrlCredentials(url.uri);
-              return (
-                <div key={getUrlKey(url)} className="flex items-center justify-between gap-3 py-3">
-                  <UrlDetails url={url} reveal={reveal} />
-                  <Button variant="outline" disabled={!!masked && !reveal.visible.has(url.uri)}
-                    onClick={() => copy(url.uri)} aria-label={`Copy ${masked ?? url.uri}`}><Copy /> Copy</Button>
-                </div>
-              );
-            })}
-          </div>
-          {message && <p role="status">{message}</p>}
-          <SkippedUrls skipped={skipped} />
-        </section>
-      )}
-
-      {!automatic && candidates.length > 0 && (
-        <section className="border-t">
-          <h3>Archive candidates · {candidates.length}</h3>
-          <Warnings reasons={[`${manualCheck} Archive requires a paid plan.`]} />
-          {candidates.map(source => (
-            <div key={source.entry.index} className="space-y-1 pt-1">
-              <strong>{source.entry.displayName}</strong>
-              <OpenInBitwardenButton itemId={source.entry.item.id} />
-              {source.information.length > 0 && (
-                <p className="text-xs">{source.information.join(" · ")}. The main login keeps its folder and favorite settings.</p>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
-
-      {!automatic && retained.length > 0 && (
-        <Alert role="note" className={`border-0 p-3 ${retained.some(item => item.reasons.length)
-          ? "bg-amber-500/10 text-amber-800 dark:text-amber-300" : "bg-muted"}`}>
-          <ShieldCheck className="size-4" aria-hidden="true" />
-          <div className="space-y-1">
-            <h3 className="text-sm">Keep {kept} active</h3>
-            {retained.map(({ source, reasons }) => (
-              <div key={source.entry.index} className="text-xs leading-5">
-                {retained.length > 1 && <strong>{source.entry.displayName}{reasons.length > 0 && " · "}</strong>}
-                <Warnings inline reasons={reasons} source={source} />
-                <OpenInBitwardenButton itemId={source.entry.item.id} />
-              </div>
-            ))}
-          </div>
-        </Alert>
-      )}
-
-      {!automatic && !candidates.length && (
-        <section className="mt-3 border-t">
-          <Warnings reasons={[manualCheck]} />
-        </section>
-      )}
-
-      <Accordion className={automatic ? "join-disclosures" : undefined}>
-        {summary?.sources.some(source => source.transfers.length) && (
+      <SkippedUrls skipped={skipped} />
+      <JoinPreview result={result} summary={summary} onApprove={onApprove} />
+      <Accordion className="join-disclosures">
+        {summary.sources.some(source => source.transfers.length) && (
           <span className="mr-auto inline-flex items-center gap-2 text-xs text-muted-foreground">
             {fields.length > 0 ? <><LockKeyhole className="size-4 text-primary" /> Backups use hidden fields</>
               : <><ArrowRight className="size-4 text-primary" /> Data to copy</>}
           </span>
         )}
-        {automatic && urls.length > 0 && (
+        {urls.length > 0 && (
           <AccordionItem value="urls">
             <AccordionTrigger className="items-center gap-2 text-xs text-muted-foreground">
               <Link2 className="size-4" /> {count(urls.length, "URL")}
@@ -343,49 +242,47 @@ function ReviewChanges({ plan, review, automatic, summary, latest, onActionChang
             </AccordionContent>
           </AccordionItem>
         )}
-        {automatic && (
-          <AccordionItem value="checks">
-            <AccordionTrigger className="items-center gap-2 text-xs text-muted-foreground">
-              <ShieldCheck className="size-4" /> Checks
-            </AccordionTrigger>
-            <AccordionContent>
-              <dl className="grid grid-cols-[minmax(0,35%)_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-lg bg-muted p-3 text-sm sm:grid-cols-[9rem_1fr] [&>dt]:text-muted-foreground">
-                <dt>Account check</dt>
-                <dd>{plan.sources.every(source => source.credentialsMatch)
-                  ? "Usernames, passwords and access settings match in the export."
-                  : "Some credentials or access settings differ or can’t be compared. Check the warnings above."}</dd>
-                {(urls.length > 0 || skipped.length > 0) && <>
-                  <dt>URL transfers</dt>
-                  <dd>{urls.length} to add · {skipped.length} skipped</dd>
-                </>}
-                {showKey && <>
-                  <dt>Active TOTP{active?.totp === "copy" && " from"}</dt>
-                  <dd className="font-semibold">{active?.totp === "copy" ? active.entry.displayName
-                    : plan.main.totpStatus === "absent" ? "None" : "Unchanged"}</dd>
-                </>}
-                {(activePasskey || plan.main.hasPasskey) && <>
-                  <dt>Active passkey</dt>
-                  <dd className="font-semibold">{activePasskey ? `Copy from ${activePasskey.label}` : "Unchanged"}</dd>
-                </>}
-                {(backups.length > 0 || passkeyBackups.size > 0) && <>
-                  <dt>Key backups</dt>
-                  <dd>
-                    <strong>{fields.length ? `Add ${count(fields.length, "hidden field")} to ${plan.main.displayName}` : "Already saved"}</strong>
-                    {plan.sources.map(backupSummary)}
-                    <p className="mt-1 text-xs">Hidden backups can’t sign in or generate codes.</p>
-                  </dd>
-                </>}
-                {copies.length > 0 && <>
-                  <dt>Custom fields</dt>
-                  <dd>{copies.map(([{ entry }, fields]) => (
-                    <div key={entry.index}>Copy {count(fields.count, "field")} from {entry.displayName}</div>
-                  ))}</dd>
-                </>}
-              </dl>
-              <p className="mt-2 text-xs text-muted-foreground">The app can’t test live sign-ins. The latest edit may have the wrong password.</p>
-            </AccordionContent>
-          </AccordionItem>
-        )}
+        <AccordionItem value="checks">
+          <AccordionTrigger className="items-center gap-2 text-xs text-muted-foreground">
+            <ShieldCheck className="size-4" /> Checks
+          </AccordionTrigger>
+          <AccordionContent>
+            <dl className="grid grid-cols-[minmax(0,35%)_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-lg bg-muted p-3 text-sm sm:grid-cols-[9rem_1fr] [&>dt]:text-muted-foreground">
+              <dt>Account check</dt>
+              <dd>{plan.sources.every(source => source.credentialsMatch)
+                ? "Usernames, passwords and access settings match in the export."
+                : "Some credentials or access settings differ or can’t be compared. Check the warnings above."}</dd>
+              {(urls.length > 0 || skipped.length > 0) && <>
+                <dt>URL transfers</dt>
+                <dd>{urls.length} to add · {skipped.length} skipped</dd>
+              </>}
+              {showKey && <>
+                <dt>Active TOTP{active?.totp === "copy" && " from"}</dt>
+                <dd className="font-semibold">{active?.totp === "copy" ? active.entry.displayName
+                  : plan.main.totpStatus === "absent" ? "None" : "Unchanged"}</dd>
+              </>}
+              {(activePasskey || plan.main.hasPasskey) && <>
+                <dt>Active passkey</dt>
+                <dd className="font-semibold">{activePasskey ? `Copy from ${activePasskey.label}` : "Unchanged"}</dd>
+              </>}
+              {(backups.length > 0 || passkeyBackups.size > 0) && <>
+                <dt>Key backups</dt>
+                <dd>
+                  <strong>{fields.length ? `Add ${count(fields.length, "hidden field")} to ${plan.main.displayName}` : "Already saved"}</strong>
+                  {plan.sources.map(backupSummary)}
+                  <p className="mt-1 text-xs">Hidden backups can’t sign in or generate codes.</p>
+                </dd>
+              </>}
+              {copies.length > 0 && <>
+                <dt>Custom fields</dt>
+                <dd>{copies.map(([{ entry }, fields]) => (
+                  <div key={entry.index}>Copy {count(fields.count, "field")} from {entry.displayName}</div>
+                ))}</dd>
+              </>}
+            </dl>
+            <p className="mt-2 text-xs text-muted-foreground">The app can’t test live sign-ins. The latest edit may have the wrong password.</p>
+          </AccordionContent>
+        </AccordionItem>
         <AccordionItem value="details">
           <AccordionTrigger className="flex-none gap-2 text-xs text-muted-foreground">
             Details{plan.ignored.length > 0 && ` and ${count(plan.ignored.length, "ignored login")}`}
@@ -396,27 +293,26 @@ function ReviewChanges({ plan, review, automatic, summary, latest, onActionChang
               <div key={field.fieldName}>{"label" in field ? field.label : field.source.entry.displayName} → {field.fieldName}</div>
             ))}
             <Login entry={plan.main} latest={latest.has(plan.main.index)} />
-            {automatic && <OpenInBitwardenButton itemId={plan.main.item.id} />}
+            <OpenInBitwardenButton itemId={plan.main.item.id} />
             {plan.sources.map(({ entry, information }) => (
               <div key={entry.index}>
                 <Login entry={entry} latest={latest.has(entry.index)} />
-                {automatic && <OpenInBitwardenButton itemId={entry.item.id} />}
+                <OpenInBitwardenButton itemId={entry.item.id} />
                 {information.length > 0 && <p className="text-xs">{information.join(" · ")}</p>}
               </div>
             ))}
           </AccordionContent>
         </AccordionItem>
       </Accordion>
-    </div>
+    </>
   );
 }
 
 function JoinFlow({ group, vault, close }: {
   group: DuplicateGroup; vault: DecryptedVault; close: () => void;
 }) {
-  const { decryptedVault, originalVault, currentCounts, applyVaultChanges } = useJsonImported();
+  const { decryptedVault, currentCounts, applyVaultChanges } = useJsonImported();
   const [step, setStep] = useState<Step>("Select");
-  const [mode, setMode] = useState<Mode>("automatic");
   const [main, setMain] = useState<DuplicateEntry>();
   const [selections, setSelections] = useState(() => new Set<DuplicateEntry>(group.selected ? group.entries : []));
   const [verified, setVerified] = useState(new Set<string>());
@@ -433,52 +329,34 @@ function JoinFlow({ group, vault, close }: {
   const isLatest = (entry: DuplicateEntry) => latest.size < group.entries.length && latest.has(entry.index);
   const current = vault === decryptedVault && group.entries.every(entry => vault.items[entry.index] === entry.item);
   const selecting = step === "Select";
-  const isAutomatic = mode === "automatic" && !selecting;
+  const confirming = step === "Confirm";
 
   // The preview, final totals and applied snapshot must all come from the same plan.
-  const { plan, selectedSources, review, automatic, itemSummary, error } = useMemo(() => {
+  const { selectedSources, result, itemSummary, error } = useMemo(() => {
     if (!current) return { error: "The vault changed. Close this dialog and start again." };
     if (!main || !selections.size) return {};
     try {
       const input = Array.from(selections, entry => ({
         entryIndex: entry.index, uriIndexes: getUrls(entry.item).map(url => url.index),
       }));
-      if (isAutomatic) {
-        const result = prepareAutomaticJoin(vault, group, main.index, input, verified, {
-          action, excludedUrls, totp: totpChoice, backupSources, passkeys, excludedFields, archiveApprovals,
-        });
-        return {
-          plan: result.plan,
-          automatic: result,
-          itemSummary: describeItemChange(currentCounts, countVaultItems(result.newVault)),
-          review: {
-            urls: result.addedUrls, skipped: result.omittedUrls,
-            candidates: action === "archive" ? result.archived : result.removed, retained: result.retained,
-          },
-        };
-      }
-      const plan = generateJoinPlan(group, main.index, input, selecting ? "automatic" : "manual");
       if (selecting) {
-        return { plan, selectedSources: new Map(plan.sources.map(source => [source.entry, source])) };
+        const plan = generateJoinPlan(group, main.index, input);
+        return { selectedSources: new Map(plan.sources.map(source => [source.entry, source])) };
       }
-      return { plan, review: prepareManualReview(plan, verified, excludedUrls) };
+      const result = prepareAutomaticJoin(vault, group, main.index, input, verified, {
+        action, excludedUrls, totp: totpChoice, backupSources, passkeys, excludedFields, archiveApprovals,
+      });
+      return { result, itemSummary: describeItemChange(currentCounts, countVaultItems(result.newVault)) };
     } catch {
       return { error: "Unable to prepare this join. Review your selection." };
     }
-  }, [current, vault, currentCounts, group, main, selections, verified, excludedUrls, selecting, isAutomatic, action, totpChoice,
+  }, [current, vault, currentCounts, group, main, selections, verified, excludedUrls, selecting, action, totpChoice,
     backupSources, passkeys, excludedFields, archiveApprovals]);
 
   function choose(entry: DuplicateEntry, action: LoginAction) {
     if (action === "Keep") setMain(entry);
     else if (entry === main) setMain(undefined);
     setSelections(updateSet(selections, entry, action === "Join"));
-  }
-
-  function changeMode(next: Mode) {
-    if (mode === next) return;
-    resetTransfers();
-    if (vault !== originalVault) setVerified(new Set());
-    setMode(next);
   }
 
   function chooseTotp(source: JoinSource, action: KeyAction, existing: boolean) {
@@ -504,14 +382,6 @@ function JoinFlow({ group, vault, close }: {
     setPasskeys(next);
   }
 
-  function resetTransfers() {
-    setReviewSource(undefined);
-    setTotpChoice(undefined);
-    setBackupSources(new Map());
-    setPasskeys(new Map());
-    setArchiveApprovals(new Set());
-  }
-
   function changeAction(next: DuplicateAction) {
     setRemovalReview(null);
     setArchiveApprovals(new Set());
@@ -524,7 +394,11 @@ function JoinFlow({ group, vault, close }: {
       changeAction(action === "remove" ? "archive" : action);
       setStep("Verify");
     } else {
-      resetTransfers();
+      setReviewSource(undefined);
+      setTotpChoice(undefined);
+      setBackupSources(new Map());
+      setPasskeys(new Map());
+      setArchiveApprovals(new Set());
       setVerified(new Set());
       setExcludedUrls(new Set());
       setExcludedFields(new Set());
@@ -532,33 +406,31 @@ function JoinFlow({ group, vault, close }: {
     }
   }
 
-  const summary = useMemo(() => step === "Confirm" && automatic ? summarizeJoin(automatic) : undefined, [step, automatic]);
+  const plan = result?.plan;
+  const summary = useMemo(() => confirming && result ? summarizeJoin(result) : undefined, [confirming, result]);
   const removals = summary?.sources.filter(source => source.outcome === "removed");
-  const hasChanges = automatic && automatic.newVault !== automatic.expectedVault;
-  const confirming = step === "Confirm" && isAutomatic;
+  const hasChanges = result && result.newVault !== result.expectedVault;
+
   function verifyUrl(key: string, checked: boolean) {
     setVerified(updateSet(verified, key, checked));
     setExcludedUrls(updateSet(excludedUrls, key, !checked));
   }
   const urlApproval = { verified, excludedUrls, onVerify: verifyUrl };
-  const byLogin = step === "Verify" && automatic && (group.selected || automatic.plan.main.item.fields?.length ||
-    automatic.plan.sources.some(source => source.totp || source.passkeys || source.entry.item.fields?.length));
+  const byLogin = plan && (group.selected || plan.main.item.fields?.length ||
+    plan.sources.some(source => source.totp || source.passkeys || source.entry.item.fields?.length));
 
   function apply() {
-    if (!confirming || !hasChanges || !current || !automatic || !summary ||
-        decryptedVault !== automatic.expectedVault || (automatic.removed.length && removalReview !== automatic)) return;
-    applyVaultChanges(automatic, summary);
+    if (!confirming || !hasChanges || !current || !result || !summary ||
+        decryptedVault !== result.expectedVault || (result.removed.length && removalReview !== result)) return;
+    applyVaultChanges(result, summary);
     close();
   }
 
-  const title = selecting ? "Choose logins to join"
-    : step === "Verify" ? "Verify access"
-    : isAutomatic ? "Confirm local join" : "Review manual join";
-  const kept = plan?.main ?? main;
-  const keptWarning = !kept ? undefined
-    : getRevision(kept) === null ? "The main login’s modification date is unknown."
-    : latest.size > 0 && !latest.has(kept.index) ? "Another login is newer. Check which credentials to keep." : undefined;
-  const backups = automatic ? [...automatic.totpBackups, ...automatic.passkeys].filter(option => option.fieldName).length : 0;
+  const title = selecting ? "Choose logins to join" : confirming ? "Confirm local join" : "Verify access";
+  const keptWarning = !main ? undefined
+    : getRevision(main) === null ? "The main login’s modification date is unknown."
+    : latest.size > 0 && !latest.has(main.index) ? "Another login is newer. Check which credentials to keep." : undefined;
+  const backups = result ? [...result.totpBackups, ...result.passkeys].filter(option => option.fieldName).length : 0;
 
   return (
     <>
@@ -579,25 +451,25 @@ function JoinFlow({ group, vault, close }: {
             ))}
           </div>
         )}
-        {current && !selecting && kept && (
-          <div className={confirming ? "space-y-2 pt-3 empty:hidden" : "space-y-2 border-b py-4"}>
-            {!confirming && (
+        {step === "Verify" && result && plan && (
+          <>
+            <div className="space-y-2 border-b py-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 basis-48 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
-                      {step === "Confirm" ? "Edit in Bitwarden" : <><UserCheck className="size-3.5" /> Keeping</>}
+                      <UserCheck className="size-3.5" /> Keeping
                     </span>
-                    <strong className="font-semibold">{kept.displayName}</strong>
-                    <LoginIndicators item={kept.item} />
+                    <strong className="font-semibold">{plan.main.displayName}</strong>
+                    <LoginIndicators item={plan.main.item} />
                   </div>
-                  {byLogin && automatic ? (
-                    <EntryDetails key={reviewSource} entry={automatic.plan.main} kept passkeyNumbers={automatic.keptPasskeyNumbers} />
-                  ) : step === "Verify" && plan ? (
+                  {byLogin ? (
+                    <EntryDetails key={reviewSource} entry={plan.main} kept passkeyNumbers={result.keptPasskeyNumbers} />
+                  ) : (
                     <Accordion>
                       <AccordionItem>
                         <AccordionTrigger className="max-w-full flex-none items-center gap-1 py-0 text-[13px] font-normal text-primary">
-                          <span className="text-muted-foreground"><bdi>{usernameLabel(kept)}</bdi> ·</span> Details
+                          <span className="text-muted-foreground"><bdi>{usernameLabel(plan.main)}</bdi> ·</span> Details
                         </AccordionTrigger>
                         <AccordionContent className="space-y-2 pt-2 pb-0">
                           <div className="text-xs text-muted-foreground">Modified {formatRevision(plan.main)}</div>
@@ -606,66 +478,36 @@ function JoinFlow({ group, vault, close }: {
                         </AccordionContent>
                       </AccordionItem>
                     </Accordion>
-                  ) : (
-                    <div className="text-sm text-muted-foreground">
-                      <bdi>{usernameLabel(kept)}</bdi>{step === "Confirm" && !isAutomatic && " · Your local copy stays unchanged."}
-                    </div>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
-                  {step === "Verify" && (
-                    <div className="inline-flex gap-0.5 rounded-lg bg-muted p-1" role="group" aria-label="Join method">
-                      {(["automatic", "manual"] as const).map(value => (
-                        <Button key={value} aria-pressed={mode === value} size="sm"
-                          variant={mode === value ? "default" : "ghost"} onClick={() => changeMode(value)}>
-                          {value === "manual" ? "Manual" : "Automatic"}<span className="sr-only"> join</span>
-                        </Button>
-                      ))}
-                    </div>
-                  )}
-                  <OpenInBitwardenButton itemId={kept.item.id} />
-                </div>
+                <OpenInBitwardenButton itemId={plan.main.item.id} />
               </div>
-            )}
-            {keptWarning && <Warnings reasons={[keptWarning]} />}
-            {main && plan && plan.main.item !== main.item && (
-              <Warnings reasons={["Manual review uses the main login from the original export. Local changes have not been applied to Bitwarden."]} />
-            )}
-          </div>
-        )}
-        {step === "Verify" && plan && (
-          <div className="join-verify">
-            {byLogin && automatic ? (
-              <VerifyLogin result={automatic} selected={reviewSource} onSelect={setReviewSource}
+              {keptWarning && <Warnings reasons={[keptWarning]} />}
+            </div>
+            {byLogin ? (
+              <VerifyLogin result={result} selected={reviewSource} onSelect={setReviewSource}
                 {...urlApproval}
                 onTotp={chooseTotp} onPasskeys={choosePasskey}
                 onField={(key, checked) => setExcludedFields(updateSet(excludedFields, key, !checked))} />
             ) : <VerifyUrls plan={plan} {...urlApproval} />}
-            {!automatic && (
-              <section className="space-y-3">
-                <h3>Manual checklist</h3>
-                <p className="text-[13px] leading-5 text-muted-foreground">Copy approved URLs and match rules in Bitwarden. Passkeys and TOTP keys stay on their original logins.</p>
-                <Warnings reasons={["Check attachments and recent edits before archiving or deleting a login."]} />
-              </section>
-            )}
-          </div>
+          </>
         )}
-        {step === "Confirm" && plan && review && (
+        {result && summary && (
           <>
-            <ReviewChanges plan={plan} review={review} automatic={automatic} summary={summary} latest={latest}
+            {keptWarning && <div className="pt-3"><Warnings reasons={[keptWarning]} /></div>}
+            <ReviewChanges result={result} summary={summary} latest={latest}
               onActionChange={changeAction}
               onApprove={(source, approved) => {
-                if (!automatic) return;
                 setRemovalReview(null);
                 const index = source.entry.index;
-                if (automatic.totp?.canArchiveOrRemove && source === automatic.totp.source) {
+                if (result.totp?.canArchiveOrRemove && source === result.totp.source) {
                   setTotpChoice({ sourceIndex: index, approvedAction: approved && action !== "keep" ? action : undefined });
                 } else {
                   setArchiveApprovals(approved ? new Set(archiveApprovals).add(index)
-                    : withdrawArchiveApproval(automatic, archiveApprovals, index));
+                    : withdrawArchiveApproval(result, archiveApprovals, index));
                 }
               }} />
-            {automatic && !hasChanges && <p className="pb-3" role="status">No changes to apply.</p>}
+            {!hasChanges && <p className="pb-3" role="status">No changes to apply.</p>}
           </>
         )}
       </div>
@@ -678,18 +520,18 @@ function JoinFlow({ group, vault, close }: {
               {selections.size} joining · {group.entries.length - selections.size - (main ? 1 : 0)} ignored
             </span>
           )}
-          {step === "Verify" && review && (
+          {step === "Verify" && result && (
             <span className="sr-only">
-              {count(review.urls.length, "URL")} to add.
-              {review.skipped.length > 0 && ` ${review.skipped.length} skipped.`}
-              {automatic && (automatic.totp || kept?.totpStatus === "configured") && " 1 active TOTP key."}
-              {automatic?.passkeys.some(key => key.action === "active") && " 1 active passkey to copy."}
+              {count(result.addedUrls.length, "URL")} to add.
+              {result.omittedUrls.length > 0 && ` ${result.omittedUrls.length} skipped.`}
+              {(result.totp || result.plan.main.totpStatus === "configured") && " 1 active TOTP key."}
+              {result.passkeys.some(key => key.action === "active") && " 1 active passkey to copy."}
             </span>
           )}
           {step === "Verify" && backups > 0 && <span>{count(backups, "hidden field")} to add · Review original logins next</span>}
-          {step === "Confirm" && automatic && (
+          {confirming && result && (
             <div className="space-y-1">
-              <strong className={`whitespace-pre-line ${automatic.removed.length ? "text-destructive" : ""}`}>{itemSummary}</strong>
+              <strong className={`whitespace-pre-line ${result.removed.length ? "text-destructive" : ""}`}>{itemSummary}</strong>
               <p className="text-muted-foreground">Local copy only · Undo available</p>
             </div>
           )}
@@ -699,24 +541,23 @@ function JoinFlow({ group, vault, close }: {
             ? <Button variant="outline" onClick={close}>Cancel</Button>
             : <Button variant="outline" onClick={back}><ArrowLeft /> Back</Button>}
           {step === "Select" && (
-            <Button disabled={!plan} onClick={() => setStep("Verify")}>Review join <ArrowRight /></Button>
+            <Button disabled={!selectedSources} onClick={() => setStep("Verify")}>Review join <ArrowRight /></Button>
           )}
           {step === "Verify" && (
-            <Button disabled={!review} onClick={() => setStep("Confirm")}>Review changes <ArrowRight /></Button>
+            <Button disabled={!result} onClick={() => setStep("Confirm")}>Review changes <ArrowRight /></Button>
           )}
-          {step === "Confirm" && !isAutomatic && <Button onClick={close}>Done</Button>}
-          {confirming && (automatic?.removed.length ? (
-            <Dialog open={removalReview === automatic} onOpenChange={open => setRemovalReview(open ? automatic : null)}>
+          {confirming && (result?.removed.length ? (
+            <Dialog open={removalReview === result} onOpenChange={open => setRemovalReview(open ? result : null)}>
               <DialogTrigger render={<Button variant="destructive" />}>Review removal</DialogTrigger>
               <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={false}>
                 <DialogHeader>
-                  <DialogTitle>Remove {count(automatic.removed.length, "login")} from the export?</DialogTitle>
+                  <DialogTitle>Remove {count(result.removed.length, "login")} from the export?</DialogTitle>
                   <DialogDescription>
                     The new export will exclude these entire logins. The original file stays unchanged. Keep it as a backup.
                   </DialogDescription>
                 </DialogHeader>
                 <ul className="space-y-2 [overflow-wrap:anywhere]">
-                  {automatic.removed.map((source, index) => (
+                  {result.removed.map((source, index) => (
                     <li key={source.entry.index}>
                       <bdi className="font-semibold">{source.entry.displayName}</bdi>
                       {removals?.[index].reused?.map(label => <p key={label}>{label}</p>)}
@@ -729,13 +570,13 @@ function JoinFlow({ group, vault, close }: {
                 </ul>
                 <DialogFooter>
                   <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-                  <Button variant="destructive" onClick={apply}>Join and remove {count(automatic.removed.length, "login")}</Button>
+                  <Button variant="destructive" onClick={apply}>Join and remove {count(result.removed.length, "login")}</Button>
                 </DialogFooter>
               </DialogContent>
             </Dialog>
           ) : (
             <Button disabled={!hasChanges || !current} onClick={apply}>
-              {automatic?.archived.length ? `Join and archive ${count(automatic.archived.length, "login")}` : "Apply local join"}
+              {result?.archived.length ? `Join and archive ${count(result.archived.length, "login")}` : "Apply local join"}
             </Button>
           ))}
         </div>

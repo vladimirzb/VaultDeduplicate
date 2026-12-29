@@ -13,7 +13,7 @@ export default function ProgressPage() {
     return (
       <section className="space-y-1 rounded-xl border bg-card p-8 text-center text-sm" role="status">
         <h2 className="font-semibold">No joins yet</h2>
-        <p className="text-muted-foreground">Automatic joins you apply during this session will appear here.</p>
+        <p className="text-muted-foreground">Joins you apply during this session will appear here.</p>
       </section>
     );
   }

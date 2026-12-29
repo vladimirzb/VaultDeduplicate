@@ -78,7 +78,7 @@ Hover over the ⓘ beside **Extra fields won’t transfer** or focus it with **T
 
 **2. Verify the websites and review the archive**
 
-Select **Review join**. On **Verify access**, leave **Automatic** selected. Select each source in turn. Under **Compare logins**, check its website and autofill rule, then select the checkbox beside the address. Key transfers are off by default.
+Select **Review join**. On **Verify access**, select each source in turn. Under **Compare logins**, check its website and autofill rule, then select the checkbox beside the address. Key transfers are off by default.
 
 | Verify the destinations | Confirm the local changes |
 | --- | --- |
@@ -117,17 +117,6 @@ Choose **Back** and change the passkey to **Copy backup to Demo main login**. Re
 ![Verify access with a TOTP backup and a passkey backup selected for Demo protected login, with all key values hidden](docs/screenshots/key-backups.png)
 
 To try archiving a backup source, start a fresh join. Keep *Demo protected login*, join *Demo same-domain login* and verify its website. Select **Copy backup to Demo protected login** → **Review changes**. Choose **Archive** on *Demo same-domain login*, then **Join and archive 1 login**. The archived login keeps its original TOTP key. The protected login keeps its active key and gets a hidden copy of the other key.
-
-</details>
-
-<details>
-<summary><strong>Preview a manual join without changing the vault</strong></summary>
-
-Choose **Keep** for *Demo main login* and **Join** for both logins marked **TOTP**. Choose **Review join** → **Manual**. Verify both sample websites and choose **Review changes**. The app lists each URL and match rule. Both sources must stay active because they hold two-factor keys.
-
-![Manual review with two URLs ready to copy, no archive candidates and two logins to keep for review](docs/screenshots/manual-join.png)
-
-Choose **Done** to close the review. Your working copy stays unchanged.
 
 </details>
 
@@ -260,7 +249,7 @@ A matching hash checks file integrity. It cannot establish who published the fil
 
 ## Review your vault
 
-**Keep your original export.** Automatic joins change a local copy. [Importing it into Bitwarden](#save-a-new-encrypted-copy) adds entries and can create more duplicates.
+**Keep your original export.** Joins change a local copy. [Importing it into Bitwarden](#save-a-new-encrypted-copy) adds entries and can create more duplicates.
 
 ### Open a password-protected export
 
@@ -287,31 +276,17 @@ Every vault opens in **Balanced** mode. Switching modes rebuilds the groups and 
 **Why grouped?** shows the direct matches that connect a detected group. One login can link two different sites, so check each site before joining. Search and sort apply to all groups, with up to 200 groups per page.
 
 1. **Select** · Logins checked in **All items** or **Edit group** start on **Join**. Untouched suggestions start on **Ignore**. Choose **Keep** for one login and set at least one other to **Join**. If you change which login to keep, the previous one returns to **Ignore** and your other **Join** choices stay in place. URLs are read-only here.
-2. **Verify** · Choose **Review join**. In **Verify access**, select a method and choose which URLs to transfer. Review each full address and autofill rule, even when passwords match. URLs that need verification start unchecked and stay skipped until you select them. For automatic joins, also choose what to do with TOTP keys, passkeys and custom fields.
-3. **Confirm** · Choose **Review changes**. Check what each login contributes, which transfers were skipped and what happens to the originals. In the automatic join diagram, approve each protected login you want to archive.
+2. **Verify** · Choose **Review join**. In **Verify access**, choose which URLs, TOTP keys, passkeys and custom fields to copy. Check each address and autofill rule, even when passwords match. URLs that need verification start unchecked and stay skipped until you select them. Use the eye beside an address to reveal embedded credentials. Returning to login selection resets all transfer choices.
+3. **Confirm** · Choose **Review changes**. Follow the arrows to the kept login. Check each original’s status, skipped transfers and warnings. Approve each protected login you want to archive and check the counts before confirming the local join.
 
-| Method | How to apply the changes |
-| --- | --- |
-| **Automatic** (default) | Follow the arrows to the kept login. Review each original’s status and any warnings on its card. Check the counts before confirming the local join. |
-| **Manual** | Use the checklist to edit your login in Bitwarden. Copy each approved URL, set its match rule and review **Archive candidates** yourself. |
-
-Embedded credentials in a URL stay masked until you use the eye beside the address. Manual copying includes those credentials, so reveal the protected addresses you want to copy first. Clipboard history may retain them.
-
-In the automatic preview, expand the URL count for full addresses and match rules. Open **Checks** to see whether usernames, passwords and access settings match in the export and to review active keys and backups. **Details** shows modification dates, ignored logins and backup field names.
-
-<details>
-<summary><strong>Switching from automatic to manual review</strong></summary>
-
-Switching methods preserves unchecked custom fields and clears key choices. Returning to login selection resets all transfer choices. The manual checklist uses the main login in the original export. If you copied one of two new URLs locally and then verify both URLs in manual review, the checklist still shows both. The online login hasn’t changed.
-
-</details>
+In the preview, expand the URL count for full addresses and match rules. Open **Checks** to see whether usernames, passwords and access settings match in the export and to review active keys and backups. **Details** shows modification dates, ignored logins and backup field names.
 
 > [!IMPORTANT]
 > Before archiving or deleting a source in Bitwarden, save and test the main login. Check the source for attachments and edits made since the export. If either login has changed online, start with a fresh export.
 
 ### Choose what happens to the originals
 
-For automatic joins, the menu above the diagram controls what happens to sources that pass the [join safeguards](#why-a-login-stays).
+The menu above the diagram controls what happens to sources that pass the [join safeguards](#why-a-login-stays).
 
 | Choice | What happens to each eligible source |
 | --- | --- |
@@ -349,7 +324,7 @@ In this demo, *Demo main login* receives a URL and the active TOTP key from *Dem
 
 ### Why a login stays
 
-Both join previews explain why a login stays active. When names are blank or look identical, the diagram and passkey menus add an item number. That number stays with the login throughout the session, even after removals. Paste the full label into search to find it.
+The join preview explains why a login stays active. When names are blank or look identical, the diagram and passkey menus add an item number. That number stays with the login throughout the session, even after removals. Paste the full label into search to find it.
 
 | What the app finds | What happens |
 | --- | --- |
@@ -357,8 +332,6 @@ Both join previews explain why a login stays active. When names are blank or loo
 | Different or missing usernames | The source stays active. Its keys stay on the original login. Check each new URL before adding it to the kept login. |
 | Conflicting match rules for one URL or different [HTTP authentication settings](https://bitwarden.com/help/basic-auth-autofill/) | The app blocks the transfer and keeps the source. Verifying the URL cannot override the conflict. |
 | Newer source, missing or invalid date, or missing time zone | The source stays active so you can check which login is current. |
-| Missing, invalid or repeated ID on either login | **Open in Bitwarden** is unavailable for the affected login. Manual review excludes the source from **Archive candidates**. |
-| Local edits to a source | Manual review skips its transfers. Use **Undo** or open a fresh export. |
 | Different password reprompt settings | Verify each new URL separately. Keys stay on their original logins and the source stays active. |
 | TOTP key | Removal requires an exact match with the final active key, approval for that login and all other safety checks. A backup alone never allows removal. |
 | Passkeys | Copy every passkey as active or as a backup, then approve archiving separately. The app never removes a login with passkeys. |
@@ -377,7 +350,7 @@ Passkeys are numbered across the join, starting with the kept login. The same nu
 
 Open **Entry details** to inspect individual values. Sensitive values start masked. Switching sources preserves your choices. When sources share a proposed URL and rule, checking or unchecking it applies to all the contributors.
 
-Automatic joins leave keys unchanged by default. Choose backups on each TOTP or passkey separately. Each backup option names the kept login and shows **(Hidden custom field)**. The kept login’s existing active keys are never overwritten. The export can’t tell you which keys still work.
+Joins leave keys unchanged by default. Choose backups on each TOTP or passkey separately. Each backup option names the kept login and shows **(Hidden custom field)**. The kept login’s existing active keys are never overwritten. The export can’t tell you which keys still work.
 
 <details>
 <summary><strong>Notes and custom fields</strong></summary>
@@ -441,7 +414,7 @@ The first source you select for a shared TOTP or passkey backup supplies the hid
 
 | Open | What to check |
 | --- | --- |
-| **Progress** | Select an automatic join to see what it copied, archived, removed or left active. The tab counts joins applied this session. |
+| **Progress** | Select a join to see what it copied, archived, removed or left active. The tab counts joins applied this session. |
 | **Archived** | Review originals, newest first, including items archived before you opened the vault. Trash and removed items are excluded. |
 | **All items** | Check the **Status** column for **Active**, **Archived** or **In trash**. Only active logins can be selected for a join. |
 | **View JSON** | Inspect the current vault from any tab, even before the first join. Sensitive values start masked. |
@@ -485,11 +458,11 @@ If the vault exceeds [Bitwarden’s import limits](https://bitwarden.com/help/im
 ## Privacy
 
 - **Local processing.** Decryption, comparison and encryption run on your device. The app has no analytics or automatic update client. [Window security rules](electron/windowSecurity.ts) block network requests from the interface. Only the Flatpak package adds an OS-level network restriction.
-- **External links.** If you confirm **Open in Bitwarden**, the app opens a `vault.bitwarden.com` link containing the selected item ID in your default browser. The browser has its own network access. Demo links are disabled.
+- **External links.** If you confirm **Open in Bitwarden**, the app opens a `vault.bitwarden.com` link containing the selected item ID in your default browser. The browser has its own network access. Links are disabled in demos and for items with missing, invalid or repeated IDs.
 - **Sensitive data.** Use the eye icons or select masked lines in **View JSON** or **Compare JSON** to reveal individual values. **Reveal all** applies to the current item, duplicate group or JSON page. Use **Hide all** or **Esc** to mask values again. Closing the dialog, changing pages or switching away from the app also hides them.
-- **After use.** Close the vault when finished. The unlocked vault is held in memory while you work. Complete memory erasure cannot be guaranteed, and clipboard managers may retain copied URLs.
+- **After use.** Close the vault when finished. The unlocked vault is held in memory while you work. Complete memory erasure cannot be guaranteed.
 
-Read about [encryption and security limits](docs/development.md#cryptography) or [how joins protect source entries](docs/development.md#manual-and-automatic-joining).
+Read about [encryption and security limits](docs/development.md#cryptography) or [how joins protect source entries](docs/development.md#local-joins).
 
 ## Development
 
@@ -506,7 +479,7 @@ npm run dev
 | `npm run dev` | Build and open the desktop app. |
 | `npm run build` | Check types and build the interface and desktop bridge in `dist/` without launching Electron. |
 | `npm test` | Run the tests, including encrypted files generated with the Bitwarden SDK using PBKDF2 and Argon2id. |
-| `npm run test:ui` | After building, check the demo join, encrypted save and reopen, Undo, manual review after a local join and a large synthetic vault in Electron. |
+| `npm run test:ui` | After building, check the demo join, encrypted save and reopen, Undo and a large synthetic vault in Electron. |
 
 <details>
 <summary><strong>Why does the desktop bridge use <code>.cts</code>?</strong></summary>

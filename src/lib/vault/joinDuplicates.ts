@@ -371,30 +371,21 @@ function getWarnings(
   };
 }
 
-// Generate instructions without modifying the imported vault.
 export function generateJoinPlan(
   group: DuplicateGroup,
   mainIndex: number,
-  selections: JoinSelection[],
-  mode: "manual" | "automatic" = "manual"
+  selections: JoinSelection[]
 ): JoinPlan {
   if (group.entries.some(entry => !isActiveLogin(entry.item))) {
     throw new Error("Only active logins can be joined.");
   }
   const remaining = new Map(group.entries.map(entry => [entry.index, entry]));
-  const kept = remaining.get(mainIndex);
+  const mainEntry = remaining.get(mainIndex);
 
-  if (!kept) {
+  if (!mainEntry) {
     throw new Error("Select a main item");
   }
   remaining.delete(mainIndex);
-
-  // A local join never updates the main login in Bitwarden.
-  const mainEntry = mode === "manual" && kept.original !== kept.item
-    ? { ...kept, item: kept.original, totpStatus: getTotpStatus(kept.original.login?.totp),
-        totpLabel: kept.original.login?.totp ? kept.totpLabel : "None",
-        hasPasskey: !!kept.original.login?.fido2Credentials?.length }
-    : kept;
 
   if (selections.length === 0) {
     throw new Error("Select at least one item to join");
@@ -440,10 +431,8 @@ export function generateJoinPlan(
     if (areDifferent(mainEntry.item.login?.httpAuthenticationEnabled, sourceEntry.item.login?.httpAuthenticationEnabled)) {
       source.credentialsMatch = false;
       source.transferBlock = "Different HTTP authentication settings. Keep the URL rules separate.";
-    } else if (mode === "manual" && sourceEntry.original !== sourceEntry.item) {
-      source.transferBlock = "This source has local changes. Undo them or open a fresh Bitwarden export.";
+      source.warnings.push(source.transferBlock);
     }
-    if (source.transferBlock) source.warnings.push(source.transferBlock);
 
     // Warn if removing an item would discard unselected URLs.
     if (sourceUrls.some(url => !urlIndexes.has(url.index) && !existingKeys.has(getUrlKey(url)))) {
@@ -526,7 +515,7 @@ export function generateJoinPlan(
       skipped.push({ url, reason });
       continue;
     }
-    if (mode === "automatic" && !url.records.every(record => compatibleRecords(url.records[0], record))) {
+    if (!url.records.every(record => compatibleRecords(url.records[0], record))) {
       skipped.push({ url, reason: "Conflicting additional URL properties" });
       continue;
     }
@@ -551,38 +540,10 @@ export function matchesUrl(url: JoinUri, record: VaultUri) {
   return record.uri === url.uri && (record.match ?? null) === url.match && compatibleRecords(record, url.record);
 }
 
-// Both join modes must account for every complete source URL before suggesting removal.
+// Account for every complete source URL before suggesting removal.
 export function removalReasons(source: JoinSource, finalUrls: VaultUri[]) {
   const reasons = [...source.warnings];
   const preserved = getUrls(source.entry.item).every(url => finalUrls.some(final => matchesUrl(url, final)));
   if (!preserved) reasons.push("Not all URL records have been preserved");
   return reasons;
-}
-
-// Manual instructions must never suggest removing a source with an unverified URL.
-export function prepareManualReview(plan: JoinPlan, verified: ReadonlySet<string>, excluded?: ReadonlySet<string>) {
-  const urls: JoinUrl[] = [];
-  const skipped = [...plan.skipped];
-  for (const url of plan.urlsToAdd) {
-    const reason = urlOmission(url, verified, excluded);
-    if (reason) skipped.push({ url, reason });
-    else urls.push(url);
-  }
-  // A manual transfer only copies the address and its match rule.
-  const finalUrls = [
-    ...getUrls(plan.main.item).map(url => url.record),
-    ...urls.map(({ uri, match }) => ({ uri, match })),
-  ];
-  const retained: { source: JoinSource; reasons: string[] }[] = [];
-  const candidates: JoinSource[] = [];
-  for (const source of plan.sources) {
-    const reasons = removalReasons(source, finalUrls);
-    if (!plan.main.uniqueId || !source.entry.uniqueId) {
-      reasons.push("Missing, invalid or duplicate item ID. Verify the entries in Bitwarden.");
-    }
-    if (source.totp) reasons.push("Contains TOTP");
-    if (reasons.length) retained.push({ source, reasons });
-    else candidates.push(source);
-  }
-  return { urls, skipped, retained, candidates };
 }

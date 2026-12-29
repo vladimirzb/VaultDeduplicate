@@ -31,11 +31,8 @@ export function bitwardenURL(id: unknown) {
 }
 
 export function restrictSession(profile: Session, uiDirectory: string) {
-  // Manual joins copy selected URLs. Never grant clipboard read access.
-  profile.setPermissionCheckHandler((contents, permission) =>
-    permission === "clipboard-sanitized-write" && contents?.getURL() === entryURL);
-  profile.setPermissionRequestHandler((contents, permission, respond, details) =>
-    respond(permission === "clipboard-sanitized-write" && details.isMainFrame && contents.getURL() === entryURL));
+  profile.setPermissionCheckHandler(() => false);
+  profile.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
   profile.on("will-download", (event) => event.preventDefault());
   profile.webRequest.onBeforeRequest(({ url }, respond) => respond({ cancel: !localAsset(url) }));
   profile.protocol.handle("vault", async (request) => {

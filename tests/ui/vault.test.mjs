@@ -228,7 +228,7 @@ test("identical logins keep their import positions and canceling a save keeps th
   await button("All items 2").waitFor();
 });
 
-test("join masks URL credentials, gates manual copying and shows password equality separately from access", async t => {
+test("join masks URL credentials through review and shows password equality separately from access", async t => {
   const { page, button, dialog, choose, expand, unlock } = await launch(t);
   const items = ["Main", "Restricted", "Phone"].map(name => ({
     name, id: crypto.randomUUID(), type: 1, revisionDate: "2026-01-01T00:00:00Z", reprompt: 0,
@@ -270,23 +270,21 @@ test("join masks URL credentials, gates manual copying and shows password equali
   await page.keyboard.press("Escape");
   await eye.waitFor();
   assert.ok(!(await dialog.innerHTML()).includes(secret));
-  await button("Manual join").click();
   for (const target of ["secure.example.com", "work.example.com", "redirect.example.com"]) {
     await dialog.getByRole("checkbox", { name: new RegExp(target) }).click();
   }
   await button("Review changes").click();
-  const copy = button(/^Copy https:.*secure\.example/);
-  const redirectCopy = button(/^Copy https:.*redirect\.example/);
-  const all = button("Copy all URLs");
-  assert.ok(await copy.isDisabled() && await redirectCopy.isDisabled() && await all.isDisabled());
+  await button("3 URLs", dialog).click();
+  await eye.waitFor();
+  await redirectEye.waitFor();
   assert.ok(!(await dialog.innerHTML()).includes(secret));
   await eye.click();
-  assert.ok(await copy.isEnabled() && await redirectCopy.isDisabled() && await all.isDisabled());
+  assert.ok((await dialog.innerText()).includes(secret));
+  await redirectEye.waitFor();
   await redirectEye.click();
-  assert.ok(await redirectCopy.isEnabled() && await all.isEnabled());
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await eye.waitFor();
-  assert.ok(await copy.isDisabled() && await redirectCopy.isDisabled() && await all.isDisabled());
+  await redirectEye.waitFor();
   assert.ok(!(await dialog.innerHTML()).includes(secret));
   await page.keyboard.press("Escape");
 });
@@ -570,27 +568,17 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   assert.equal(await button(/^URLs for autofill/, dialog).count(), 0);
   assert.equal(await dialog.getByText(/Contains TOTP|These sources use TOTP/).count(), 0);
   assert.equal(await dialog.getByText(/Local copy only/).count(), 0);
-  assert.equal(await button("Automatic join").getAttribute("aria-pressed"), "true");
-  await button("Manual join").click();
-  const destinations = box(/checked this destination/);
-  await destinations.first().waitFor();
-  assert.equal(await destinations.count(), 2);
-  await dialog.getByText("https://account.example.com", { exact: true }).click();
-  assert.ok(await box(/checked this destination.*account\.example\.com/).isChecked());
+  assert.equal(await button(/^(Automatic|Manual) join$/, dialog).count(), 0);
+  await entries.getByText("https://account.example.com", { exact: true }).click();
+  assert.ok(await firstUrl.isChecked());
   await button("Review changes").click();
   await dialog.getByText(/URL requires verification/).waitFor();
   await button("Back").click();
-  await box(/checked this destination.*secure\.example\.com/).click();
-  await button("Review changes").click();
-  await button("Copy all URLs").waitFor();
-  assert.equal(await preview.count(), 0);
-  await dialog.getByText("Keep both logins active").waitFor();
-  assert.equal(await dialog.getByText(/Archive candidates/).count(), 0);
-  await button("Back").click();
-  await button("Automatic join").click();
   assert.ok(await firstUrl.isChecked());
   const reviewSame = button("Review Demo same-domain login", dialog);
   const reviewProtected = button("Review Demo protected login", dialog);
+  await reviewProtected.click();
+  await protectedUrl.click();
   const active = dialog.getByRole("combobox", { name: "TOTP for Demo same-domain login" });
   const backup = dialog.getByRole("combobox", { name: "TOTP for Demo protected login" });
   const backupLabel = /Copy backup to Demo main login\s*\(Hidden custom field\)/;
@@ -1471,14 +1459,12 @@ test("a conflicting field stays masked and copies under a numbered name without 
   const fieldChoice = dialog.getByRole("checkbox", { name: "Copy custom field 1 from Source" });
   assert.ok(await fieldChoice.isEnabled() && await fieldChoice.isChecked());
   await fieldChoice.click();
-  await button("Manual join").click();
-  await button("Automatic join").click();
-  assert.ok(!await fieldChoice.isChecked());
   await button("Review Source").getByText("1 custom field skipped").waitFor();
   await button("Review changes").click();
   await sourceCard("Source").getByText("1 custom field skipped").waitFor();
   assert.equal(await button("Archive Source").count(), 0);
   await button("Back").click();
+  assert.ok(!await fieldChoice.isChecked());
   await fieldChoice.click();
   await button(/^Custom fields.*1 to rename/, dialog).waitFor();
   await dialog.getByText("Both values will be kept. The incoming field gets a numbered name.").waitFor();
@@ -1827,11 +1813,11 @@ test("copy notes and a hidden field alongside passkeys and TOTP and export the i
   await source.getByText("Passkey 2 backup").waitFor();
   assert.equal(await source.getByText("1 custom field", { exact: true }).count(), 0);
   await button("Back").click();
-  await button("Manual join").click();
-  assert.equal(await second.count(), 0);
-  await button("Automatic join").click();
+  await button("Back").click();
+  await button("Review join").click();
   assert.equal(await first.innerText(), "Don’t copy");
   assert.equal(await second.innerText(), "Don’t copy");
+  await box(/checked this destination/).click();
   await second.click();
   await option("Copy for sign-in").click();
   await dialog.getByRole("combobox", { name: "TOTP for Source" }).click();
@@ -1937,12 +1923,6 @@ test("a conflicting key can only be backed up and never permits removing its sou
   await dropdown.click();
   assert.ok(await page.getByRole("option", { name: /Use as active TOTP/ }).isDisabled());
   await option("Copy backup to Demo protected login").click();
-  await button("Manual join").click();
-  assert.equal(await dropdown.count(), 0);
-  await button("Automatic join").click();
-  assert.equal(await dropdown.innerText(), "Leave unchanged");
-  await dropdown.click();
-  await option("Copy backup to Demo protected login").click();
   await button("Review changes").click();
   const source = sourceCard("Demo same-domain login");
   await dialog.getByText(/URL requires verification/).waitFor();
@@ -1999,7 +1979,7 @@ test("a conflicting key can only be backed up and never permits removing its sou
   assert.equal(await button("Compare JSON").count(), 0);
 });
 
-test("manual review after a local join still lists both original URLs and warns about attachments", async t => {
+test("later joins offer only the remaining URL until Undo restores the previous working copy", async t => {
   const { page, button, box, dialog, sourceCard, choose, expand, unlock } = await launch(t);
   const items = ["Main", "Source"].map((name, i) => ({
     name, type: 1, id: "aaaaaaaa-1111-4111-8111-11111111111" + i, revisionDate: "2026-01-02T01:02:03Z",
@@ -2035,22 +2015,14 @@ test("manual review after a local join still lists both original URLs and warns 
   await dialog.waitFor({ state: "hidden" });
   await selectPair();
   await button("Review join").click();
-  await button("Manual join").click();
-  await dialog.getByText(/Manual review uses the main login from the original export/).waitFor();
-  await accountUrl.click();
-  await button("Review changes").click();
-  await dialog.getByText("Keep Source active").waitFor();
-  assert.equal(await button("Copy https://account.example.com", dialog).count(), 0);
-  await button("Back").click();
-  assert.ok(!await accountUrl.isChecked());
-  await accountUrl.click();
-  await button("Review changes").click();
-  assert.equal(await dialog.getByRole("button", { name: /^Copy https:/ }).count(), 2);
-  await dialog.getByText(/attachments and changes made since the export/).waitFor();
-  await button("Done").click();
+  await dialog.getByRole("status").getByText("1 URL to add.", { exact: true }).waitFor();
+  assert.ok(await accountUrl.isChecked());
+  assert.equal(await box(/Include https:\/\/mail/).count(), 0);
+  await page.keyboard.press("Escape");
   await button("Undo").click();
   await selectPair();
   await button("Review join").click();
+  await dialog.getByRole("status").getByText("2 URLs to add.", { exact: true }).waitFor();
   await button("Review changes").click();
   await dialog.getByRole("combobox", { name: "Original logins" }).click();
   await page.getByRole("option", { name: "Keep duplicates active" }).click();
@@ -2083,7 +2055,7 @@ test("manual review after a local join still lists both original URLs and warns 
 });
 
 test("large vault shows protected metadata, pages both JSON views and resets cleanly", async t => {
-  const { page, button, box, dialog, choose, expand, unlock } = await launch(t);
+  const { page, button, box, dialog, sourceCard, choose, expand, unlock } = await launch(t);
   const items = Array.from({ length: 2500 }, (_, index) => ({
     id: String(index), type: 1, name: "Login " + index,
     login: {
@@ -2139,13 +2111,12 @@ test("large vault shows protected metadata, pages both JSON views and resets cle
   await choose("Login 2", "Keep");
   await choose("Login 3", "Join");
   await button("Review join").click();
-  await button("Manual join").click();
   await button("Review changes").click();
-  await dialog.getByText("Keep Login 3 active").waitFor();
-  assert.equal(await dialog.getByText(/Archive candidates/).count(), 0);
+  await sourceCard("Login 3").getByText("Stays active").waitFor();
+  assert.ok(await button("Apply local join").isDisabled());
   await button(/Which fields won’t transfer from Login 3/).hover();
   await page.getByRole("tooltip").getByText("item.extra").waitFor();
-  await button("Done").click();
+  await button("Close", dialog).click();
   await expand();
   await page.getByRole("rowheader", { name: /Login 0.*60 custom fields/ }).waitFor();
   await button("Join", page.locator('[data-slot="accordion-item"]').filter({ hasText: /Login 0/ })).click();
