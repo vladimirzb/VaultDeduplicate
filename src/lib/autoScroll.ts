@@ -1,23 +1,13 @@
-export function enableAutoScroll() {
-  let active = false;
-  let startX = 0;
-  let startY = 0;
-  let mouseX = 0;
-  let mouseY = 0;
-  let animationId = 0;
-  let previousTime = 0;
+const deadZone = 10;
+const sensitivity = 0.035;
+const maxSpeed = 1.8;
+const initialFrameMs = 16;
+const maxFrameMs = 32;
 
-  let horizontalContainer: HTMLElement | null = null;
-
-  const DEAD_ZONE = 10;
-  const SENSITIVITY = 0.035;
-  const MAXIMUM_SPEED = 1.8;
-
-  // Visual anchor displayed when autoscrolling is active.
+function createIndicator() {
   const indicator = document.createElement("div");
-
   indicator.textContent = "✥";
-
+  indicator.setAttribute("aria-hidden", "true");
   Object.assign(indicator.style, {
     position: "fixed",
     width: "32px",
@@ -34,77 +24,44 @@ export function enableAutoScroll() {
     pointerEvents: "none",
     zIndex: "99999",
   });
-
   document.body.appendChild(indicator);
+  return indicator;
+}
 
-  // Find the nearest horizontally scrollable container.
-  function getHorizontalContainer(
-    element: HTMLElement | null
-  ): HTMLElement | null {
-    while (element) {
-      const style = window.getComputedStyle(element);
-
-      const allowsScroll =
-        style.overflowX === "auto" ||
-        style.overflowX === "scroll";
-
-      if (
-        allowsScroll &&
-        element.scrollWidth > element.clientWidth
-      ) {
-        return element;
-      }
-
-      element = element.parentElement;
-    }
-
-    return null;
+function horizontalScroller(element: HTMLElement | null) {
+  while (element) {
+    const { overflowX } = window.getComputedStyle(element);
+    const allowsScroll = overflowX === "auto" || overflowX === "scroll";
+    if (allowsScroll && element.scrollWidth > element.clientWidth) return element;
+    element = element.parentElement;
   }
+  return null;
+}
 
-  // Increase scrolling speed based on distance from the anchor.
-  function calculateSpeed(distance: number): number {
-    if (Math.abs(distance) <= DEAD_ZONE) {
-      return 0;
-    }
+function scrollSpeed(distance: number) {
+  const beyondAnchor = Math.abs(distance) - deadZone;
+  if (beyondAnchor <= 0) return 0;
+  return Math.sign(distance) * Math.min(beyondAnchor * sensitivity, maxSpeed);
+}
 
-    const speed =
-      (Math.abs(distance) - DEAD_ZONE) * SENSITIVITY;
+export function enableAutoScroll() {
+  const indicator = createIndicator();
+  let active = false;
+  let startX = 0;
+  let startY = 0;
+  let mouseX = 0;
+  let mouseY = 0;
+  let animationId = 0;
+  let previousTime = 0;
+  let horizontalContainer: HTMLElement | null = null;
 
-    return (
-      Math.sign(distance) *
-      Math.min(speed, MAXIMUM_SPEED)
-    );
-  }
-
-  // Continue scrolling even when the mouse is stationary.
   function updateScroll(time: number) {
-    if (!active) {
-      return;
-    }
-
-    const delta = previousTime
-      ? Math.min(time - previousTime, 32)
-      : 16;
-
+    if (!active) return;
+    const delta = previousTime ? Math.min(time - previousTime, maxFrameMs) : initialFrameMs;
     previousTime = time;
 
-    const speedX = calculateSpeed(mouseX - startX);
-    const speedY = calculateSpeed(mouseY - startY);
-
-    // Vertical scrolling moves the application page.
-    window.scrollBy({
-      top: speedY * delta,
-      behavior: "instant",
-    });
-
-    // Horizontal scrolling moves the comparison area.
-    if (horizontalContainer) {
-      horizontalContainer.scrollBy({
-        left: speedX * delta,
-        behavior: "instant",
-      });
-    }
-
+    window.scrollBy({ top: scrollSpeed(mouseY - startY) * delta, behavior: "instant" });
+    horizontalContainer?.scrollBy({ left: scrollSpeed(mouseX - startX) * delta, behavior: "instant" });
     animationId = requestAnimationFrame(updateScroll);
   }
 
@@ -112,97 +69,53 @@ export function enableAutoScroll() {
     active = false;
     previousTime = 0;
     horizontalContainer = null;
-
     cancelAnimationFrame(animationId);
-
     indicator.style.display = "none";
   }
 
-  // Activate or deactivate autoscrolling with the middle button.
   function handleMouseDown(event: MouseEvent) {
     if (active) {
-      if (event.button === 1) {
-        event.preventDefault();
-        stopScroll();
-      } else {
-        event.preventDefault();
-      }
-
+      event.preventDefault();
+      if (event.button === 1) stopScroll();
       return;
     }
 
-    if (event.button !== 1) {
-      return;
-    }
-
-    const element =
-      event.target instanceof HTMLElement
-        ? event.target
-        : null;
-
-    // Do not interfere with editable fields.
-    if (element?.closest("input, textarea, [contenteditable=true]")) {
-      return;
-    }
+    if (event.button !== 1) return;
+    const element = event.target instanceof HTMLElement ? event.target : null;
+    if (element?.closest("input, textarea, [contenteditable=true]")) return;
 
     event.preventDefault();
-
     active = true;
-
     startX = event.clientX;
     startY = event.clientY;
-
     mouseX = startX;
     mouseY = startY;
-
-    horizontalContainer =
-      getHorizontalContainer(element);
-
+    horizontalContainer = horizontalScroller(element);
     indicator.style.left = `${startX}px`;
     indicator.style.top = `${startY}px`;
     indicator.style.display = "grid";
-
     animationId = requestAnimationFrame(updateScroll);
   }
 
-  function handleMouseMove(event: MouseEvent) {
-    if (!active) {
-      return;
-    }
-
-    mouseX = event.clientX;
-    mouseY = event.clientY;
-  }
-
-  function handleClick(event: MouseEvent) {
-    if (active) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      stopScroll();
-    }
-  }
-
-  function handleAuxClick(event: MouseEvent) {
-    if (event.button === 1) {
-      event.preventDefault();
-    }
-  }
-
-  function handleKeyboard(event: KeyboardEvent) {
-    if (active && event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-
-      stopScroll();
-    }
+  function cancelScroll(event: Event) {
+    if (!active) return;
+    event.preventDefault();
+    event.stopPropagation();
+    stopScroll();
   }
 
   document.addEventListener("mousedown", handleMouseDown, true);
-  document.addEventListener("mousemove", handleMouseMove);
-  document.addEventListener("click", handleClick, true);
-  document.addEventListener("auxclick", handleAuxClick, true);
-  document.addEventListener("keydown", handleKeyboard, true);
-
+  document.addEventListener("mousemove", event => {
+    if (!active) return;
+    mouseX = event.clientX;
+    mouseY = event.clientY;
+  });
+  document.addEventListener("click", cancelScroll, true);
+  document.addEventListener("auxclick", event => {
+    if (event.button === 1) event.preventDefault();
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") cancelScroll(event);
+  }, true);
   window.addEventListener("blur", stopScroll);
 }

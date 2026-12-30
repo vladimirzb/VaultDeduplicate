@@ -6,13 +6,21 @@ import {
 } from "./vault.ts";
 
 const exportParams = { iterations: 6, memory: 32, parallelism: 4 };
+const maxArgon2 = { iterations: 10, memoryMiB: 256, parallelism: 8, miBPasses: 1024 };
+const maxPbkdf2Iterations = 2_000_000;
+const maxSaltBytes = 1024;
+const maxValidationBytes = 4096;
+const exportSaltBytes = 16;
+const keyBlockBytes = 32;
 
 function importKdf(vault: BitwardenVault): Kdf | undefined {
   const { kdfType, kdfIterations: iterations, kdfMemory: memory, kdfParallelism: parallelism } = vault;
   if (iterations < 1) return;
-  if (kdfType === 0 && iterations <= 2_000_000) return { pBKDF2: { iterations } };
-  if (kdfType === 1 && iterations <= 10 && memory && memory > 0 && memory <= 256 &&
-      parallelism && parallelism > 0 && parallelism <= 8 && memory * iterations <= 1024) {
+  if (kdfType === 0 && iterations <= maxPbkdf2Iterations) return { pBKDF2: { iterations } };
+  if (kdfType === 1 && iterations <= maxArgon2.iterations &&
+      memory && memory > 0 && memory <= maxArgon2.memoryMiB &&
+      parallelism && parallelism > 0 && parallelism <= maxArgon2.parallelism &&
+      memory * iterations <= maxArgon2.miBPasses) {
     return { argon2id: { iterations, memory, parallelism } };
   }
 }
@@ -20,11 +28,11 @@ function importKdf(vault: BitwardenVault): Kdf | undefined {
 // Bitwarden uses the literal salt text and two single-block HKDF-Expand outputs.
 function withKey<T>(password: string, salt: string, kdf: Kdf, use: (key: Buffer) => T): T {
   const bytes = Buffer.from(password, "utf8");
-  const key = Buffer.alloc(64);
+  const key = Buffer.alloc(2 * keyBlockBytes);
   let material: Uint8Array | undefined;
   try {
     material = PureCrypto.derive_kdf_material(bytes, Buffer.from(salt, "utf8"), kdf);
-    for (const [offset, label] of [[0, "enc"], [32, "mac"]] as const) {
+    for (const [offset, label] of [[0, "enc"], [keyBlockBytes, "mac"]] as const) {
       const block = createHmac("sha256", material).update(label).update(Buffer.of(1)).digest();
       block.copy(key, offset);
       block.fill(0);
@@ -38,8 +46,8 @@ function withKey<T>(password: string, salt: string, kdf: Kdf, use: (key: Buffer)
 }
 
 function decrypt(vault: unknown, password: string): Result<string> {
-  if (!isEncryptedBitwardenVault(vault) || Buffer.byteLength(vault.salt) > 1024 ||
-      Buffer.byteLength(vault.encKeyValidation_DO_NOT_EDIT) > 4096 ||
+  if (!isEncryptedBitwardenVault(vault) || Buffer.byteLength(vault.salt) > maxSaltBytes ||
+      Buffer.byteLength(vault.encKeyValidation_DO_NOT_EDIT) > maxValidationBytes ||
       !vault.encKeyValidation_DO_NOT_EDIT.startsWith("2.") || !vault.data.startsWith("2.")) {
     return { ok: false, error: "Choose a password-protected Bitwarden JSON export." };
   }
@@ -59,7 +67,7 @@ function encrypt(value: unknown, password: string): Result<string> {
   const error = vaultStructureError(value);
   if (error) return { ok: false, error };
   const vault = value as DecryptedVault;
-  const salt = randomBytes(16).toString("base64");
+  const salt = randomBytes(exportSaltBytes).toString("base64");
   const plaintext = JSON.stringify({ ...vault, ...missingExportFields(vault) });
   const envelope = withKey<BitwardenVault>(password, salt, { argon2id: exportParams }, (key) => ({
     encrypted: true,

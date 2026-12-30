@@ -39,7 +39,9 @@ test("joins both Bitwarden SDK fixtures and independently reads the encrypted re
     const [main, source] = vault.items;
     assert.equal(main.folderId, vault.folders[0].id);
     assert.equal(main.fields.length, 1);
-    const joined = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, [{ entryIndex: 1, uriIndexes: [0] }]);
+    const joined = prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+      mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [0] }],
+    });
     const output = await encrypt(joined.newVault, "New synthetic SDK password");
     assert.ok(output.ok);
     const saved = readExport(JSON.parse(output.value), "New synthetic SDK password");

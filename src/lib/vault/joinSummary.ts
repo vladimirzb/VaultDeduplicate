@@ -1,4 +1,5 @@
 import type { FieldComparison, JoinResult, PasskeyOption } from "./applyJoin";
+import type { TotpBackupOption } from "./joinKeys";
 import type { JoinSource } from "./joinDuplicates";
 import type { VaultItem } from "@/lib/openInBitwarden";
 import { urlIdentity } from "./additionalData.ts";
@@ -51,11 +52,7 @@ function removalDetails(main: VaultItem, source: JoinSource) {
   return { omitted: omittedMetadata(main, item), matched };
 }
 
-// Keep only display names and generated labels. The plan also contains credentials
-// and references to vault items that the diagram and history don't need.
-export function summarizeJoin(result: JoinResult): JoinSummary {
-  const archived = new Set(result.archived);
-  const removed = new Set(result.removed);
+function transfersBySource(result: JoinResult) {
   const existingUrls = new Set(result.plan.main.item.login?.uris?.map(urlIdentity));
   const copiedRecords = new Set(result.addedUrls.flatMap(url => url.records));
   const skippedRecords = new Set(result.omittedUrls.flatMap(({ url }) => url.records));
@@ -85,12 +82,10 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
     return labels;
   }
 
-  const totpBackups = new Map(result.totpBackups.filter(key => key.selected).map(key => [key.source, key]));
-  const coveredKeys = new Set([...totpBackups.keys()].map(source => source.entry.totpLabel));
-  if (result.totp) coveredKeys.add(result.totp.source.entry.totpLabel);
-  const bySource = new Map(result.plan.sources.map(source => [
-    source, { unique: 0, omitted: 0, shared: [] as number[], keys: [] as PasskeyOption[] },
-  ]));
+  const bySource = new Map(result.plan.sources.map(source => [source, {
+    unique: 0, omitted: 0, shared: [] as number[], keys: [] as PasskeyOption[],
+    reused: repeatedUrls(source.entry.item),
+  }]));
   for (const url of result.addedUrls) {
     for (const source of url.sources) {
       const counts = bySource.get(source)!;
@@ -103,24 +98,51 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
   }
   for (const key of result.passkeys) bySource.get(key.source)!.keys.push(key);
 
-  function skippedTransfers(source: JoinSource) {
-    const { omitted, keys } = bySource.get(source)!;
-    const skipped: SkippedTransfers = {};
-    if (omitted) skipped.urls = `${omitted} URL${omitted === 1 ? "" : "s"} skipped`;
-    if (source.totp && source.totp !== "identical" && !coveredKeys.has(source.entry.totpLabel)) {
-      skipped.totp = `TOTP skipped · ${source.entry.totpLabel}`;
-    }
-    const repeated = new Set(keys.map(key => key.number)).size < keys.length;
-    const untouched = keys.flatMap((key, index) => {
-      if (key.action !== "unchanged") return [];
-      const label = repeated ? `${key.number} (entry ${index + 1})` : key.number;
-      return [label];
-    });
-    if (untouched.length) skipped.passkeys = `Passkey${untouched.length === 1 ? "" : "s"} ${untouched.join(", ")} skipped`;
-    return skipped;
-  }
+  return bySource;
+}
 
-  type AddTransfer = (kind: Transfer["kind"], label: string) => void;
+function skippedTransfers(source: JoinSource, omitted: number, keys: PasskeyOption[], coveredKeys: Set<string>) {
+  const skipped: SkippedTransfers = {};
+  if (omitted) skipped.urls = `${omitted} URL${omitted === 1 ? "" : "s"} skipped`;
+  if (source.totp && source.totp !== "identical" && !coveredKeys.has(source.entry.totpLabel)) {
+    skipped.totp = `TOTP skipped · ${source.entry.totpLabel}`;
+  }
+  const repeated = new Set(keys.map(key => key.number)).size < keys.length;
+  const untouched = keys.flatMap((key, index) => {
+    if (key.action !== "unchanged") return [];
+    const label = repeated ? `${key.number} (entry ${index + 1})` : key.number;
+    return [label];
+  });
+  if (untouched.length) skipped.passkeys = `Passkey${untouched.length === 1 ? "" : "s"} ${untouched.join(", ")} skipped`;
+  return skipped;
+}
+
+type AddTransfer = (kind: Transfer["kind"], label: string) => void;
+
+function addBackups(totp: TotpBackupOption | undefined, keys: PasskeyOption[], add: AddTransfer, reused: string[]) {
+  if (totp?.fieldName) add("totp", "TOTP backup");
+  if (totp?.existing) reused.push("TOTP uses existing backup");
+  if (totp?.shared) reused.push("TOTP shares new backup");
+  const backups: number[] = [];
+  for (const key of keys) {
+    if (key.fieldName) backups.push(key.number);
+    if (key.action !== "backup" || !key.reusedBackup) continue;
+    const name = `Passkey ${key.number}`;
+    reused.push(name + (key.reusedBackup === "shared" ? " shares new backup" : " uses existing backup"));
+  }
+  if (backups.length > 1) add("passkey", `Passkeys ${backups.join(", ")} backed up`);
+  else if (backups.length) add("passkey", `Passkey ${backups[0]} backup`);
+}
+
+// Keep only display names and generated labels. The plan also contains credentials
+// and references to vault items that the diagram and history don't need.
+export function summarizeJoin(result: JoinResult): JoinSummary {
+  const archived = new Set(result.archived);
+  const removed = new Set(result.removed);
+  const bySource = transfersBySource(result);
+  const totpBackups = new Map(result.totpBackups.filter(key => key.selected).map(key => [key.source, key]));
+  const coveredKeys = new Set([...totpBackups.keys()].map(source => source.entry.totpLabel));
+  if (result.totp) coveredKeys.add(result.totp.source.entry.totpLabel);
 
   function addUrlsAndSignIn(source: JoinSource, add: AddTransfer) {
     const { unique, shared, keys } = bySource.get(source)!;
@@ -129,23 +151,6 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
     if (result.totp?.source === source && source.totp === "copy") add("totp", "Active TOTP");
     const active = keys.find(key => key.action === "active");
     if (active) add("passkey", `Passkey ${active.number} active`);
-  }
-
-  function addBackups(source: JoinSource, add: AddTransfer, reused: string[]) {
-    const { keys } = bySource.get(source)!;
-    const totp = totpBackups.get(source);
-    if (totp?.fieldName) add("totp", "TOTP backup");
-    if (totp?.existing) reused.push("TOTP uses existing backup");
-    if (totp?.shared) reused.push("TOTP shares new backup");
-    const backups: number[] = [];
-    for (const key of keys) {
-      if (key.fieldName) backups.push(key.number);
-      if (key.action !== "backup" || !key.reusedBackup) continue;
-      const name = `Passkey ${key.number}`;
-      reused.push(name + (key.reusedBackup === "shared" ? " shares new backup" : " uses existing backup"));
-    }
-    if (backups.length > 1) add("passkey", `Passkeys ${backups.join(", ")} backed up`);
-    else if (backups.length) add("passkey", `Passkey ${backups[0]} backup`);
   }
 
   function addFields(source: JoinSource, add: AddTransfer, reused: string[]) {
@@ -175,12 +180,12 @@ export function summarizeJoin(result: JoinResult): JoinSummary {
       let outcome: SourceOutcome = "active";
       if (archived.has(source)) outcome = "archived";
       else if (removed.has(source)) outcome = "removed";
-      const skipped = skippedTransfers(source);
+      const { omitted, keys, reused } = bySource.get(source)!;
+      const skipped = skippedTransfers(source, omitted, keys, coveredKeys);
       const transfers: Transfer[] = [];
       const add: AddTransfer = (kind, label) => transfers.push({ kind, label });
-      const reused = repeatedUrls(source.entry.item);
       addUrlsAndSignIn(source, add);
-      addBackups(source, add, reused);
+      addBackups(totpBackups.get(source), keys, add, reused);
       const order = result.noteOrder.get(source.entry.index);
       if (order) add("notes", result.noteOrder.size > 1 ? `Notes ${order} of ${result.noteOrder.size}` : "Notes");
       else if (outcome === "archived" && source.entry.item.notes && result.archiveChoices.has(source)) {

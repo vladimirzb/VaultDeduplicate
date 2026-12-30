@@ -43,6 +43,7 @@
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
     "eslint": "^10.17.0",
+    "eslint-plugin-jsx-a11y-x": "^0.2.1",
     "eslint-plugin-react-hooks": "^7.1.1",
     "js-yaml": "4.3.3",
     "lucide-react": "^1.83.0",

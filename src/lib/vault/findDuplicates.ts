@@ -45,6 +45,8 @@ export type DuplicateGroup = {
 
 const MINIMUM_COMMON_CHARACTERS = 5;
 const MINIMUM_SIMILARITY = 0.35;
+export const uriMatch = { baseDomain: 0, host: 1, startsWith: 2, exact: 3, regex: 4, never: 5 } as const;
+const siteRules: number[] = [uriMatch.baseDomain, uriMatch.host, uriMatch.startsWith, uriMatch.exact];
 
 export function parseHttpUrl(uri: unknown): URL | null {
   if (typeof uri !== "string") {
@@ -159,13 +161,47 @@ export function scanInput(vault: DecryptedVault): ScanEntry[][] {
     if (!isActiveLogin(item) || !username?.trim()) return;
     // Regular expressions, Never and unknown rules cannot establish a website match.
     const uris = item.login?.uris?.flatMap(record =>
-      record?.uri && (record.match == null || [0, 1, 2, 3].includes(record.match)) ? [record.uri] : []);
+      record?.uri && (record.match == null || siteRules.includes(record.match)) ? [record.uri] : []);
     if (!uris?.length) return;
     const bucket = buckets.get(username) ?? [];
     bucket.push({ index, uris });
     buckets.set(username, bucket);
   });
   return [...buckets.values()].filter(bucket => bucket.length > 1);
+}
+
+type Representative = NormalizedDomain & { index: number };
+
+function connectSimilarDomains(
+  domains: Representative[],
+  connect: (left: Representative, right: Representative) => void
+) {
+  // The shorter name sets the threshold. Index each name at its own minimum,
+  // and check it against all smaller thresholds already seen.
+  function minimumLength({ name }: Representative) {
+    return Math.max(MINIMUM_COMMON_CHARACTERS, Math.ceil(name.length * MINIMUM_SIMILARITY));
+  }
+  const byLength = new Map<number, Map<string, Representative>>();
+  function connectSimilar(current: Representative) {
+    const { name } = current;
+    const minimum = minimumLength(current);
+    if (!byLength.has(minimum)) byLength.set(minimum, new Map());
+    for (const [size, substrings] of byLength) {
+      for (let i = 0; i <= name.length - size; i++) {
+        const text = name.slice(i, i + size);
+        // Every hit meets the threshold. One representative connects all such names.
+        const previous = substrings.get(text);
+        if (previous) connect(previous, current);
+        else if (size === minimum) substrings.set(text, current);
+      }
+    }
+  }
+
+  const fuzzy = domains.filter(({ name }) =>
+    !name.startsWith("xn--") && name.length >= MINIMUM_COMMON_CHARACTERS
+  );
+  fuzzy.sort((a, b) => minimumLength(a) - minimumLength(b));
+  fuzzy.forEach(connectSimilar);
 }
 
 function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | null>, mode: DetectionMode): ScanGroup[] {
@@ -180,8 +216,6 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
     }
     return index;
   }
-
-  type Representative = NormalizedDomain & { index: number };
 
   function domainFor(uri: string) {
     const cached = cache.get(uri);
@@ -225,34 +259,7 @@ function scanBucket(entries: ScanEntry[], cache: Map<string, NormalizedDomain | 
     }
   }
 
-  // The shorter name sets the threshold. Index each name at its own minimum,
-  // and check it against all smaller thresholds already seen.
-  function minimumLength({ name }: Representative) {
-    return Math.max(MINIMUM_COMMON_CHARACTERS, Math.ceil(name.length * MINIMUM_SIMILARITY));
-  }
-  const byLength = new Map<number, Map<string, Representative>>();
-  function connectSimilar(current: Representative) {
-    const { name } = current;
-    const minimum = minimumLength(current);
-    if (!byLength.has(minimum)) byLength.set(minimum, new Map());
-    for (const [size, substrings] of byLength) {
-      for (let i = 0; i <= name.length - size; i++) {
-        const text = name.slice(i, i + size);
-        // Every hit meets the threshold. One representative connects all such names.
-        const previous = substrings.get(text);
-        if (previous) connect(previous, current);
-        else if (size === minimum) substrings.set(text, current);
-      }
-    }
-  }
-
-  if (mode === "broad") {
-    const fuzzy = [...domains.values()].filter(({ name }) =>
-      !name.startsWith("xn--") && name.length >= MINIMUM_COMMON_CHARACTERS
-    );
-    fuzzy.sort((a, b) => minimumLength(a) - minimumLength(b));
-    fuzzy.forEach(connectSimilar);
-  }
+  if (mode === "broad") connectSimilarDomains([...domains.values()], connect);
 
   const groups = new Map<number, ScanGroup>();
   for (const { index } of entries) {

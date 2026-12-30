@@ -442,7 +442,8 @@ test("demo review, protected archive, masked comparison, encrypted save, Undo an
   });
   await button("Try the demo vault").click();
   assert.equal(await page.locator("#export-password").getAttribute("type"), "password");
-  await button("Unlock vault").click();
+  await button("Unlock vault").and(page.locator(":focus")).waitFor();
+  await page.keyboard.press("Enter");
   await button("All items 5").waitFor();
   await page.getByRole("cell", { name: "Demo main login", exact: true }).waitFor();
   await button("View JSON").press("Enter");

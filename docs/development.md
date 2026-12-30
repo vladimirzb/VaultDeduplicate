@@ -23,9 +23,11 @@ npm run dev
 
 `npm run dev` checks types, builds the React interface with Vite, compiles the desktop bridge with TypeScript and launches Electron. Restart after editing. `npm run build` performs the same checks and writes both outputs to `dist/` without opening a window.
 
-Run `npm run lint` to check TypeScript and React Hooks in `src/` and `electron/`. The [ESLint rules](../eslint.config.js) flag functions above 15 complexity points, blocks nested more than three levels deep and files longer than 400 lines. The command treats warnings as failures.
+Run `npm run lint` from the repository root to check `src/` and `electron/`. The [ESLint configuration](../eslint.config.js) reads both TypeScript projects and treats warnings as failures. It checks promise handling, exhaustive switches, imports, equality, React Hooks and JSX accessibility.
 
-In application code, keep ternaries to one simple choice. Use guard clauses for early exits and name complicated decisions before rendering JSX. ESLint flags nested or redundant ternaries, negated two-way branches and unnecessary `else` blocks. These additional rules exclude the shadcn components in `src/components/ui/`.
+Keep files within 400 lines, nesting within three levels and function complexity at 15 or less. Application functions take up to four parameters. The function limit is 80 lines in `.ts` and `.cts` files and 150 in `.tsx` files, excluding blank lines and comments. Split functions where the responsibility changes.
+
+Use guard clauses for early exits and name complicated decisions before rendering JSX. ESLint flags nested or redundant ternaries, negated two-way branches and unnecessary `else` blocks. In `src/lib/` and `electron/`, give meaningful numbers names that explain their purpose. The additional application rules exclude shadcn components in `src/components/ui/`.
 
 `npm test` checks desktop types and runs the unit tests. CI runs `npm run test:unit` followed by `npm run build` so the desktop type check runs once. On Linux with Bash and `jq`, the [release tests](../tests/release.test.mjs) also exercise the workflow’s shell commands using a simulated GitHub CLI.
 

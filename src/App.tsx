@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Eye, EyeOff, FileLock2, FolderOpen, Loader2, LockKeyhole, X } from "lucide-react";
 import { useReveal } from "@/components/shared/useReveal";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,8 @@ function ImportHeading({ file }: { file: { isDemo: boolean } | null }) {
 function ImportVault() {
   const { setDecryptedVault } = useJsonImported();
   const fileInput = useRef<HTMLInputElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const unlockButton = useRef<HTMLButtonElement>(null);
   const [file, setFile] = useState<{ name: string; vault: BitwardenVault; isDemo: boolean } | null>(null);
   const [password, setPassword] = useState("");
   const reveal = useReveal();
@@ -50,6 +52,14 @@ function ImportVault() {
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // Restore focus when the file picker disappears, unless the user moved elsewhere.
+  const isDemo = file?.isDemo;
+  useEffect(() => {
+    if (isDemo === undefined || document.activeElement !== document.body) return;
+    const target = isDemo ? unlockButton : passwordInput;
+    target.current?.focus();
+  }, [isDemo]);
 
   async function selectFile(input: File | undefined, isDemo = false) {
     if (busy || !input) return;
@@ -103,7 +113,7 @@ function ImportVault() {
         <ImportHeading file={file} />
 
         {file ? (
-          <form onSubmit={unlock} className="space-y-5">
+          <form onSubmit={event => void unlock(event)} className="space-y-5">
             <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
               {file.isDemo ? (
                 <RadioGroup aria-label="Demo vault" value={file.name} disabled={busy}
@@ -128,7 +138,7 @@ function ImportVault() {
             <div>
               <label className="mb-2 block text-sm font-medium" htmlFor="export-password">Export password</label>
               <div className="relative">
-                <Input id="export-password" type={visible ? "text" : "password"} autoFocus={!file.isDemo}
+                <Input ref={passwordInput} id="export-password" type={visible ? "text" : "password"}
                   autoComplete="off" spellCheck={false} className="h-10 bg-card pr-10"
                   value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} />
                 <Button type="button" variant="ghost" size="icon-sm" className="absolute top-1.5 right-1.5"
@@ -137,7 +147,7 @@ function ImportVault() {
                 </Button>
               </div>
             </div>
-            <Button className="h-10 w-full" type="submit" autoFocus={file.isDemo} disabled={busy || !password}>
+            <Button ref={unlockButton} className="h-10 w-full" type="submit" disabled={busy || !password}>
               {busy ? <><Loader2 className="animate-spin" /> Unlocking…</> : <>Unlock vault <ArrowRight /></>}
             </Button>
           </form>

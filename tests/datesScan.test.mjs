@@ -17,7 +17,7 @@ test("unknown modification times block archiving and removal", () => {
     const vault = { items };
     const [group] = findDuplicates(vault);
     for (const action of ["archive", "remove"]) {
-      const join = prepareAutomaticJoin(vault, group, 0, selected, new Set(), { action });
+      const join = prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selected, action });
       assert.deepEqual(join.retained[0].reasons, ["Cannot compare modification dates"]);
       assert.equal(join.newVault, vault);
     }

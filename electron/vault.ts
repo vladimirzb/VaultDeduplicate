@@ -107,16 +107,21 @@ function isNullableInteger(value: unknown): boolean {
   return value == null || (typeof value === "number" && Number.isSafeInteger(value));
 }
 
+const utcTimestampLength = "YYYY-MM-DDTHH:mm:ss.sssZ".length;
+const millisecondDigits = 3;
+
 // Require a time zone so a local clock setting cannot change which source is newer.
 export function parseItemDate(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.(\d+))?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(value);
+  if (!match) return null;
+  const [, day, fraction = ""] = match;
   // Check the calendar day before applying the offset. Date.parse rolls February 30 into March.
-  if (!match || new Date(match[1]).toJSON()?.slice(0, 10) !== match[1]) return null;
+  if (!new Date(day).toJSON()?.startsWith(day)) return null;
   const utc = new Date(value).toJSON();
-  if (!utc || utc.length !== 24) return null;
+  if (!utc || utc.length !== utcTimestampLength) return null;
   // Sort as UTC text, preserving Bitwarden's fractional digits beyond milliseconds.
-  return utc.slice(0, -1) + (match[2] ?? "").slice(3).replace(/0+$/, "");
+  return utc.slice(0, -1) + fraction.slice(millisecondDigits).replace(/0+$/, "");
 }
 
 export function isEncryptedBitwardenVault(value: unknown): value is BitwardenVault {

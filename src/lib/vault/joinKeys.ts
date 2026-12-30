@@ -1,6 +1,6 @@
 import type { VaultItem } from "@/lib/openInBitwarden";
 import { recordIdentity } from "./additionalData.ts";
-import { getNormalizedDomain, getTotpStatus, parseHttpUrl, type DuplicateEntry } from "./findDuplicates.ts";
+import { getNormalizedDomain, getTotpStatus, parseHttpUrl, uriMatch, type DuplicateEntry } from "./findDuplicates.ts";
 import { backupKind, backupPrefix, getUrls, type JoinPlan, type JoinSource } from "./joinDuplicates.ts";
 
 export type TotpChoice = {
@@ -37,8 +37,10 @@ export type TotpBackupOption = {
 const hiddenFieldType = 1;
 
 // Leave room for encryption and base64 within Bitwarden's 5,000-character limit.
+const maxFieldBytes = 3_600;
+
 export function tooLongForField(value: string) {
-  return new TextEncoder().encode(value).length > 3600;
+  return new TextEncoder().encode(value).length > maxFieldBytes;
 }
 
 type CustomField = NonNullable<VaultItem["fields"]>[number];
@@ -111,7 +113,8 @@ function backupOptions(plan: JoinPlan, activeKey: string | null | undefined, sel
 function matchesPasskeySite(item: VaultItem, rpId: string) {
   const rp = rpId.toLowerCase();
   return getUrls(item).some(({ uri, match }) => {
-    if (match === 4 || match === 5 || !/^https:\/\//i.test(uri) || /[\s\\]/.test(uri)) return false;
+    if (match === uriMatch.regex || match === uriMatch.never) return false;
+    if (!/^https:\/\//i.test(uri) || /[\s\\]/.test(uri)) return false;
     const site = parseHttpUrl(uri);
     const domain = site && getNormalizedDomain(site)?.domain;
     return site && domain && (rp === domain || rp.endsWith("." + domain)) &&

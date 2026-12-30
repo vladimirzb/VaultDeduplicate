@@ -30,12 +30,16 @@ export function describeItemChange(before: ItemCounts, after: ItemCounts) {
 }
 
 export function compactLoginName(name: string) {
-  if (name.length <= 24) return name;
+  const maxLength = 24;
+  const tailLength = 10;
+  if (name.length <= maxLength) return name;
   const chars = Array.from(name);
-  if (chars.length <= 24) return name;
+  if (chars.length <= maxLength) return name;
   const suffix = name.match(/ · Item \d{1,10}$/i)?.[0];
-  if (suffix) return chars.slice(0, 23 - suffix.length).join("").trimEnd() + "…" + suffix;
-  return chars.slice(0, 13).join("") + "…" + chars.slice(-10).join("");
+  const prefixLength = maxLength - 1 - (suffix?.length ?? tailLength);
+  const prefix = chars.slice(0, prefixLength).join("");
+  if (suffix) return prefix.trimEnd() + "…" + suffix;
+  return prefix + "…" + chars.slice(-tailLength).join("");
 }
 
 function numberedName(name: string, index: number) {

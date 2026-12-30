@@ -3,6 +3,8 @@ import fs, { type FileHandle } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import type { Result } from "./vault.ts";
 
+const ownerReadWrite = 0o600;
+
 export async function saveEncrypted(path: string, encrypted: string): Promise<Result<boolean>> {
   if (extname(path).toLowerCase() !== ".json") {
     return { ok: false, error: "Choose a filename ending in .json." };
@@ -13,7 +15,7 @@ export async function saveEncrypted(path: string, encrypted: string): Promise<Re
   const target = portal ? path : join(dirname(path), `.vault-deduplicate-${randomUUID()}.tmp`);
   let file: FileHandle | undefined;
   try {
-    file = await fs.open(target, "wx", 0o600);
+    file = await fs.open(target, "wx", ownerReadWrite);
     await file.writeFile(encrypted);
     await file.sync();
     await file.close();

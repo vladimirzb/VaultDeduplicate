@@ -61,9 +61,7 @@ function StepHeader({ step }: { step: Step }) {
   );
 }
 
-function JoinFlow({ group, vault, close }: {
-  group: DuplicateGroup; vault: DecryptedVault; close: () => void;
-}) {
+function useJoinFlow(group: DuplicateGroup, vault: DecryptedVault, close: () => void) {
   const { decryptedVault, currentCounts, applyVaultChanges } = useJsonImported();
   const [step, setStep] = useState<Step>("Select");
   const [main, setMain] = useState<DuplicateEntry>();
@@ -78,8 +76,6 @@ function JoinFlow({ group, vault, close }: {
   const [excludedFields, setExcludedFields] = useState(new Set<string>());
   const [archiveApprovals, setArchiveApprovals] = useState(new Set<number>());
   const [removalReview, setRemovalReview] = useState<JoinResult | null>(null);
-  const latest = useMemo(() => getRecentItems(group), [group]);
-  const isLatest = (entry: DuplicateEntry) => latest.size < group.entries.length && latest.has(entry.index);
   const current = vault === decryptedVault && group.entries.every(entry => vault.items[entry.index] === entry.item);
   const selecting = step === "Select";
   const confirming = step === "Confirm";
@@ -96,7 +92,8 @@ function JoinFlow({ group, vault, close }: {
         const plan = generateJoinPlan(group, main.index, input);
         return { selectedSources: new Map(plan.sources.map(source => [source.entry, source])) };
       }
-      const result = prepareAutomaticJoin(vault, group, main.index, input, verified, {
+      const result = prepareAutomaticJoin(vault, group, {
+        mainIndex: main.index, selections: input, verifiedUrls: verified,
         action, excludedUrls, totp: totpChoice, backupSources, passkeys, excludedFields, archiveApprovals,
       });
       return { result, itemSummary: describeItemChange(currentCounts, countVaultItems(result.newVault)) };
@@ -166,7 +163,6 @@ function JoinFlow({ group, vault, close }: {
 
   const summary = useMemo(() => confirming && result ? summarizeJoin(result) : undefined, [confirming, result]);
   const hasChanges = result && result.newVault !== result.expectedVault;
-  const keptWarning = revisionWarning(main, latest);
 
   function verifyUrl(key: string, checked: boolean) {
     setVerified(updateSet(verified, key, checked));
@@ -194,20 +190,43 @@ function JoinFlow({ group, vault, close }: {
     close();
   }
 
+  return {
+    step, setStep, back, current, error,
+    main, selectedSources, selectedAction, choose, joining: selections.size,
+    access: {
+      selected: reviewSource, onSelect: setReviewSource,
+      verified, excludedUrls, onVerify: verifyUrl,
+      onTotp: chooseTotp, onPasskeys: choosePasskey,
+      onField: (key: string, checked: boolean) => setExcludedFields(updateSet(excludedFields, key, !checked)),
+    },
+    result, summary, itemSummary, hasChanges,
+    changeAction, approve, removalReview, setRemovalReview, apply,
+  };
+}
+
+function JoinFlow({ group, vault, close }: {
+  group: DuplicateGroup; vault: DecryptedVault; close: () => void;
+}) {
+  const join = useJoinFlow(group, vault, close);
+  const { step, main, selectedSources, joining, result, summary } = join;
+  const latest = useMemo(() => getRecentItems(group), [group]);
+  const isLatest = (entry: DuplicateEntry) => latest.size < group.entries.length && latest.has(entry.index);
+  const keptWarning = revisionWarning(main, latest);
+
   function status() {
-    if (selecting) {
+    if (step === "Select") {
       return (
         <span className="[overflow-wrap:anywhere]">
           {main && <>Keeping <strong><bdi>{compactLoginName(main.displayName)}</bdi></strong> · </>}
-          {selections.size} joining · {group.entries.length - selections.size - (main ? 1 : 0)} ignored
+          {joining} joining · {group.entries.length - joining - (main ? 1 : 0)} ignored
         </span>
       );
     }
     if (!result) return null;
-    if (confirming) {
+    if (step === "Confirm") {
       return (
         <div className="space-y-1">
-          <strong className={`whitespace-pre-line ${result.removed.length ? "text-destructive" : ""}`}>{itemSummary}</strong>
+          <strong className={`whitespace-pre-line ${result.removed.length ? "text-destructive" : ""}`}>{join.itemSummary}</strong>
           <p className="text-muted-foreground">Local copy only · Undo available</p>
         </div>
       );
@@ -227,22 +246,22 @@ function JoinFlow({ group, vault, close }: {
   }
 
   function primaryAction() {
-    if (selecting) {
-      return <Button disabled={!selectedSources} onClick={() => setStep("Verify")}>Review join <ArrowRight /></Button>;
+    if (step === "Select") {
+      return <Button disabled={!selectedSources} onClick={() => join.setStep("Verify")}>Review join <ArrowRight /></Button>;
     }
     if (step === "Verify") {
-      return <Button disabled={!result} onClick={() => setStep("Confirm")}>Review changes <ArrowRight /></Button>;
+      return <Button disabled={!result} onClick={() => join.setStep("Confirm")}>Review changes <ArrowRight /></Button>;
     }
     if (!result?.removed.length) {
       return (
-        <Button disabled={!hasChanges || !current} onClick={apply}>
+        <Button disabled={!join.hasChanges || !join.current} onClick={join.apply}>
           {result?.archived.length ? `Join and archive ${count(result.archived.length, "login")}` : "Apply local join"}
         </Button>
       );
     }
     const removals = summary?.sources.filter(source => source.outcome === "removed");
     return (
-      <Dialog open={removalReview === result} onOpenChange={open => setRemovalReview(open ? result : null)}>
+      <Dialog open={join.removalReview === result} onOpenChange={open => join.setRemovalReview(open ? result : null)}>
         <DialogTrigger render={<Button variant="destructive" />}>Review removal</DialogTrigger>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={false}>
           <DialogHeader>
@@ -265,7 +284,7 @@ function JoinFlow({ group, vault, close }: {
           </ul>
           <DialogFooter>
             <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-            <Button variant="destructive" onClick={apply}>Join and remove {count(result.removed.length, "login")}</Button>
+            <Button variant="destructive" onClick={join.apply}>Join and remove {count(result.removed.length, "login")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -276,8 +295,8 @@ function JoinFlow({ group, vault, close }: {
     <>
       <StepHeader step={step} />
       <div key={step} className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [overflow-wrap:anywhere] sm:px-6">
-        {error && <p role="alert" className="py-4 text-destructive">{error}</p>}
-        {current && selecting && (
+        {join.error && <p role="alert" className="py-4 text-destructive">{join.error}</p>}
+        {join.current && step === "Select" && (
           <div className="divide-y">
             <p className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-3 text-muted-foreground">
               <bdi>{group.username || "Selected logins"}</bdi>
@@ -285,25 +304,22 @@ function JoinFlow({ group, vault, close }: {
             </p>
             {group.entries.map(entry => (
               <SelectLogin key={entry.index} entry={entry} latest={isLatest(entry)} showUsername={!group.username}
-                action={selectedAction(entry)}
+                action={join.selectedAction(entry)}
                 warning={entry === main ? keptWarning : undefined} source={selectedSources?.get(entry)}
-                choose={action => choose(entry, action)} />
+                choose={action => join.choose(entry, action)} />
             ))}
           </div>
         )}
         {step === "Verify" && result && (
           <VerifyAccess selectedGroup={group.selected} isLatest={isLatest} keptWarning={keptWarning}
-            result={result} selected={reviewSource} onSelect={setReviewSource}
-            verified={verified} excludedUrls={excludedUrls} onVerify={verifyUrl}
-            onTotp={chooseTotp} onPasskeys={choosePasskey}
-            onField={(key, checked) => setExcludedFields(updateSet(excludedFields, key, !checked))} />
+            result={result} {...join.access} />
         )}
         {result && summary && (
           <>
             {keptWarning && <div className="pt-3"><Warnings reasons={[keptWarning]} /></div>}
             <ReviewChanges result={result} summary={summary} latest={latest}
-              onActionChange={changeAction} onApprove={approve} />
-            {!hasChanges && <p className="pb-3" role="status">No changes to apply.</p>}
+              onActionChange={join.changeAction} onApprove={join.approve} />
+            {!join.hasChanges && <p className="pb-3" role="status">No changes to apply.</p>}
           </>
         )}
       </div>
@@ -315,7 +331,7 @@ function JoinFlow({ group, vault, close }: {
         <div className="flex items-center justify-end gap-2">
           {step === "Select"
             ? <Button variant="outline" onClick={close}>Cancel</Button>
-            : <Button variant="outline" onClick={back}><ArrowLeft /> Back</Button>}
+            : <Button variant="outline" onClick={join.back}><ArrowLeft /> Back</Button>}
           {primaryAction()}
         </div>
       </footer>

@@ -40,5 +40,6 @@ export function exportBitwarden(vault: DecryptedVault, password: string): Promis
 
 export async function openInBitwarden(id: unknown) {
   if (!isValidId(id)) return;
-  if (!await window.desktop.openItem(id)) alert("Unable to open Bitwarden.");
+  const opened = await window.desktop.openItem(id).catch(() => false);
+  if (!opened) alert("Unable to open Bitwarden.");
 }

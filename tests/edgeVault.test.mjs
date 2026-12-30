@@ -31,7 +31,7 @@ function preview(group, options) {
   const selected = others.map(({ index, item }) => ({
     entryIndex: index, uriIndexes: getUrls(item).map(url => url.index),
   }));
-  return prepareAutomaticJoin(vault, group, main.index, selected, new Set(), options);
+  return prepareAutomaticJoin(vault, group, { mainIndex: main.index, selections: selected, ...options });
 }
 
 test("120-entry demo scans and previews every group while excluding archived, trashed and non-login items", () => {

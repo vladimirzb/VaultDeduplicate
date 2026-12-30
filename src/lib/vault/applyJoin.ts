@@ -42,13 +42,14 @@ export type JoinResult = {
 };
 
 const noteLimit = "Combined notes would be too long to import";
+// Allow room for encryption within Bitwarden's 10,000-character Notes limit.
+const maxNoteBytes = 7_200;
 
 function appendNotes(notes: VaultItem["notes"], extra: VaultItem["notes"]) {
   // Match only whole notes, including those appended by an earlier join.
   if (!extra || (notes && `\n\n${notes}\n\n`.includes(`\n\n${extra}\n\n`))) return notes;
   const combined = notes ? notes + "\n\n" + extra : extra;
-  // Allow room for encryption within Bitwarden's 10,000-character Notes limit.
-  return new TextEncoder().encode(combined).length > 7200 ? false : combined;
+  return new TextEncoder().encode(combined).length > maxNoteBytes ? false : combined;
 }
 
 // Withdrawing a source can leave another approval needing an unapproved note.
@@ -120,34 +121,18 @@ function fieldBlocker(source: JoinSource, reasons: string[], keys: Keys, backupS
   return "Copy this login’s keys first.";
 }
 
-function prepareSources(
-  plan: JoinPlan,
-  finalUrls: VaultUri[],
-  keys: Keys,
+function prepareDetails(
+  main: VaultItem,
+  backupFields: Keys["backupFields"],
   { notes, noteOrder }: ReturnType<typeof approvedNotes>,
-  { action, choice, backupSources, excludedFields, archiveApprovals }: {
-    action: DuplicateAction;
-    choice?: TotpChoice;
-    backupSources: TotpBackups;
-    excludedFields: ReadonlySet<string>;
-    archiveApprovals: ReadonlySet<number>;
-  }
+  excludedFields: ReadonlySet<string>
 ) {
-  const main = plan.main.item;
-  const { activeKey, totpSource } = keys;
-  const addedFields = [...keys.backupFields];
-  const archived: JoinSource[] = [];
-  const removed: JoinSource[] = [];
-  const retained: JoinResult["retained"] = [];
-
-  // These sources require individual approval and never qualify for removal.
+  const addedFields = [...backupFields];
   const archiveChoices: JoinResult["archiveChoices"] = new Map();
   const customFields: JoinResult["customFields"] = new Map();
   const fields = indexFields();
   main.fields?.forEach(fields.add);
   for (const field of addedFields) fields.add(field);
-  const approved = (source: JoinSource) => archiveApprovals.has(source.entry.index);
-  let canArchiveOrRemove = false;
 
   function blockFields(source: JoinSource, blocked: string, comparisons?: FieldComparison[]) {
     if (!source.differingFields) return;
@@ -185,6 +170,31 @@ function prepareSources(
     return warnings;
   }
 
+  return { blockFields, reviewDetails, addedFields, customFields, archiveChoices };
+}
+
+function prepareSources(
+  plan: JoinPlan,
+  finalUrls: VaultUri[],
+  keys: Keys,
+  { action, choice, backupSources, excludedFields, archiveApprovals, approved }: {
+    action: DuplicateAction;
+    choice?: TotpChoice;
+    backupSources: TotpBackups;
+    excludedFields: ReadonlySet<string>;
+    archiveApprovals: ReadonlySet<number>;
+    approved: ReturnType<typeof approvedNotes>;
+  }
+) {
+  const { activeKey, totpSource } = keys;
+  const archived: JoinSource[] = [];
+  const removed: JoinSource[] = [];
+  const retained: JoinResult["retained"] = [];
+  const { blockFields, reviewDetails, addedFields, customFields, archiveChoices } =
+    prepareDetails(plan.main.item, keys.backupFields, approved, excludedFields);
+  const isApproved = (source: JoinSource) => archiveApprovals.has(source.entry.index);
+  let canArchiveOrRemove = false;
+
   function checkTotp(source: JoinSource, reasons: string[]) {
     if (!source.totp) return;
     if (source === totpSource && source.entry.item.login?.totp === activeKey) {
@@ -201,7 +211,7 @@ function prepareSources(
     if (blocker) {
       blockFields(source, blocker);
     } else if (source.detailDifference || source.passkeys || backupSources.has(source.entry.index)) {
-      const archive = action === "archive" && approved(source);
+      const archive = action === "archive" && isApproved(source);
       const warnings = reviewDetails(source, archive);
       if (warnings.length) {
         retained.push({ source, reasons: warnings });
@@ -221,18 +231,17 @@ function prepareSources(
 
   for (const source of plan.sources) reviewSource(source);
   if (archiveApprovals.size && (action !== "archive" ||
-      [...archiveChoices.keys()].filter(approved).length !== archiveApprovals.size)) {
+      [...archiveChoices.keys()].filter(isApproved).length !== archiveApprovals.size)) {
     throw new Error("This archive approval is no longer valid.");
   }
-  return { addedFields, archived, removed, retained, canArchiveOrRemove, customFields, archiveChoices };
+  return { addedFields, notes: approved.notes, archived, removed, retained, canArchiveOrRemove, customFields, archiveChoices };
 }
 
 function updateMain(
   main: VaultItem,
   { finalUrls, addedUrls }: ReturnType<typeof prepareUrls>,
   { copyTotp, activeKey, passkeyPlan }: Keys,
-  addedFields: NonNullable<VaultItem["fields"]>,
-  notes: VaultItem["notes"]
+  { addedFields, notes }: ReturnType<typeof prepareSources>
 ): VaultItem {
   if (!addedUrls.length && !copyTotp && !passkeyPlan.active && !addedFields.length && notes === main.notes) return main;
   // Copy the original configuration verbatim, including any otpauth URI parameters.
@@ -265,36 +274,38 @@ function updateVault(
   return workingCopy(vault, items, new Set(removed.map(({ entry }) => entry.index)));
 }
 
+type JoinOptions = {
+  mainIndex: number;
+  selections: JoinSelection[];
+  verifiedUrls?: ReadonlySet<string>;
+  action?: DuplicateAction;
+  excludedUrls?: ReadonlySet<string>;
+  totp?: TotpChoice;
+  backupSources?: TotpBackups;
+  passkeys?: ReadonlyMap<string, PasskeyChoice>;
+  excludedFields?: ReadonlySet<string>;
+  archiveApprovals?: ReadonlySet<number>;
+};
+
 // Prepare a join without modifying the original vault.
-export function prepareAutomaticJoin(
-  vault: DecryptedVault,
-  group: DuplicateGroup,
-  mainIndex: number,
-  selections: JoinSelection[],
-  verifiedUrls: ReadonlySet<string> = new Set(),
-  { action = "archive", excludedUrls, totp: choice, backupSources = new Map(), passkeys = new Map(),
-    excludedFields = new Set(), archiveApprovals = new Set() }: {
-    action?: DuplicateAction;
-    excludedUrls?: ReadonlySet<string>;
-    totp?: TotpChoice;
-    backupSources?: TotpBackups;
-    passkeys?: ReadonlyMap<string, PasskeyChoice>;
-    excludedFields?: ReadonlySet<string>;
-    archiveApprovals?: ReadonlySet<number>;
-  } = {}
-): JoinResult {
+export function prepareAutomaticJoin(vault: DecryptedVault, group: DuplicateGroup, options: JoinOptions): JoinResult {
   if (group.entries.some(entry => vault.items[entry.index] !== entry.item)) {
     throw new Error("The vault has changed. Review the duplicate group again.");
   }
 
+  const {
+    mainIndex, selections, action = "archive", verifiedUrls = new Set(), excludedUrls,
+    totp: choice, backupSources = new Map(), passkeys = new Map(),
+    excludedFields = new Set(), archiveApprovals = new Set(),
+  } = options;
   const plan = generateJoinPlan(group, mainIndex, selections);
   const keys = prepareKeys(plan, choice, backupSources, passkeys);
   const urls = prepareUrls(plan, verifiedUrls, excludedUrls);
   const approved = approvedNotes(vault, plan.main.item, archiveApprovals);
-  const sources = prepareSources(plan, urls.finalUrls, keys, approved, {
-    action, choice, backupSources, excludedFields, archiveApprovals,
+  const sources = prepareSources(plan, urls.finalUrls, keys, {
+    action, choice, backupSources, excludedFields, archiveApprovals, approved,
   });
-  const updatedMain = updateMain(plan.main.item, urls, keys, sources.addedFields, approved.notes);
+  const updatedMain = updateMain(plan.main.item, urls, keys, sources);
 
   return {
     expectedVault: vault,

@@ -4,6 +4,7 @@ import {
   getNormalizedDomain,
   isActiveLogin,
   parseHttpUrl,
+  uriMatch,
   type DuplicateEntry,
   type DuplicateGroup,
 } from "./findDuplicates.ts";
@@ -119,7 +120,7 @@ export function getUrls(item: VaultItem): JoinUri[] {
   uris.forEach((record, index) => {
     if (typeof record?.uri !== "string" || !record.uri.trim()) return;
     const match = record.match ?? null;
-    if (match !== null && (!Number.isInteger(match) || match < 0 || match > 5)) return;
+    if (match !== null && (!Number.isInteger(match) || match < 0 || match >= matchTypes.length)) return;
     result.push({ record, index, uri: record.uri, match });
   });
   return result;
@@ -136,7 +137,7 @@ export function getUrlKey(
 function getWebScope(uri: Pick<JoinUri, "uri" | "match">) {
   const { match } = uri;
   if (
-    (match !== 0 && match !== 1 && match !== 3) ||
+    (match !== uriMatch.baseDomain && match !== uriMatch.host && match !== uriMatch.exact) ||
     !/^https?:\/\/[^/]/i.test(uri.uri) ||
     /[\s\\]/u.test(uri.uri)
   ) {
@@ -158,10 +159,10 @@ function getUrlScopeWarning(
   }
 
   const covered = mainScopes.some((main) => {
-    if (main.match === 0) {
+    if (main.match === uriMatch.baseDomain) {
       return main.domain === target.domain;
     }
-    return main.match === 1 && target.match !== 0 && main.origin === target.origin;
+    return main.match === uriMatch.host && target.match !== uriMatch.baseDomain && main.origin === target.origin;
   });
 
   return covered ? null : expandedAutofillWarning;
@@ -239,11 +240,7 @@ function rulesByAddress(mainRecords: VaultUri[], proposals: Proposal[]) {
   return rulesByUrl;
 }
 
-export function generateJoinPlan(
-  group: DuplicateGroup,
-  mainIndex: number,
-  selections: JoinSelection[]
-): JoinPlan {
+function selectJoinEntries(group: DuplicateGroup, mainIndex: number, selections: JoinSelection[]) {
   if (group.entries.some(entry => !isActiveLogin(entry.item))) {
     throw new Error("Only active logins can be joined.");
   }
@@ -263,6 +260,15 @@ export function generateJoinPlan(
   if (!Array.isArray(mainRecords)) {
     throw new Error("The main item contains invalid URL records");
   }
+  return { mainEntry, remaining, mainRecords };
+}
+
+export function generateJoinPlan(
+  group: DuplicateGroup,
+  mainIndex: number,
+  selections: JoinSelection[]
+): JoinPlan {
+  const { mainEntry, remaining, mainRecords } = selectJoinEntries(group, mainIndex, selections);
   const mainUrls = getUrls(mainEntry.item);
   const mainScopes = mainUrls.flatMap((uri) => {
     const scope = getWebScope(uri);

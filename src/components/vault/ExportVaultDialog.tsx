@@ -67,6 +67,31 @@ function ExportHeader({ complete }: { complete: boolean }) {
   );
 }
 
+function ExportPassword({ value, valid, busy, onChange }: {
+  value: string; valid: boolean; busy: boolean; onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>Export password</Label>
+      <Input
+        id={id}
+        type="password"
+        autoComplete="new-password"
+        spellCheck={false}
+        disabled={busy}
+        value={value}
+        aria-describedby={`${id}-help`}
+        aria-invalid={value.length > 0 && !valid}
+        onChange={event => onChange(event.target.value)}
+      />
+      <p id={`${id}-help`} className="text-xs text-muted-foreground">
+        Use a strong, unique password of at least {MIN_EXPORT_PASSWORD_LENGTH} characters and up to {MAX_PASSWORD_BYTES.toLocaleString("en-US")} UTF-8 bytes.
+      </p>
+    </div>
+  );
+}
+
 function PasswordConfirmation({ value, matches, busy, onChange }: {
   value: string; matches: boolean; busy: boolean; onChange: (value: string) => void;
 }) {
@@ -109,6 +134,31 @@ function PasswordConfirmation({ value, matches, busy, onChange }: {
   );
 }
 
+function ExportSuccess({ count, backupOnly }: { count: number; backupOnly: boolean }) {
+  return (
+    <>
+      <div role="status" className="space-y-3 rounded-lg border border-green-500/30 bg-green-500/5 p-4">
+        <div className="flex items-center gap-2 text-green-700 dark:text-green-400">
+          <CheckCircle2 className="size-5 shrink-0" />
+          <p className="font-medium">{backupOnly ? "Encrypted backup saved" : "Vault exported successfully"}</p>
+        </div>
+        <p className="text-sm">
+          {count} {count === 1 ? "item was" : "items were"} saved in the encrypted JSON file.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          Keep your export password in a safe place. It is required to decrypt or import this file.
+        </p>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Your original JSON and online Bitwarden vault remain unchanged. You can continue editing the working vault.
+      </p>
+      <DialogFooter>
+        <DialogClose render={<Button />}>Done</DialogClose>
+      </DialogFooter>
+    </>
+  );
+}
+
 export default function ExportVaultDialog() {
   const {
     originalVault,
@@ -127,25 +177,15 @@ export default function ExportVaultDialog() {
 
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
-
   const [error, setError] = useState("");
-
   const [exportedCount, setExportedCount] = useState<number | null>(null);
-
   const exporting = useRef(false);
-
-  const passwordId = useId();
 
   const validPassword = isValidExportPassword(password);
   const passwordsMatch = password === confirmation;
   const exportComplete = exportedCount !== null;
 
-  const canExport =
-    decryptedVault !== null &&
-    validPassword &&
-    passwordsMatch &&
-    !busy &&
-    !exportComplete;
+  const canExport = decryptedVault !== null && validPassword && passwordsMatch && !busy && !exportComplete;
 
   // Clear credentials and export messages.
   function reset() {
@@ -166,9 +206,7 @@ export default function ExportVaultDialog() {
   }
 
   // Encrypt and save the current working vault.
-  async function exportVault(
-    event: FormEvent<HTMLFormElement>
-  ) {
+  async function exportVault(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     const snapshot = decryptedVault;
@@ -196,24 +234,10 @@ export default function ExportVaultDialog() {
 
   const exportText = busy ? "Exporting encrypted JSON..." : "Export encrypted JSON";
 
-
   return (
-    <Dialog
-      open={open}
-      onOpenChange={changeDialogState}
-    >
-      <DialogTrigger
-        render={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!decryptedVault}
-          />
-        }
-      >
-        <Download className="size-4" />
-
-        Export vault
+    <Dialog open={open} onOpenChange={changeDialogState}>
+      <DialogTrigger render={<Button variant="outline" size="sm" disabled={!decryptedVault} />}>
+        <Download className="size-4" /> Export vault
       </DialogTrigger>
 
       <DialogContent
@@ -233,76 +257,14 @@ export default function ExportVaultDialog() {
         )}
 
         {exportComplete ? (
-          <>
-            {/* Successful export */}
-            <div
-              role="status"
-              className="space-y-3 rounded-lg border border-green-500/30 bg-green-500/5 p-4"
-            >
-              <div className="flex items-center gap-2 text-green-700 dark:text-green-400">
-                <CheckCircle2 className="size-5 shrink-0" />
-
-                <p className="font-medium">
-                  {limitWarnings.length ? "Encrypted backup saved" : "Vault exported successfully"}
-                </p>
-              </div>
-
-              <p className="text-sm">
-                {exportedCount} {exportedCount === 1 ? "item was" : "items were"} saved in the encrypted JSON file.
-              </p>
-
-              <p className="text-xs text-muted-foreground">
-                Keep your export password in a safe
-                place. It is required to decrypt or
-                import this file.
-              </p>
-            </div>
-
-            <p className="text-xs text-muted-foreground">
-              Your original JSON and online Bitwarden
-              vault remain unchanged. You can continue
-              editing the working vault.
-            </p>
-
-            <DialogFooter>
-              <DialogClose
-                render={<Button />}
-              >
-                Done
-              </DialogClose>
-            </DialogFooter>
-          </>
+          <ExportSuccess count={exportedCount} backupOnly={limitWarnings.length > 0} />
         ) : (
-          <form
-            className="space-y-4"
-            onSubmit={exportVault}
-          >
-            <div className="space-y-2">
-              <Label htmlFor={passwordId}>Export password</Label>
-
-              <Input
-                id={passwordId}
-                type="password"
-                autoComplete="new-password"
-                spellCheck={false}
-                disabled={busy}
-                value={password}
-                aria-describedby={`${passwordId}-help`}
-                aria-invalid={
-                  password.length > 0 &&
-                  !validPassword
-                }
-                onChange={(event) => {
-                  setPassword(event.target.value);
-                  setError("");
-                }}
-              />
-
-              <p id={`${passwordId}-help`} className="text-xs text-muted-foreground">
-                Use a strong, unique password of at least {MIN_EXPORT_PASSWORD_LENGTH} characters and up to {MAX_PASSWORD_BYTES.toLocaleString("en-US")} UTF-8 bytes.
-              </p>
-            </div>
-
+          <form className="space-y-4" onSubmit={event => void exportVault(event)}>
+            <ExportPassword value={password} valid={validPassword} busy={busy}
+              onChange={value => {
+                setPassword(value);
+                setError("");
+              }} />
             <PasswordConfirmation value={confirmation} matches={passwordsMatch} busy={busy}
               onChange={value => {
                 setConfirmation(value);
@@ -346,28 +308,11 @@ export default function ExportVaultDialog() {
             <span role="status" className="sr-only">{busy && exportText}</span>
 
             <DialogFooter>
-              <DialogClose
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy}
-                  />
-                }
-              >
+              <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>
                 Cancel
               </DialogClose>
-
-              <Button
-                type="submit"
-                disabled={!canExport}
-              >
-                {busy ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Download className="size-4" />
-                )}
-
+              <Button type="submit" disabled={!canExport}>
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
                 {exportText}
               </Button>
             </DialogFooter>

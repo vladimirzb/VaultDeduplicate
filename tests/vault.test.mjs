@@ -44,8 +44,12 @@ function createUrlTestVault() {
 
 // Check both the proposed actions and the resulting working copy.
 function checkArchiveAndRemoval(vault, group, selection, eligible, verified = new Set()) {
-  const archive = prepareAutomaticJoin(vault, group, 0, selection, verified, { action: "archive" });
-  const remove = prepareAutomaticJoin(vault, group, 0, selection, verified, { action: "remove" });
+  const archive = prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: selection, verifiedUrls: verified, action: "archive",
+  });
+  const remove = prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: selection, verifiedUrls: verified, action: "remove",
+  });
   assert.deepEqual(archive.archived.map(source => source.entry.index), eligible);
   assert.deepEqual(remove.removed.map(source => source.entry.index), eligible);
   assert.equal(archive.removed.length + remove.archived.length, 0);
@@ -82,9 +86,10 @@ test("the passkey demo backs up four passkeys and one TOTP and archives only app
   assert.equal(new Set(keys.flat().map(key => key.credentialId)).size, 5);
   const selection = [1, 2, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
   const verified = new Set([work, phone, tablet].map(item => getUrlKey(item.login.uris[0])));
-  const result = prepareAutomaticJoin(vault, groups[0], 0, selection, verified, {
-    passkeys: backupPasskeys("1:0", "1:1", "2:0", "3:0"),
-    backupSources: new Map([[2, "totp"]]), archiveApprovals: new Set([1, 2]),
+  const result = prepareAutomaticJoin(vault, groups[0], {
+    mainIndex: 0, selections: selection, verifiedUrls: verified,
+    passkeys: backupPasskeys("1:0", "1:1", "2:0", "3:0"), backupSources: new Map([[2, "totp"]]),
+    archiveApprovals: new Set([1, 2]),
   });
   const [kept, laptop, mobile, travel] = result.newVault.items;
   assert.ok(kept.login.totp && kept.login.totp === main.login.totp && kept.login.fido2Credentials === keys[0]);
@@ -236,8 +241,9 @@ test("numbered labels stay searchable across removals and earlier snapshots", ()
     vault.items = ids.map((id, i) => ({ ...source, id, name: i === 2 ? "Work  login" : "Work login" }));
     vault.items[1] = { ...main, id: ids[1], name: "Work login" };
     const before = JSON.stringify(vault);
-    const remove = (v, keep, drop) => prepareAutomaticJoin(v, findDuplicates(v)[0], keep,
-      [{ entryIndex: drop, uriIndexes: [0] }], new Set(), { action: "remove" });
+    const remove = (v, keep, drop) => prepareAutomaticJoin(v, findDuplicates(v)[0], {
+      mainIndex: keep, selections: [{ entryIndex: drop, uriIndexes: [0] }], action: "remove",
+    });
     const first = remove(vault, 1, 0);
     const second = remove(first.newVault, 0, 1);
     const [group] = findDuplicates(second.newVault);
@@ -283,8 +289,10 @@ test("whitespace-only TOTP is visibly protected and cannot be moved or overwritt
 
   const selected = [{ entryIndex: 1, uriIndexes: [0] }];
   assert.equal(checkArchiveAndRemoval(vault, group, selected, []).newVault, vault);
-  const move = () => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected,
-    new Set(), { action: "remove", totp: { sourceIndex: 1, approvedAction: "remove" } });
+  const move = () => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selected, action: "remove",
+    totp: { sourceIndex: 1, approvedAction: "remove" },
+  });
   assert.throws(move, /TOTP/);
   main.login.totp = source.login.totp;
   source.login.totp = "synthetic-key";
@@ -305,7 +313,9 @@ test("joining both demo TOTP logins copies at most one key and protects the othe
   const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
   const plan = generateJoinPlan(group, 0, selection);
   const approved = new Set(plan.urlsToAdd.map(getUrlKey));
-  const join = (totp, action) => prepareAutomaticJoin(vault, group, 0, selection, approved, { action, totp });
+  const join = (totp, action) => prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: selection, verifiedUrls: approved, action, totp,
+  });
   const unchanged = join();
   assert.equal(unchanged.addedUrls.length, 2);
   assert.equal(unchanged.newVault.items[0].login.totp, undefined);
@@ -340,8 +350,10 @@ test("extra TOTP keys require individual approval and preserve the active key, f
   const [main, first, , second] = vault.items;
   main.fields = [{ name: "Existing", value: "synthetic", type: 0 }];
   const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
-  const join = (items, ids, choice) => prepareAutomaticJoin(items, findDuplicates(items)[0], 0,
-    selection, new Set(), { totp: choice, backupSources: new Map(ids.map(id => [id, "01234567-abc" + id])) });
+  const join = (items, ids, choice) => prepareAutomaticJoin(items, findDuplicates(items)[0], {
+    mainIndex: 0, selections: selection, totp: choice,
+    backupSources: new Map(ids.map(id => [id, "01234567-abc" + id])),
+  });
 
   assert.throws(() => join(vault, [1]), /TOTP backup/);
   const copy = join(vault, [3], { sourceIndex: 1 });
@@ -447,7 +459,7 @@ test("excluding a shared same-site URL keeps every contributor active", () => {
   const excludedUrls = new Set(plan.urlsToAdd.map(getUrlKey));
   checkArchiveAndRemoval(vault, group, selected, [1, 2]);
   for (const action of ["archive", "remove"]) {
-    const result = prepareAutomaticJoin(vault, group, 0, selected, new Set(), { action, excludedUrls });
+    const result = prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selected, action, excludedUrls });
     assert.equal(result.newVault, vault);
     assert.equal(result.retained.length, 2);
     assert.equal(result.omittedUrls[0].reason, "Excluded from this join");
@@ -461,13 +473,17 @@ test("join plans use the current URLs after a partial join and index shift", () 
   vault.items = [other, main, source];
   other.login.uris = structuredClone(main.login.uris);
   source.login.uris.push({ uri: "https://mail.example.com", match: 0 });
-  const local = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 1, [
-    { entryIndex: 0, uriIndexes: [0] }, { entryIndex: 2, uriIndexes: [0] },
-  ], new Set(), { action: "remove" }).newVault;
+  const local = prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 1,
+    selections: [
+      { entryIndex: 0, uriIndexes: [0] }, { entryIndex: 2, uriIndexes: [0] },
+    ],
+    action: "remove",
+  }).newVault;
   assert.equal(local.items.length, 2);
   const [group] = duplicateGroups(local, scanDuplicates(scanInput(local)), indexOriginalItems(vault));
   const selected = [{ entryIndex: 1, uriIndexes: [0, 1] }];
-  const next = prepareAutomaticJoin(local, group, 0, selected);
+  const next = prepareAutomaticJoin(local, group, { mainIndex: 0, selections: selected });
   assert.deepEqual(next.addedUrls.map(url => url.uri), [source.login.uris[1].uri]);
   const reversed = generateJoinPlan(group, 1, [{ entryIndex: 0, uriIndexes: [0, 1] }]);
   assert.deepEqual(reversed.urlsToAdd.map(url => url.uri), [main.login.uris[0].uri]);
@@ -486,8 +502,11 @@ test("removal details distinguish excluded metadata from matching fields and pro
   source.favorite = true;
   source.creationDate = "2020-01-01T00:00:00Z";
   const [group] = findDuplicates(vault);
-  const summary = () => summarizeJoin(prepareAutomaticJoin(vault, group, 0, [{ entryIndex: 1, uriIndexes: [0] }],
-    new Set([getUrlKey(source.login.uris[0])]), { action: "remove", totp: { sourceIndex: 1, approvedAction: "remove" } }));
+  const summary = () => summarizeJoin(prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [0] }],
+    verifiedUrls: new Set([getUrlKey(source.login.uris[0])]), action: "remove",
+    totp: { sourceIndex: 1, approvedAction: "remove" },
+  }));
   assert.deepEqual(summary().sources[0].removal, {
     omitted: ["login name", "folder assignment", "favorite status", "item ID", "creation date", "modification date"],
     matched: ["notes", "1 custom field", "TOTP"],
@@ -509,7 +528,9 @@ test("archive preserves complete sources by default, keep leaves them active and
   source.favorite = true;
   const original = structuredClone(vault);
   const [group] = findDuplicates(vault);
-  const join = action => prepareAutomaticJoin(vault, group, 0, [{ entryIndex: 1, uriIndexes: [0] }], new Set(), { action });
+  const join = action => prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [0] }], action,
+  });
   const archived = join();
   const { items } = archived.newVault;
   const { archivedDate } = items[1];
@@ -541,7 +562,7 @@ test("archived logins are excluded from scans and rejected on both sides of stal
     vault.items[index].archivedDate = "2026-06-22T12:00:00Z";
     assert.equal(findDuplicates(vault).length, 0);
     assert.throws(() => generateJoinPlan(group, 0, selected));
-    assert.throws(() => prepareAutomaticJoin(vault, group, 0, selected));
+    assert.throws(() => prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selected }));
     vault.items[index].archivedDate = null;
     assert.equal(findDuplicates(vault).length, 1);
   }
@@ -597,11 +618,15 @@ test("scope review is per URL and keeps each match rule and the original vault",
   assert.equal(partial.newVault.items[0].login.uris.at(-1).match, 3);
 
   const allVerified = new Set(plan.urlsToAdd.map(getUrlKey));
-  const complete = prepareAutomaticJoin(vault, group, 0, selection, allVerified, { action: "remove" });
+  const complete = prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: selection, verifiedUrls: allVerified, action: "remove",
+  });
   assert.deepEqual(complete.removed.map(({ entry }) => entry.index), [1, 2]);
   assert.deepEqual(complete.newVault.items[2], original.items[4]);
   assert.deepEqual(vault, original);
-  assert.throws(() => prepareAutomaticJoin(complete.newVault, group, 0, selection), /changed|no longer/i);
+  assert.throws(() => prepareAutomaticJoin(complete.newVault, group, {
+    mainIndex: 0, selections: selection,
+  }), /changed|no longer/i);
 });
 
 test("schemeless websites with redirect URLs match only on their own host", () => {
@@ -686,7 +711,7 @@ for (const reason of ["Contains TOTP", "Contains passkeys"]) {
     const selection = [{ entryIndex: 1, uriIndexes: [0] }];
     const plan = generateJoinPlan(group, 0, selection);
     assert.deepEqual(plan.urlsToAdd[0].warnings, [reason]);
-    assert.ok(prepareAutomaticJoin(vault, group, 0, selection).newVault === vault);
+    assert.ok(prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selection }).newVault === vault);
 
     const verified = new Set([getUrlKey(plan.urlsToAdd[0])]);
     const result = checkArchiveAndRemoval(vault, group, selection, [], verified);
@@ -730,8 +755,10 @@ test("hidden backups preserve full passkeys and TOTP while archive approval stay
   const [group] = findDuplicates(vault);
   const selection = [1, 3].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
   const verified = new Set(generateJoinPlan(group, 0, selection).urlsToAdd.map(getUrlKey));
-  const join = options => prepareAutomaticJoin(vault, group, 0, selection, verified, {
-    passkeys: backupPasskeys("1:0", "1:1", "1:2", "3:0"), backupSources: new Map([[3, "01234567-abcd"]]), ...options,
+  const join = options => prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: selection, verifiedUrls: verified,
+    passkeys: backupPasskeys("1:0", "1:1", "1:2", "3:0"),
+    backupSources: new Map([[3, "01234567-abcd"]]), ...options,
   });
 
   const preview = join();
@@ -779,9 +806,9 @@ test("backup archive requires all credentials, verified URLs and no other retent
   main.login.totp = "existing";
   const selection = [{ entryIndex: 3, uriIndexes: [0] }];
   const verified = new Set([getUrlKey(source.login.uris[0])]);
-  const join = (options, urls = verified) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection, urls, {
-    backupSources: new Map([[3, "totp"]]), passkeys: backupPasskeys("3:0"),
-    archiveApprovals: new Set([3]), ...options,
+  const join = (options, urls = verified) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selection, verifiedUrls: urls, backupSources: new Map([[3, "totp"]]),
+    passkeys: backupPasskeys("3:0"), archiveApprovals: new Set([3]), ...options,
   });
   assert.throws(() => join(), /archive approval/i);
   delete source.syntheticMetadata;
@@ -812,8 +839,9 @@ test("an active passkey can be chosen independently of backups and URL approvals
   const active = { action: "active" };
   const passkeys = new Map([["1:1", active]]);
   const archiveApprovals = new Set([1]);
-  const join = (options, urls = verified) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
-    selection, urls, { passkeys, ...options });
+  const join = (options, urls = verified) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selection, verifiedUrls: urls, passkeys, ...options,
+  });
 
   const partial = join({}, new Set());
   assert.deepEqual(partial.passkeys.map(key => [key.id, key.action]), [["1:0", "unchanged"], ["1:1", "active"]]);
@@ -844,7 +872,8 @@ test("archiving a passkey login also requires covering its TOTP, and removal sta
   delete main.login.fido2Credentials;
   const selection = [{ entryIndex: 2, uriIndexes: [0] }];
   const verified = new Set([getUrlKey(phone.login.uris[0])]);
-  const join = options => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection, verified, {
+  const join = options => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selection, verifiedUrls: verified,
     passkeys: new Map([["2:0", { action: "active" }]]), ...options,
   });
   const archiveApprovals = new Set([2]);
@@ -860,10 +889,11 @@ test("an active passkey needs an empty slot, one valid selection and matching ac
   const vault = createPasskeyVault();
   const [main, work] = vault.items;
   const key = work.login.fido2Credentials[0];
-  const join = (...ids) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
-    [{ entryIndex: 1, uriIndexes: [0] }], new Set([getUrlKey(work.login.uris[0])]), {
-      passkeys: new Map(ids.map(id => [id, { action: "active" }])),
-    });
+  const join = (...ids) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [0] }],
+    verifiedUrls: new Set([getUrlKey(work.login.uris[0])]),
+    passkeys: new Map(ids.map(id => [id, { action: "active" }])),
+  });
   assert.throws(() => join("1:0"), /passkey/i);
   delete main.login.fido2Credentials;
   assert.throws(() => join("1:0", "1:1"), /passkey/i);
@@ -902,8 +932,9 @@ test("a blocked key prevents archiving while eligible keys can still be backed u
     if (block === "reprompt") source.reprompt = 1;
     const [group] = findDuplicates(vault);
     const verified = new Set([getUrlKey(source.login.uris[0])]);
-    const join = passkeys => prepareAutomaticJoin(vault, group, 0,
-      [{ entryIndex: 1, uriIndexes: [0] }], verified, { passkeys });
+    const join = passkeys => prepareAutomaticJoin(vault, group, {
+      mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [0] }], verifiedUrls: verified, passkeys,
+    });
     assert.ok(join().passkeys[1].backupReason, block);
     assert.throws(() => join(backupPasskeys("1:0", "1:1")), /passkey/i, block);
     if (block !== "too large") assert.throws(() => join(new Map([["1:1", { action: "active" }]])), /passkey/i, block);
@@ -924,16 +955,17 @@ test("a TOTP-only join copies the exact setup URI and keeps the source by defaul
   const original = structuredClone(vault);
   const [group] = findDuplicates(vault);
   const selection = [{ entryIndex: 1, uriIndexes: [] }];
-  assert.equal(prepareAutomaticJoin(vault, group, 0, selection).newVault, vault);
+  assert.equal(prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selection }).newVault, vault);
 
-  const copy = prepareAutomaticJoin(vault, group, 0, selection, new Set(), { totp: { sourceIndex: 1 } });
+  const copy = prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selection, totp: { sourceIndex: 1 } });
   assert.equal(copy.totp.canArchiveOrRemove, true);
   assert.equal(copy.newVault.items[0].login.totp, source.login.totp);
   assert.equal(copy.newVault.items[1], source);
   assert.equal(copy.removed.length, 0);
 
-  const move = prepareAutomaticJoin(vault, group, 0, selection, new Set(), {
-    action: "remove", totp: { sourceIndex: 1, approvedAction: "remove" },
+  const move = prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: selection, action: "remove",
+    totp: { sourceIndex: 1, approvedAction: "remove" },
   });
   assert.deepEqual(move.removed.map(s => s.entry.index), [1]);
   assert.equal(move.newVault.items[0].login.totp, source.login.totp);
@@ -958,8 +990,9 @@ test("TOTP archive or removal approval cannot bypass any other retention check",
     const selection = [{ entryIndex: 3, uriIndexes: [0] }];
     const verified = new Set(block === "unverified URL" ? [] : [getUrlKey(source.login.uris[0])]);
     for (const action of ["archive", "remove"]) {
-      const result = prepareAutomaticJoin(vault, group, 0, selection, verified, {
-        action, totp: { sourceIndex: 3, approvedAction: action },
+      const result = prepareAutomaticJoin(vault, group, {
+        mainIndex: 0, selections: selection, verifiedUrls: verified, action,
+        totp: { sourceIndex: 3, approvedAction: action },
       });
       assert.equal(result.newVault.items[0].login.totp, source.login.totp);
       assert.equal(result.totp.canArchiveOrRemove, false, block);
@@ -975,8 +1008,10 @@ test("only a selected TOTP can transfer and no existing key or access boundary i
   source.login.totp = "synthetic-key";
   source.login.uris = structuredClone(main.login.uris);
   const selection = [{ entryIndex: 1, uriIndexes: [] }, { entryIndex: 3, uriIndexes: [] }];
-  const join = sourceIndex => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection,
-    new Set(), { action: "remove", totp: { sourceIndex, approvedAction: "remove" } });
+  const join = sourceIndex => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selection, action: "remove",
+    totp: { sourceIndex, approvedAction: "remove" },
+  });
   const result = join(1);
   assert.equal(result.newVault.items[0].login.totp, source.login.totp);
   assert.deepEqual(result.removed.map(s => s.entry.index), [1]);
@@ -997,8 +1032,8 @@ test("only a selected TOTP can transfer and no existing key or access boundary i
   source.reprompt = 1;
   assert.throws(() => join(1), /TOTP/);
   main.login.totp = "another-key";
-  assert.throws(() => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selection, new Set(), {
-    backupSources: new Map([[1, "backup"]]),
+  assert.throws(() => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selection, backupSources: new Map([[1, "backup"]]),
   }), /TOTP backup/);
 });
 
@@ -1069,8 +1104,9 @@ test("shared URL numbers identify each distinct addition across all sources", ()
       ...template, name: "Login " + i,
       login: { ...template.login, uris: [{ uri: "https://example.com/" + path, match: 0 }] },
     })) };
-    const join = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
-      paths.map((_, i) => ({ entryIndex: i + 1, uriIndexes: [0] })));
+    const join = prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+      mainIndex: 0, selections: paths.map((_, i) => ({ entryIndex: i + 1, uriIndexes: [0] })),
+    });
     const summary = summarizeJoin(join);
     assert.equal(summary.urlCount, join.newVault.items[0].login.uris.length - 1);
     assert.doesNotMatch(JSON.stringify(summary), /https:/);
@@ -1136,8 +1172,9 @@ test("successful export records the captured snapshot, even after later edits or
 test("undo and repeat a saved removal only warns when the resulting JSON differs", () => {
   const original = createUrlTestVault();
   const [group] = findDuplicates(original);
-  const remove = () => prepareAutomaticJoin(original, group, 0,
-    [{ entryIndex: 1, uriIndexes: [0] }], new Set(), { action: "remove" }).newVault;
+  const remove = () => prepareAutomaticJoin(original, group, {
+    mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [0] }], action: "remove",
+  }).newVault;
   const lastExportedVault = remove();
   assert.equal(lastExportedVault.items.length, original.items.length - 1);
   assert.equal(hasUnexportedVaultChanges({ original, lastExportedVault, current: original }), true);
@@ -1203,8 +1240,8 @@ test("complete custom fields copy by default while only approved archives append
   const original = structuredClone(vault);
   const [group] = findDuplicates(vault);
   const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
-  const join = (indexes, action) => prepareAutomaticJoin(vault, group, 0, selected, new Set(), {
-    archiveApprovals: new Set(indexes), action,
+  const join = (indexes, action) => prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: selected, archiveApprovals: new Set(indexes), action,
   });
   const preview = join([]);
   assert.deepEqual(preview.newVault.items[0], { ...main, fields: [existing, hidden, linked] });
@@ -1217,8 +1254,9 @@ test("complete custom fields copy by default while only approved archives append
   const partial = join([2]);
   assert.equal(partial.newVault.items[1], first);
   assert.deepEqual(partial.archiveChoices.get(partial.plan.sources[0]), { notes: false });
-  const next = prepareAutomaticJoin(partial.newVault, findDuplicates(partial.newVault)[0], 0, [selected[0]],
-    new Set(), { archiveApprovals: new Set([1]) });
+  const next = prepareAutomaticJoin(partial.newVault, findDuplicates(partial.newVault)[0], {
+    mainIndex: 0, selections: [selected[0]], archiveApprovals: new Set([1]),
+  });
   assert.equal(next.newVault.items[0], partial.newVault.items[0], "A later join should reuse the same note and fields");
   const result = join([1, 2]);
   const [kept, ...sources] = result.newVault.items;
@@ -1240,8 +1278,8 @@ test("the summary follows note approval order independently of field copies", ()
   first.fields = [{ name: "Extra", type: 0, value: "Sample" }];
   const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
   for (const order of [[1, 2], [2, 1]]) {
-    const result = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(), {
-      archiveApprovals: new Set(order),
+    const result = prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+      mainIndex: 0, selections: selected, archiveApprovals: new Set(order),
     });
     const appended = order.map(index => vault.items[index].notes).join("\n\n");
     assert.ok(result.newVault.items[0].notes.endsWith(appended));
@@ -1260,10 +1298,10 @@ test("partial field copies preserve the original through export and block both a
   source.fields = [...main.fields, extra, { name: "Another", type: 0, value: "other" }];
   const original = structuredClone(vault);
   const [group] = findDuplicates(vault);
-  const join = (excluded, action = "archive", approve = false) => prepareAutomaticJoin(vault, group, 0,
-    [{ entryIndex: 1, uriIndexes: [] }], new Set(), {
-      action, excludedFields: new Set(excluded), archiveApprovals: new Set(approve ? [1] : []),
-    });
+  const join = (excluded, action = "archive", approve = false) => prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [] }], action,
+    excludedFields: new Set(excluded), archiveApprovals: new Set(approve ? [1] : []),
+  });
 
   const partial = [getFieldKey(1, 2)];
   for (const action of ["archive", "keep", "remove"]) {
@@ -1302,8 +1340,9 @@ test("same-name fields copy in source order while oversized combined notes still
   first.fields = [{ name: "PIN", type: 1, value: "one" }];
   second.fields = [{ name: "Extra", type: 0, value: "other" }, { name: " pin ", type: 1, value: "two" }];
   const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [] }));
-  const join = (...indexes) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(),
-    { archiveApprovals: new Set(indexes) });
+  const join = (...indexes) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selected, archiveApprovals: new Set(indexes),
+  });
   const fields = [...first.fields, second.fields[0], { ...second.fields[1], name: "pin (2)" }];
   assert.deepEqual(join().newVault.items[0].fields, fields);
   for (const index of [1, 2]) {
@@ -1315,8 +1354,9 @@ test("same-name fields copy in source order while oversized combined notes still
   }
   assert.deepEqual(join(1, 2).newVault.items[0].fields, fields);
   assert.deepEqual(join(2, 1).newVault.items[0].fields, fields);
-  const skipped = prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, selected, new Set(),
-    { excludedFields: new Set([getFieldKey(1, 0)]) });
+  const skipped = prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selected, excludedFields: new Set([getFieldKey(1, 0)]),
+  });
   assert.deepEqual(skipped.newVault.items[0].fields, second.fields);
   assert.equal(skipped.archiveChoices.has(skipped.plan.sources[0]), false);
   main.fields = first.fields;
@@ -1357,10 +1397,10 @@ test("copying details still requires matching access, preserved URLs, covered ke
       ...source, ...change, notes: "Extra", fields: [{ name: "Sample", type: 0, value: "Value" }],
       login: { ...source.login, uris: main.login.uris, ...change.login },
     };
-    const join = (...indexes) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
-      [{ entryIndex: 1, uriIndexes: [] }], new Set(), {
-        archiveApprovals: new Set(indexes),
-      });
+    const join = (...indexes) => prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+      mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [] }],
+      archiveApprovals: new Set(indexes),
+    });
     assert.equal(join().archiveChoices.size, 0);
     assert.equal(join().newVault, vault);
     assert.deepEqual(summarizeJoin(join()).sources[0].transfers, []);
@@ -1483,8 +1523,9 @@ test("repeat counts distinguish URLs copied, already kept, shared and skipped be
   first.login.uris = [kept, { ...kept }, added, { ...added }];
   second.login.uris = [{ ...added }];
   const selected = [{ entryIndex: 1, uriIndexes: [0, 1, 2, 3] }, { entryIndex: 2, uriIndexes: [0] }];
-  const run = excludedUrls => summarizeJoin(prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0,
-    selected, new Set(), { action: "remove", excludedUrls }));
+  const run = excludedUrls => summarizeJoin(prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+    mainIndex: 0, selections: selected, action: "remove", excludedUrls,
+  }));
   const result = run();
   assert.equal(result.removed, 2);
   assert.equal(result.urlCount, 1);

@@ -19,9 +19,10 @@ function testVault(...items) {
 function planner(...items) {
   const vault = testVault(...items);
   const [group] = findDuplicates(vault);
-  return (order, excluded = [], approvals = []) => prepareAutomaticJoin(vault, group, 0,
-    order.map(entryIndex => ({ entryIndex, uriIndexes: [0] })), new Set(),
-    { excludedFields: new Set(excluded), archiveApprovals: new Set(approvals) });
+  return (order, excluded = [], approvals = []) => prepareAutomaticJoin(vault, group, {
+    mainIndex: 0, selections: order.map(entryIndex => ({ entryIndex, uriIndexes: [0] })),
+    excludedFields: new Set(excluded), archiveApprovals: new Set(approvals),
+  });
 }
 
 test("field summaries distinguish selected, shared, renamed and skipped field numbers", () => {
@@ -63,8 +64,9 @@ test("field property order never blocks removal, but field list order and values
   ]) {
     const vault = testVault({ fields: [first, other] }, { fields });
     const [group] = findDuplicates(vault);
-    const result = prepareAutomaticJoin(vault, group, 0, [{ entryIndex: 1, uriIndexes: [0] }],
-      new Set(), { action: "remove" });
+    const result = prepareAutomaticJoin(vault, group, {
+      mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [0] }], action: "remove",
+    });
     assert.equal(comparisonRows(group, true).some(row => row.name === "Custom fields"), different);
     assert.equal(result.removed.length, different ? 0 : 1);
     assert.equal(result.plan.sources[0].warnings.includes("Custom fields differ"), different);
@@ -160,7 +162,7 @@ test("a sibling TOTP choice cannot turn an explicitly skipped field into a numbe
   vault.items[1].login.totp = "synthetic";
   const [group] = findDuplicates(vault);
   const selected = [1, 2].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
-  const join = options => prepareAutomaticJoin(vault, group, 0, selected, new Set(), options);
+  const join = options => prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selected, ...options });
   const excludedFields = new Set([getFieldKey(2, 0)]);
   const totp = { sourceIndex: 1 };
   const archiveApprovals = new Set([2]);

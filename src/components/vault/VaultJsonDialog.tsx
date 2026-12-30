@@ -115,6 +115,15 @@ function revealId(side: JsonSide, line: JsonLine | null) {
   if (line?.masked !== undefined) return `${side}-${line.number}`;
 }
 
+function JsonColumnHeader({ title, count }: { title: string; count: number }) {
+  return (
+    <th scope="col" className="w-1/2 border-y bg-muted px-3 py-2 text-left not-last:border-r">
+      <p className="font-medium">{title}</p>
+      <p className="text-xs font-normal text-muted-foreground">{count} items</p>
+    </th>
+  );
+}
+
 function JsonCell({ line, reveal, side }: {
   line: JsonLine | null;
   reveal: ReturnType<typeof useReveal>;
@@ -288,25 +297,8 @@ function JsonViewer({
           <table className="w-full table-fixed border-collapse">
             {original && <thead className="sticky top-0 z-10">
               <tr>
-                <th className="w-1/2 border-y border-r bg-muted px-3 py-2 text-left">
-                  <p className="font-medium">
-                    Original JSON
-                  </p>
-
-                  <p className="text-xs font-normal text-muted-foreground">
-                    {original.items.length} items
-                  </p>
-                </th>
-
-                <th className="w-1/2 border-y bg-muted px-3 py-2 text-left">
-                  <p className="font-medium">
-                    Modified JSON
-                  </p>
-
-                  <p className="text-xs font-normal text-muted-foreground">
-                    {modified.items.length} items
-                  </p>
-                </th>
+                <JsonColumnHeader title="Original JSON" count={original.items.length} />
+                <JsonColumnHeader title="Modified JSON" count={modified.items.length} />
               </tr>
             </thead>}
 

@@ -36,14 +36,16 @@ test("selected logins bypass detection but a new site still requires approval", 
   assert.equal(group.selected, true);
   assert.equal(group.username, "demo");
   assert.equal(group.matches.length, 0);
-  assert.ok(prepareAutomaticJoin(vault, group, 0, selected).newVault === vault);
+  assert.ok(prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selected }).newVault === vault);
   const plan = generateJoinPlan(group, 0, selected);
   const approved = new Set(plan.urlsToAdd.map(getUrlKey));
-  const result = prepareAutomaticJoin(vault, group, 0, selected, approved);
+  const result = prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selected, verifiedUrls: approved });
   assert.equal(result.newVault.items[0].login.uris.length, 2);
   assert.ok(result.newVault.items[1].archivedDate);
   assert.ok(!vault.items[1].archivedDate);
-  assert.throws(() => prepareAutomaticJoin(result.newVault, group, 0, selected), /changed/);
+  assert.throws(() => prepareAutomaticJoin(result.newVault, group, {
+    mainIndex: 0, selections: selected,
+  }), /changed/);
 });
 
 test("different or missing usernames keep key and removal restrictions after URL approval", () => {
@@ -55,9 +57,11 @@ test("different or missing usernames keep key and removal restrictions after URL
     const group = selectedLoginGroup(vault, [0, 1]);
     assert.equal(group.username, "");
     assert.equal(group.protectedCount, 1);
-    assert.ok(prepareAutomaticJoin(vault, group, 0, selected).newVault === vault);
+    assert.ok(prepareAutomaticJoin(vault, group, { mainIndex: 0, selections: selected }).newVault === vault);
     const verified = new Set([getUrlKey(source.login.uris[0])]);
-    const result = prepareAutomaticJoin(vault, group, 0, selected, verified, { action: "remove" });
+    const result = prepareAutomaticJoin(vault, group, {
+      mainIndex: 0, selections: selected, verifiedUrls: verified, action: "remove",
+    });
     const warning = username?.trim() ? "Different username" : "Username comparison unavailable";
     assert.ok(result.plan.sources[0].warnings.includes(warning));
     assert.equal(result.plan.sources[0].totp, "restricted");
@@ -73,7 +77,9 @@ test("missing or blank usernames cannot authorize archiving a login without URLs
     const vault = { items: [login("example.com", username), source] };
     const group = selectedLoginGroup(vault, [0, 1]);
     assert.equal(group.username, "");
-    const result = prepareAutomaticJoin(vault, group, 0, [{ entryIndex: 1, uriIndexes: [] }]);
+    const result = prepareAutomaticJoin(vault, group, {
+      mainIndex: 0, selections: [{ entryIndex: 1, uriIndexes: [] }],
+    });
     assert.equal(result.plan.sources[0].credentialsMatch, false);
     assert.ok(result.newVault === vault);
   }

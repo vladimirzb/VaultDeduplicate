@@ -11,7 +11,7 @@ export function OpenInBitwardenButton({ itemId }: { itemId: string | null | unde
   if (!canOpenItem(itemId)) return null;
 
   return (
-    <Button variant="ghost" size="sm" className="text-primary" onClick={() => openInBitwarden(itemId)}>
+    <Button variant="ghost" size="sm" className="text-primary" onClick={() => void openInBitwarden(itemId)}>
       Open in Bitwarden <ExternalLink aria-hidden="true" />
     </Button>
   );

@@ -15,7 +15,7 @@ function login(name, credentials) {
 
 function join(vault, options) {
   const sources = vault.items.slice(1).map((_, i) => ({ entryIndex: i + 1, uriIndexes: [0] }));
-  return prepareAutomaticJoin(vault, findDuplicates(vault)[0], 0, sources, new Set(), options);
+  return prepareAutomaticJoin(vault, findDuplicates(vault)[0], { mainIndex: 0, selections: sources, ...options });
 }
 
 test("TOTP labels follow the entire group when the kept login changes or another key is ignored", () => {
@@ -25,7 +25,7 @@ test("TOTP labels follow the entire group when the kept login changes or another
     assert.deepEqual(labels, ["Key 1", "Key 2", "Key 3", "Key 2", "Invalid", "—"]);
     const kept = group.entries[2].index;
     const sources = [3, 1].map(entryIndex => ({ entryIndex, uriIndexes: [0] }));
-    const { plan } = prepareAutomaticJoin(vault, group, kept, sources);
+    const { plan } = prepareAutomaticJoin(vault, group, { mainIndex: kept, selections: sources });
     assert.equal(plan.main.totpLabel, "Key 3");
     assert.deepEqual(plan.sources.map(source => source.entry.totpLabel), ["Key 2", "Key 2"]);
   }
@@ -56,8 +56,10 @@ test("a website copied by an earlier join cannot qualify either login for a pass
     const vault = { items: [login("Main"), login("Work", { fido2Credentials: [key] })] };
     vault.items[1 - missing].login.uris = uris;
     assert.match(join(vault).passkeys[0].activeReason, /original HTTPS/);
-    const first = prepareAutomaticJoin(vault, findDuplicates(vault)[0], missing,
-      [{ entryIndex: 1 - missing, uriIndexes: [0] }], new Set([getUrlKey(uris[0])]), { action: "keep" });
+    const first = prepareAutomaticJoin(vault, findDuplicates(vault)[0], {
+      mainIndex: missing, selections: [{ entryIndex: 1 - missing, uriIndexes: [0] }],
+      verifiedUrls: new Set([getUrlKey(uris[0])]), action: "keep",
+    });
     const next = first.newVault;
     assert.equal(next.items[missing].login.uris.length, 2);
     assert.match(join(next).passkeys[0].activeReason, /original HTTPS/);
@@ -79,7 +81,9 @@ test("different reprompt settings require URL approval and keep the source activ
   assert.ok(plan.urlsToAdd[0].warnings.includes("Different password reprompt settings"));
   for (const approved of [false, true]) {
     const verified = new Set(approved ? [getUrlKey(source.login.uris[0])] : []);
-    const result = prepareAutomaticJoin(vault, group, 0, selected, verified);
+    const result = prepareAutomaticJoin(vault, group, {
+      mainIndex: 0, selections: selected, verifiedUrls: verified,
+    });
     assert.equal(result.addedUrls.length, Number(approved));
     assert.ok(result.newVault.items[1] === source);
   }

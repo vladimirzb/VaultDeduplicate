@@ -14,8 +14,10 @@ Vault Deduplicate is an Electron, React and TypeScript desktop app for reviewing
 - Use names that make each value’s role clear, such as `keptLogin`, `sourceLogin` and `approvedAction`.
 - Return early for invalid or missing input. Drop the `else` after a return. When both branches matter, put the positive case first. Keep ternaries simple and never nest them.
 - Name decisions before rendering JSX. Keep display labels and warnings near the choices they describe. Format sensitive values only after checking visibility.
-- Keep related logic together. Split functions when they handle different jobs. Avoid adding helpers or moving code solely to meet a line limit.
-- Run `npm run lint` from the repository root after editing application code. Fix warnings at the source and keep the existing complexity, depth and file limits. Leave `src/components/ui/` out of readability refactors.
+- Keep related logic together. Split functions by responsibility. Avoid adding helpers or moving code solely to meet a line limit.
+- Limit functions to four parameters and 80 lines in TypeScript or 150 in TSX. ESLint skips blank lines and comments when counting function lines.
+- Name meaningful limits and protocol values in vault and desktop logic. Handle promise failures before intentionally discarding a result with `void`.
+- Run `npm run lint` from the repository root after editing application code. Fix warnings at the source. Preserve the [ESLint checks](eslint.config.js) and leave `src/components/ui/` out of readability refactors.
 
 ## Security and privacy
 
